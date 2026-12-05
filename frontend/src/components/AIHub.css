@@ -391,6 +391,23 @@
   50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
 }
 
+/* Stop reading aloud — sits at the start of the message bar while a reply
+   is being spoken. */
+.aih-composer .aih-stop-voice {
+  width: auto; height: 42px;
+  padding: 0 12px;
+  display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: inherit;
+  font-size: 14px; font-weight: 600;
+}
+.aih-composer .aih-stop-voice:hover { background: rgba(255, 255, 255, 0.18); }
+.aih-composer .aih-stop-voice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-theme="light"] .aih-composer .aih-stop-voice { background: rgba(0, 0, 0, 0.05); border-color: rgba(0, 0, 0, 0.14); }
+[data-theme="light"] .aih-composer .aih-stop-voice:hover { background: rgba(0, 0, 0, 0.1); }
+@media (max-width: 420px) { .aih-stop-voice__label { display: none; } .aih-composer .aih-stop-voice { width: 42px; padding: 0; justify-content: center; } }
+
 /* ── Voice menu (header) ───────────────────────────────────────────────── */
 .aih-voice { position: relative; display: inline-flex; }
 .aih-voice__btn {
@@ -969,3 +986,4 @@
 }
 [data-theme="light"] .aih-incognito-btn--on { background: #334155; border-color: #334155; color: #f8fafc; }
 [data-theme="light"] .aih-incognito-banner { background: #e2e8f0; color: #1e293b; border-bottom-color: #cbd5e1; }
+.aih-voice__act:disabled { opacity: 0.45; cursor: default; }

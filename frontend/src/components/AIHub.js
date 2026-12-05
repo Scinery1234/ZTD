@@ -439,14 +439,13 @@ function VoiceMenu({ voice }) {
           </div>
 
           <div className="aih-voice__actions">
-            {voice.speaking ? (
-              <button className="aih-voice__act" onClick={voice.stop}>⏹ Stop</button>
-            ) : (
-              <button
-                className="aih-voice__act"
-                onClick={() => voice.speak('Hi, this is how I sound. I can read your coaching and tasks aloud.')}
-              >▶ Preview</button>
-            )}
+            {/* Stop lives in the message bar, beside the mic, so it's
+                always within reach while a reply is being read out. */}
+            <button
+              className="aih-voice__act"
+              onClick={() => voice.speak('Hi, this is how I sound. I can read your coaching and tasks aloud.')}
+              disabled={voice.speaking}
+            >▶ Preview</button>
           </div>
         </div>
       )}
@@ -801,6 +800,14 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
       </div>
 
       <div className="aih-composer">
+        {voice.speaking && (
+          <button
+            className="aih-stop-voice"
+            onClick={voice.stop}
+            title="Stop reading aloud"
+            aria-label="Stop reading aloud"
+          >⏹<span className="aih-stop-voice__label">Stop</span></button>
+        )}
         {voice.sttSupported && (
           <button
             className={`aih-mic${voice.listening ? ' aih-mic--on' : ''}`}

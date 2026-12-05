@@ -42,15 +42,49 @@ app = Flask(__name__, static_folder=None)
 # The iOS/iPadOS shell (Capacitor) serves the same web build from a native
 # WKWebView, so its requests arrive from capacitor://localhost rather than the
 # web origin — without these the mobile app can't reach the API at all.
-_frontend_origin = os.getenv('FRONTEND_URL')
 _NATIVE_ORIGINS = [
     'capacitor://localhost',   # iOS
     'ionic://localhost',       # iOS (older webview scheme)
     'http://localhost',        # Android / live-reload during development
 ]
-CORS(app,
-     origins=([_frontend_origin, 'http://localhost:3000'] + _NATIVE_ORIGINS)
-     if _frontend_origin else '*')
+
+
+def _origin_variants(url):
+    """Browser origins for a configured address. A browser's Origin is just
+    scheme://host[:port] — no path, no trailing slash — so normalise to that,
+    and accept both the www. and bare forms: one mistyped character here
+    blocks the whole site from its own API."""
+    url = (url or '').strip().strip('"\'')
+    if not url:
+        return []
+    if '://' not in url:
+        url = 'https://' + url
+    parts = urlsplit(url)
+    if not parts.netloc:
+        return []
+    host = parts.netloc.lower()
+    out = [f'{parts.scheme.lower()}://{host}']
+    if host.startswith('www.'):
+        out.append(f'{parts.scheme.lower()}://{host[4:]}')
+    elif host.count('.') == 1:            # bare domain like madehappen.com
+        out.append(f'{parts.scheme.lower()}://www.{host}')
+    return out
+
+
+def _allowed_origins(frontend_url, extra=''):
+    """'*' when nothing is configured (as before); otherwise the configured
+    site(s) plus the native app shells. CORS_ORIGINS adds more, comma-separated."""
+    configured = []
+    for raw in [frontend_url or ''] + (extra or '').split(','):
+        for o in _origin_variants(raw):
+            if o not in configured:
+                configured.append(o)
+    if not configured:
+        return '*'
+    return configured + ['http://localhost:3000'] + _NATIVE_ORIGINS
+
+
+CORS(app, origins=_allowed_origins(os.getenv('FRONTEND_URL'), os.getenv('CORS_ORIGINS')))
 
 # --- Configuration ---
 

@@ -48,3 +48,5 @@ ios/DerivedData/
 xcuserdata/
 *.mobileprovision
 *.p12
+# Local secrets written by `elevenlabs onboard`
+/.env

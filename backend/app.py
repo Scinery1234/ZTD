@@ -1426,6 +1426,9 @@ def get_analytics():
         'overdue_count': overdue,
         'avg_per_day': round(len(done_30) / 30, 1),
         'streak': streak,
+        # Shown instead of the streak: a running total that a missed day can't
+        # wipe out (streaks that reset tend to feel like failure).
+        'active_days_30': sum(1 for c in by_day.values() if c > 0),
     })
 
 
@@ -1471,12 +1474,12 @@ def export_tasks():
         return Response(
             out.getvalue(),
             mimetype='text/csv',
-            headers={'Content-Disposition': 'attachment; filename=madehappen-export.csv'},
+            headers={'Content-Disposition': 'attachment; filename=happen-export.csv'},
         )
     return Response(
         json.dumps(rows, indent=2),
         mimetype='application/json',
-        headers={'Content-Disposition': 'attachment; filename=madehappen-export.json'},
+        headers={'Content-Disposition': 'attachment; filename=happen-export.json'},
     )
 
 

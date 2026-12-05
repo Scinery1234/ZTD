@@ -22,9 +22,9 @@ const storageKey = (userId) => `mh_onboarding_v1:${userId || 'guest'}`;
 
 const SLIDES = [
   {
-    art: ['🧠', '➜', '📝'],
-    title: 'Out of your head, onto a plan',
-    body: 'Catch every task the moment it shows up, then decide what actually happens today. No guilt about the rest.',
+    art: ['💡', '➜', '✅'],
+    title: 'Big ideas? Let’s make them happen',
+    body: 'Your brain is full of sparks. Catch them here, turn the best into a first step, and give that step a time today.',
   },
   {
     art: ['💼', '🏠', '🎨'],
@@ -37,14 +37,14 @@ const SLIDES = [
     body: 'Add a task in a few words. In Timebox, drag tasks into your day so “later” becomes a real slot — and sync it to your calendar.',
   },
   {
-    art: ['✨', '💬', '🌿'],
-    title: 'A coach when you’re stuck',
-    body: 'Just chat, or pick a coach: Action for when you can’t start, CBT for heavy thoughts, Recovery for when you’re drained. 🕶 keeps a chat private.',
+    art: ['⚡', '🧭', '🌿'],
+    title: 'A coach for every moment',
+    body: 'Action for getting started, Executive Function when your head’s full, CBT for a heavy thought, Reducing the Charge for big feelings, Clarity Compass for decisions. Or just chat.',
   },
   {
     art: ['🍅', '🎯', '🏆'],
-    title: 'Focus, goals and wins',
-    body: 'Start a focus timer on any task, set goals with small milestones, and see what you’ve done — not just what’s left.',
+    title: 'Small things happen too',
+    body: 'Focus timer, goals with small milestones, and a look at what you’ve done — not just what’s left. No streaks to break.',
   },
 ];
 
@@ -53,7 +53,7 @@ const TOUR = [
   { sel: '.task-form', title: 'Add a task', body: 'Type it and press Enter. Details like due date and priority are optional.' },
   { sel: '.task-item .hat-switch', title: 'Move it to another hat', body: 'Hover (or tap) a task’s hat to switch it — no need to open the task.' },
   { sel: '.view-controls', title: 'Different views', body: 'Timebox plans your day hour by hour. Category groups tasks by topic.' },
-  { sel: '.aih-modal--dock, .aih-dock-rail, .aih-fab', title: 'Your AI coach', body: 'Ask it to add or change tasks, talk something through, or open a specialist coach.' },
+  { sel: '.aih-modal--dock, .aih-dock-rail, .aih-fab', title: 'Your coaches', body: 'Talk something through, get unstuck, or just say “add buy milk tomorrow”. 🕶 keeps a chat private.' },
   { sel: '.header-actions', title: 'Tools', body: 'Focus timer, calendar sync, analytics, light/dark and export live up here.' },
   { sel: '.app-footer', title: 'Help is always here', body: 'Help explains every feature. You can replay this tour from the footer any time.' },
 ];

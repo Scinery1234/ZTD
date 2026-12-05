@@ -36,6 +36,23 @@ function formatDate(ts) {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
+function getText(html) {
+  return (html || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// Hand the note to the main coach, ready to send: the idea becomes a goal,
+// a smallest version, and a first step with a time.
+function turnIntoPlan(text) {
+  const idea = (text || '').trim();
+  if (!idea) return;
+  window.dispatchEvent(new CustomEvent('mh-open-ai-hub', {
+    detail: {
+      draft: `I've got an idea I'd like to make happen:\n\n"${idea.slice(0, 3000)}"\n\n`
+        + 'Help me find the smallest version I could try, and the first step — and give it a time.',
+    },
+  }));
+}
+
 function getSnippet(html) {
   const text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   return text.slice(0, 38) || null;
@@ -76,6 +93,11 @@ function NoteEditor({ note, onUpdate, onClose, onFontSize }) {
     <div className="lt-editor">
       <div className="lt-editor-header">
         <span className="lt-editor-date">{formatDate(note.createdAt || note.updatedAt)}</span>
+        <button
+          className="lt-plan-btn"
+          onClick={() => turnIntoPlan(editorRef.current ? editorRef.current.innerText : getText(note.content))}
+          title="Ask the coach to turn this into a first step"
+        >✨ Turn into a plan</button>
         <button className="lt-close-btn" onClick={() => onClose(note.id)} title="Close">×</button>
       </div>
       <div className="lt-toolbar">

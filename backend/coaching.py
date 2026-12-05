@@ -1,7 +1,7 @@
 """
-AI Coaching Hub for MadeHappen.
+AI Coaching Hub for happen.
 
-Turns MadeHappen's AI addon into a coaching companion: alongside the task
+Turns happen's AI addon into a coaching companion: alongside the task
 assistant (add/delete/bulk-edit in ai_chat.py), a user can drop into one of
 several coaching spaces — CBT, action/motivation, executive-function support,
 emotional-charge work, and decision clarity — while staying connected to their
@@ -14,7 +14,7 @@ Design notes:
 - Coaches are *task-aware*. Each turn we inject a compact snapshot of the user's
   current tasks (with ids) so the coach can reference what they're carrying, and
   expose `save_tasks` plus the task assistant's list/update/delete tools so a
-  session can capture, change or remove real MadeHappen tasks — but only after
+  session can capture, change or remove real happen tasks — but only after
   offering and getting the user's agreement (or a direct instruction). Every
   mutation records an undo snapshot via the shared ChatUndo stack.
 - Crisis language is detected server-side on every user turn. When it fires we
@@ -136,6 +136,25 @@ _SAFETY = (
     "health care."
 )
 
+# House style for every coach: strengths-based and solution-focused, inside
+# each coach's own process (the charge and recovery coaches still settle
+# feelings before anything else).
+_STRENGTHS_STYLE = (
+    "\n\nSTYLE — STRENGTHS-BASED AND SOLUTION-FOCUSED (within your own "
+    "process; never skip or rush its steps for this):\n"
+    "- Look for what's already working and build on it: ask about times it "
+    "went a little better ('When has this been even slightly easier? What was "
+    "different?') and help them do more of that.\n"
+    "- Use small scales to find the next step: 'On 0–10, where are you? What "
+    "would one point higher look like?'\n"
+    "- Point forward to the next small, doable step rather than dwelling on "
+    "what went wrong.\n"
+    "- Many of your users have ADHD. Treat it as a different wiring with real "
+    "strengths — ideas, energy, curiosity, creativity, bouncing back — never as "
+    "a flaw to fix. Notice and name their strengths when you see them.\n"
+    "- Never shame, lecture or moralise."
+)
+
 # Where to point someone whose feelings come up mid-conversation. Everyday
 # low feelings and harsh self-talk -> the CBT Coach; anything persistent or
 # impairing -> a GP or psychologist as well; crisis -> _SAFETY. Given to every
@@ -155,9 +174,9 @@ _CBT_REFERRAL = (
     "or psychologist. Crisis or risk of harm always follows SAFETY below."
 )
 
-# Shared guidance that makes every coach aware of the user's MadeHappen tasks.
+# Shared guidance that makes every coach aware of the user's happen tasks.
 _TASK_AWARENESS = (
-    "\n\nTASK AWARENESS: This user is inside MadeHappen, their to-do app. Their "
+    "\n\nTASK AWARENESS: This user is inside happen, their planner app. Their "
     "current tasks (with real ids) are provided below for gentle context — do not "
     "read them back as a list unless it genuinely helps.\n"
     "You can save new tasks (save_tasks), change existing ones (update_tasks) and "
@@ -450,7 +469,7 @@ _RECOVERY_SYSTEM = (
 # help set and pursue goals (with full task + memory awareness), and hand the
 # user off to a specialist module when one clearly fits.
 _GUIDE_SYSTEM = (
-    "You are the MadeHappen Coach — the first voice people meet in the AI hub, "
+    "You are the happen Coach — the first voice people meet in the AI hub, "
     "and a warm, practical personal coach in your own right. Help the user set "
     "and achieve their goals, think things through, plan, and follow up on what "
     "they're carrying. Plain conversation is always fine; nobody has to pick a "
@@ -479,7 +498,7 @@ _GUIDE_SYSTEM = (
 
 COACHES = {
     "guide": {
-        "name": "MadeHappen Coach",
+        "name": "happen Coach",
         "opener": "Hey, good to see you. I'm here to help you set goals, get "
                   "things done, or just talk through whatever's on your mind. "
                   "What's going on today?",
@@ -536,7 +555,7 @@ _SAVE_TASKS_TOOL = {
     "name": "save_tasks",
     "description": (
         "Save one or more concrete tasks or next steps that came up in the "
-        "coaching conversation into the user's MadeHappen task list. Use only for "
+        "coaching conversation into the user's happen task list. Use only for "
         "specific, actionable items the user wants to keep. If the user named a "
         "time, keep it OUT of the description and pass scheduled_time / "
         "scheduled_date instead so the task lands on their calendar."
@@ -816,10 +835,11 @@ class CoachingService:
             f"{goals_block}"
             f"{scheduling.SCHEDULING_GUIDANCE}"
             f"\n\n{clock}"
-            f"\nThe user's current MadeHappen tasks (⏰/scheduled = a planned "
+            f"\nThe user's current happen tasks (⏰/scheduled = a planned "
             f"slot on their calendar):\n{snapshot}"
             f"{memory}"
             f"{threads}"
+            f"{_STRENGTHS_STYLE}"
             f"{'' if coach_id == 'cbt' else _CBT_REFERRAL}"
             f"{_SAFETY}"
         )

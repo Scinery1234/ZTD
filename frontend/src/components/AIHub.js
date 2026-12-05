@@ -5,7 +5,7 @@ import { useVoice } from '../hooks/useVoice';
 import './AIHub.css';
 
 /*
- * AIHub — MadeHappen's AI companion.
+ * AIHub — happen's AI companion.
  *
  * Replaces the old bottom-right slide-over with a full-screen hub. A landing
  * screen offers the Task Assistant (natural-language add/edit/delete) plus five
@@ -115,7 +115,7 @@ const GUIDE_TOOL = {
   kind: 'coach',
   icon: '🧡',
   accent: '#f97316',
-  name: 'MadeHappen Coach',
+  name: 'happen Coach',
   tagline: 'Chat, set goals, find your way',
 };
 
@@ -195,7 +195,7 @@ function ConsentGate({ onAccept, onCrisis }) {
   return (
     <div className="aih-consent">
       <div className="aih-consent__body">
-        <div className="aih-eyebrow">MadeHappen · AI Hub</div>
+        <div className="aih-eyebrow">happen · AI Hub</div>
         <h1>A few things to know first</h1>
         <p className="aih-consent__lead">Tick each one to continue.</p>
         {CONSENT_ITEMS.map(({ k, t, b }) => (
@@ -456,7 +456,7 @@ function VoiceMenu({ voice }) {
 
 // ── Conversation (shared by guide + assistant + coaches) ─────────────────────
 function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, onSelectModule, onOpenModule, onOpenMemory, onCollapse,
-  incognito = false, onToggleIncognito }) {
+  incognito = false, onToggleIncognito, draft = '', onDraftUsed }) {
   const voice = useVoice();
   const isCoach = tool.kind === 'coach';
   const seed = isCoach
@@ -528,6 +528,18 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [messages, busy]);
   useEffect(() => { inputRef.current?.focus(); }, []);
+
+  // A message handed over from elsewhere in the app (e.g. "Turn into a plan"
+  // on a Loose Thread). It's put in the box, not sent, so you can edit it.
+  useEffect(() => {
+    if (!draft) return;
+    setInput(draft);
+    if (onDraftUsed) onDraftUsed();
+    setTimeout(() => {
+      const el = inputRef.current;
+      if (el) { el.focus(); el.setSelectionRange?.(el.value.length, el.value.length); }
+    }, 0);
+  }, [draft, onDraftUsed]);
 
   // Stay pinned to the latest messages when the pane resizes (mobile keyboard
   // opening/closing) — but only if the user was already reading the bottom.
@@ -869,6 +881,8 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
   // you out of incognito. Not persisted: a reload starts a normal session.
   const [incognito, setIncognito] = useState(false);
   const toggleIncognito = useCallback(() => setIncognito((v) => !v), []);
+  const [draft, setDraft] = useState('');
+  const clearDraft = useCallback(() => setDraft(''), []);
 
   // Size the hub to the visible viewport so the iOS keyboard doesn't hide
   // the composer or the latest messages.
@@ -885,9 +899,16 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
   // Other parts of the app (e.g. the Goals strip's "Talk it through") can
   // summon the hub: expand the dock, or open the overlay on small screens.
   useEffect(() => {
-    const onSummon = () => {
+    const onSummon = (e) => {
       if (isDock || (docked && !standalone)) toggleDockCollapsed(false);
       if (!isDock && !standalone) setOpen(true);
+      // Optional: { detail: { draft } } opens the main coach with a message
+      // ready to send.
+      const d = e && e.detail;
+      if (d && typeof d.draft === 'string' && d.draft.trim()) {
+        setActive(null);
+        setDraft(d.draft.trim().slice(0, 3500));
+      }
     };
     window.addEventListener('mh-open-ai-hub', onSummon);
     return () => window.removeEventListener('mh-open-ai-hub', onSummon);
@@ -960,6 +981,8 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
           onCrisis={showCrisis}
           onSelectModule={setActive}
           onOpenMemory={() => setMemoryOpen(true)}
+          draft={draft}
+          onDraftUsed={clearDraft}
           onCollapse={isDock ? () => toggleDockCollapsed(true) : undefined}
           incognito={incognito}
           onToggleIncognito={toggleIncognito}

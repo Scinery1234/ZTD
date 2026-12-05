@@ -581,7 +581,7 @@ class TaskChatService:
         threads = (thread_context_block(self.ChatThread, user.id, "assistant", self._tz)
                    if self.ChatThread is not None else "")
         return (
-            "You are the task assistant for MadeHappen, a to-do app. You are a full "
+            "You are the task assistant for happen, a planner app. You are a full "
             "task manager: you can add, edit, reschedule, change due dates, move "
             "between hats/categories, reprioritise, combine, delete, and manage "
             "subtasks (checklists) — one task or many at once — through the "

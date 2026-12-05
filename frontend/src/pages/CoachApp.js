@@ -53,7 +53,7 @@ function CoachAuth() {
         <div className="coach-auth__brand">
           <span className="coach-auth__logo">🧭</span>
           <h1>AI Coach</h1>
-          <p>Coaching, resilience & focus — by MadeHappen</p>
+          <p>Coaching, resilience & focus — by happen</p>
         </div>
 
         <h2 className="coach-auth__title">
@@ -107,7 +107,7 @@ function CoachAuth() {
 
         <p className="coach-auth__legal">
           One account for the coach and the{' '}
-          <a href="/app">MadeHappen task app</a>.{' '}
+          <a href="/app">happen planner</a>.{' '}
           <a href="/terms.html" target="_blank" rel="noopener noreferrer">Terms</a>
           {' · '}
           <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a>
@@ -149,7 +149,7 @@ export default function CoachApp() {
         <span className="coach-topbar__brand">
           <span className="coach-topbar__logo">🧭</span>
           AI Coach
-          <span className="coach-topbar__by">by MadeHappen</span>
+          <span className="coach-topbar__by">by happen</span>
         </span>
         <span className="coach-topbar__actions">
           <a className="coach-topbar__link" href="/app">Open task app</a>

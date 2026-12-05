@@ -347,6 +347,14 @@ class CoachTaskEditTests(unittest.TestCase):
         names2 = {t['name'] for t in s2.client.messages.calls[0]['tools']}
         self.assertNotIn('recommend_module', names2)
 
+    def test_every_coach_is_strengths_based_and_solution_focused(self):
+        for coach_id in COACHES:
+            s = self.svc([final_response('Hi.')])
+            s.run(self.user, coach_id, 'hello', [])
+            system = s.client.messages.calls[0]['system']
+            self.assertIn('STRENGTHS-BASED AND SOLUTION-FOCUSED', system, coach_id)
+            self.assertIn('never skip or rush its steps', system, coach_id)
+
     def test_specialist_coaches_can_only_point_to_cbt(self):
         for coach_id in ('action', 'exec', 'charge', 'recovery', 'clarity'):
             s = self.svc([final_response('Hi.')])
@@ -473,7 +481,7 @@ class CrossThreadVisibilityTests(unittest.TestCase):
         self.assertIn('OTHER CONVERSATIONS', system)
         self.assertIn('opening a bakery', system)              # guide (main chat)
         self.assertIn('research commercial ovens', system)     # task assistant
-        self.assertIn('MadeHappen Coach (main chat)', system)
+        self.assertIn('happen Coach (main chat)', system)
         self.assertNotIn('catastrophising', system)            # its own thread
 
     def test_guide_sees_coach_threads(self):

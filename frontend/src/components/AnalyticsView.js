@@ -49,7 +49,7 @@ export default function AnalyticsView({ onShowPricing }) {
         <h2 className="av-upgrade-title">Advanced Analytics</h2>
         <p className="av-upgrade-body">
           Unlock deep productivity insights — completion trends, category and priority breakdowns,
-          streak tracking, and more.
+          active days, and more.
         </p>
         <button className="av-upgrade-btn" onClick={onShowPricing}>Upgrade to Premium</button>
       </div>
@@ -85,8 +85,8 @@ export default function AnalyticsView({ onShowPricing }) {
           <div className="av-card-label">Last 30 Days</div>
         </div>
         <div className="av-card av-card--streak">
-          <div className="av-card-value">🔥 {data.streak}</div>
-          <div className="av-card-label">Day Streak</div>
+          <div className="av-card-value">✦ {data.active_days_30 ?? 0}</div>
+          <div className="av-card-label">Active days (30)</div>
         </div>
         <div className="av-card">
           <div className="av-card-value">{Number(data.avg_per_day).toFixed(1)}</div>

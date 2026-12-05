@@ -215,7 +215,7 @@ export const api = {
     const blobUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = blobUrl;
-    a.download = `madehappen-export.${format}`;
+    a.download = `happen-export.${format}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

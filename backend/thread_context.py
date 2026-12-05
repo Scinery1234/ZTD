@@ -27,7 +27,7 @@ except ImportError:  # loaded standalone (no backend/ on sys.path)
 
 TOOL_LABELS = {
     "assistant": "Task Assistant",
-    "guide": "MadeHappen Coach (main chat)",
+    "guide": "happen Coach (main chat)",
     "cbt": "CBT Coach",
     "action": "Action Coach",
     "exec": "Executive Function Coach",

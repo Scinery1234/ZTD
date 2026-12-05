@@ -433,6 +433,21 @@ function VoiceMenu({ voice }) {
                     ? `${Math.max(0, Math.round((1 - (voice.naturalStatus.used || 0) / (voice.naturalStatus.limit || 1)) * 100))}% of this month's allowance left`
                     : 'This month’s allowance is used up — using your device voice until next month.'}
                 </span>
+                {voice.natural && voice.naturalVoices.length > 1 && (
+                  <select
+                    className="aih-voice__select aih-voice__select--natural"
+                    value={voice.naturalVoice}
+                    onChange={(e) => voice.setNaturalVoice(e.target.value)}
+                    aria-label="Natural voice"
+                  >
+                    {voice.naturalVoices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+                  </select>
+                )}
+                {voice.natural && voice.naturalError && (
+                  <span className="aih-voice__hint aih-voice__hint--warn" role="status">
+                    Used your device voice instead: {voice.naturalError}
+                  </span>
+                )}
               </div>
             ) : (
               <div className="aih-voice__row aih-voice__natural aih-voice__natural--locked">

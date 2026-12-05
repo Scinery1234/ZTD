@@ -8,13 +8,16 @@ character allowance, counted only for audio that was actually produced.
 
 Configuration (environment variables; nothing here is a secret except the key):
   ELEVENLABS_API_KEY        required to switch the feature on
-  ELEVENLABS_VOICE_ID       which voice to use (from the ElevenLabs voice library)
+  ELEVENLABS_VOICES         several voices people can choose between, as
+                            "Name: voice_id, Name: voice_id" (commas or new lines)
+  ELEVENLABS_VOICE_ID       or just one voice (used when ELEVENLABS_VOICES is unset)
   ELEVENLABS_MODEL          default "eleven_multilingual_v2"
   VOICE_MONTHLY_CHAR_LIMIT  per-user allowance, default 50000
 """
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 
 API_BASE = "https://api.elevenlabs.io/v1"
@@ -28,8 +31,72 @@ def api_key() -> str:
     return (os.getenv("ELEVENLABS_API_KEY") or "").strip()
 
 
-def voice_id() -> str:
-    return (os.getenv("ELEVENLABS_VOICE_ID") or "").strip()
+def voices() -> list:
+    """The voices on offer, in order; the first is the default. Each is
+    {"id", "name"}. Voice ids aren't secret — they only work with our key."""
+    out, seen = [], set()
+    raw = os.getenv("ELEVENLABS_VOICES") or ""
+    for n, item in enumerate(re.split(r"[,\n;]+", raw), 1):
+        item = item.strip().strip('"\'')
+        if not item:
+            continue
+        m = re.match(r"^(.*?)\s*[:=]\s*([A-Za-z0-9]{10,})$", item)
+        name, vid = (m.group(1).strip(), m.group(2)) if m else ("", item)
+        if not re.fullmatch(r"[A-Za-z0-9]{10,}", vid) or vid in seen:
+            continue
+        seen.add(vid)
+        out.append({"id": vid, "name": name or f"Voice {n}"})
+    if not out:
+        single = (os.getenv("ELEVENLABS_VOICE_ID") or "").strip().strip('"\'')
+        if single:
+            out.append({"id": single, "name": "Default"})
+    return out
+
+
+def voice_id(choice: str | None = None) -> str:
+    """The voice to use: `choice` if it's one of ours, else the default."""
+    vs = voices()
+    if not vs:
+        return ""
+    for v in vs:
+        if choice and v["id"] == choice:
+            return v["id"]
+    return vs[0]["id"]
+
+
+# The last refusal from ElevenLabs, for /api/health and the voice menu.
+last_error = {"status": None, "code": None, "message": None, "hint": None, "at": None}
+
+_HINTS = {
+    "invalid_api_key": "The ElevenLabs key is wrong or was revoked — check ELEVENLABS_API_KEY.",
+    "missing_permissions": "The ElevenLabs key doesn't allow Text to Speech — edit the key and enable it.",
+    "voice_not_found": "A voice id is wrong, or the voice isn't in your ElevenLabs 'My Voices'.",
+    "paid_plan_required": "That voice needs a paid ElevenLabs plan (library voices can't be used through the API on the free plan).",
+    "quota_exceeded": "Your ElevenLabs credits are used up for this period (or the key's credit limit was reached).",
+    "detected_unusual_activity": "ElevenLabs paused free-tier API use on this account — a paid plan lifts it.",
+}
+
+
+def note_error(status: int, body_text: str):
+    """Remember why ElevenLabs refused, in a form safe to show anyone."""
+    import json
+    code, message = None, None
+    try:
+        detail = json.loads(body_text or "{}").get("detail")
+        if isinstance(detail, dict):
+            code, message = detail.get("status"), detail.get("message")
+        elif isinstance(detail, str):
+            message = detail
+    except Exception:
+        message = (body_text or "")[:200] or None
+    if not code:
+        code = {401: "invalid_api_key", 402: "paid_plan_required", 404: "voice_not_found",
+                429: "rate_limited"}.get(status)
+    hint = _HINTS.get(code or "") or (
+        "ElevenLabs is busy — try again in a moment." if status in (429, 500, 502, 503) else None)
+    last_error.update(status=status, code=code, message=(message or "")[:300] or None,
+                      hint=hint, at=datetime.utcnow().isoformat(timespec="seconds") + "Z")
+    return last_error
 
 
 def model_id() -> str:
@@ -45,7 +112,7 @@ def monthly_limit() -> int:
 
 
 def configured() -> bool:
-    return bool(api_key() and voice_id())
+    return bool(api_key() and voices())
 
 
 def month_key(now: datetime | None = None) -> str:
@@ -82,14 +149,14 @@ def clean_text(text: str) -> str:
     return " ".join(t.split())
 
 
-def synthesize(text: str, session=None, timeout=(5, 60)):
+def synthesize(text: str, session=None, timeout=(5, 60), voice: str | None = None):
     """Ask ElevenLabs for speech. Returns the open streaming response; the
     caller checks .status_code and streams .iter_content(). `session` lets
     tests pass a fake."""
     if session is None:
         import requests as session  # noqa: N813 — module used like a session
     return session.post(
-        f"{API_BASE}/text-to-speech/{voice_id()}/stream",
+        f"{API_BASE}/text-to-speech/{voice_id(voice)}/stream",
         params={"output_format": OUTPUT_FORMAT},
         headers={"xi-api-key": api_key(), "accept": "audio/mpeg",
                  "content-type": "application/json"},

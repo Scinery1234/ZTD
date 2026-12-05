@@ -21,6 +21,7 @@ const ENABLED_KEY = 'mh_ai_voice_on';
 const URI_KEY = 'mh_ai_voice_uri';
 const RATE_KEY = 'mh_ai_voice_rate';
 const NATURAL_KEY = 'mh_ai_voice_natural';
+const NATURAL_VOICE_KEY = 'mh_ai_natural_voice';   // chosen ElevenLabs voice id
 
 // Audio already fetched this session, by text, so replaying a reply costs
 // nothing. Small and in-memory: object URLs are freed as entries drop out.
@@ -74,6 +75,10 @@ export function useVoice() {
   const [speaking, setSpeaking] = useState(false);
   const [natural, setNaturalState] = useState(() => readBool(NATURAL_KEY, true));
   const [naturalStatus, setNaturalStatus] = useState(null); // from /voice/status
+  const [naturalVoice, setNaturalVoiceState] = useState(() => {
+    try { return localStorage.getItem(NATURAL_VOICE_KEY) || ''; } catch { return ''; }
+  });
+  const [naturalError, setNaturalError] = useState(null);  // why the last natural reply fell back
   const audioRef = useRef(null);     // the <audio> playing a natural-voice clip
   const playToken = useRef(0);       // bumps on every speak/stop; stale work bails
   const [listening, setListening] = useState(false);
@@ -144,6 +149,18 @@ export function useVoice() {
   }, [voiceURI, rate]);
 
   const naturalOn = !!(natural && naturalStatus && naturalStatus.available);
+  const naturalVoices = (naturalStatus && Array.isArray(naturalStatus.voices)) ? naturalStatus.voices : [];
+  // A saved choice that's no longer offered quietly becomes the default.
+  const activeNaturalVoice = naturalVoices.some((v) => v.id === naturalVoice)
+    ? naturalVoice : (naturalVoices[0] ? naturalVoices[0].id : '');
+  const setNaturalVoice = useCallback((id) => {
+    setNaturalVoiceState(id);
+    persist(NATURAL_VOICE_KEY, id);
+    playToken.current += 1;
+    stopAudio();
+    if (synth) synth.cancel();
+    setSpeaking(false);
+  }, []);
 
   const speak = useCallback((text) => {
     const body = speakable(text);
@@ -169,23 +186,32 @@ export function useVoice() {
       if (p && p.catch) p.catch(() => { if (audioRef.current === audio) { audioRef.current = null; speakDevice(body); } });
     };
 
-    const cached = clipCache.get(body);
+    const cacheKey = `${activeNaturalVoice}|${body}`;
+    const cached = clipCache.get(cacheKey);
     if (cached) { play(cached); return; }
-    api.voiceSpeak(body).then((res) => {
+    api.voiceSpeak(body, activeNaturalVoice).then((res) => {
       if (token !== playToken.current) return;           // stopped meanwhile
       if (res.blob) {
         const url = URL.createObjectURL(res.blob);
-        cacheClip(body, url);
+        cacheClip(cacheKey, url);
+        setNaturalError(null);
         setNaturalStatus((s) => (s ? { ...s, used: (s.used || 0) + body.length } : s));
         play(url);
         return;
       }
       if (res.allowance_used_up || res.status === 403 || res.status === 503) {
         setNaturalStatus((s) => (s ? { ...s, available: false, used: res.used ?? s.used } : s));
+      } else {
+        setNaturalError(res.hint || res.error || 'The natural voice couldn’t play just now.');
       }
       speakDevice(body);
-    }).catch(() => { if (token === playToken.current) speakDevice(body); });
-  }, [naturalOn, rate, speakDevice]);
+    }).catch(() => {
+      if (token === playToken.current) {
+        setNaturalError('Couldn’t reach the server for the natural voice.');
+        speakDevice(body);
+      }
+    });
+  }, [naturalOn, rate, speakDevice, activeNaturalVoice]);
 
   // Speed changes apply to a clip that's already playing.
   useEffect(() => { if (audioRef.current) audioRef.current.playbackRate = rate; }, [rate]);
@@ -251,6 +277,10 @@ export function useVoice() {
     natural,
     setNatural,
     naturalOn,
+    naturalVoices,
+    naturalVoice: activeNaturalVoice,
+    setNaturalVoice,
+    naturalError,
     speak,
     speakIfEnabled,
     listening,

@@ -75,7 +75,7 @@ class NaturalVoiceTests(unittest.TestCase):
         fake = FakeSession(upstream or FakeUpstream())
         real = natural_voice.synthesize
         with mock.patch.object(natural_voice, 'synthesize',
-                               lambda t: real(t, session=fake)):
+                               lambda t, voice=None: real(t, session=fake, voice=voice)):
             res = self.client.post('/api/voice/speak', json={'text': text}, headers=self.auth)
         return res, fake
 
@@ -130,7 +130,7 @@ class NaturalVoiceTests(unittest.TestCase):
 
     def test_network_failure_falls_back(self):
         self.premium()
-        def boom(_t):
+        def boom(_t, voice=None):
             raise ConnectionError('down')
         with mock.patch.object(natural_voice, 'synthesize', boom):
             res = self.client.post('/api/voice/speak', json={'text': 'Hi'}, headers=self.auth)
@@ -182,7 +182,34 @@ class NaturalVoiceTests(unittest.TestCase):
         self.assertFalse(h['voice_id_set'])
         self.assertFalse(h['ready'])
         self.assertNotIn('test-key', str(h))
-        self.assertEqual(st['missing'], ['ELEVENLABS_VOICE_ID'])
+        self.assertEqual(st['missing'], ['ELEVENLABS_VOICES'])
+
+    def test_several_voices_and_choosing_one(self):
+        self.premium()
+        with mock.patch.dict(os.environ, {'ELEVENLABS_VOICES': 'Calm Sam: abcdefghij1234567890, Bright Ana=ZYXWVUTSRQ0987654321',
+                                          'ELEVENLABS_VOICE_ID': ''}):
+            st = self.client.get('/api/voice/status', headers=self.auth).get_json()
+            self.assertEqual([v['name'] for v in st['voices']], ['Calm Sam', 'Bright Ana'])
+            res, fake = self.speak('Hello')                     # default = first
+            self.assertIn('/abcdefghij1234567890/stream', fake.calls[0][0])
+            fake2 = FakeSession(FakeUpstream())
+            real = natural_voice.synthesize
+            with mock.patch.object(natural_voice, 'synthesize',
+                                   lambda t, voice=None: real(t, session=fake2, voice=voice)):
+                self.client.post('/api/voice/speak', json={'text': 'Hi', 'voice': 'ZYXWVUTSRQ0987654321'}, headers=self.auth)
+                self.client.post('/api/voice/speak', json={'text': 'Hey', 'voice': 'notOneOfOurs12345'}, headers=self.auth)
+            self.assertIn('/ZYXWVUTSRQ0987654321/stream', fake2.calls[0][0])
+            self.assertIn('/abcdefghij1234567890/stream', fake2.calls[1][0])   # unknown -> default
+
+    def test_elevenlabs_refusal_is_explained(self):
+        self.premium()
+        up = FakeUpstream(status=402)
+        up.text = '{"detail":{"status":"paid_plan_required","message":"Free users cannot use library voices via the API."}}'
+        res, _ = self.speak('Hello', upstream=up)
+        self.assertEqual(res.get_json()['reason'], 'paid_plan_required')
+        h = self.client.get('/api/health').get_json()['natural_voice']
+        self.assertEqual(h['last_error'], 'paid_plan_required')
+        self.assertIn('paid', h['last_error_hint'])
 
     def test_account_deletion_removes_usage(self):
         self.premium()

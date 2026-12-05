@@ -1,5 +1,6 @@
 // MadeHappen service worker: context menus, focus timer, keyboard commands.
 import { api, AuthError } from './lib/api.js';
+import { siteOrigin } from './lib/sites.js';
 
 const MENU_ADD = 'mh-add-task';
 const MENU_COACH = 'mh-ask-coach';
@@ -61,7 +62,7 @@ async function startFocus({ taskId, description, minutes = 25 }) {
   await chrome.storage.local.set({ focus });
   chrome.alarms.create('focus-end', { when: focus.endsAt });
   chrome.alarms.create('focus-tick', { periodInMinutes: 1 });
-  await updateBadge();
+  await Promise.all([updateBadge(), syncBlockRules()]);
   return focus;
 }
 
@@ -70,6 +71,7 @@ async function stopFocus() {
   await chrome.alarms.clear('focus-end');
   await chrome.alarms.clear('focus-tick');
   await chrome.action.setBadgeText({ text: '' });
+  await syncBlockRules();
   return null;
 }
 
@@ -91,4 +93,43 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   notify('Focus session done 🎉', focus.description ? `Nice work on “${focus.description}”. Take a short break.` : 'Take a short break.');
 });
 
-chrome.runtime.onStartup.addListener(updateBadge);
+// The browser may have been closed when a session ended.
+chrome.runtime.onStartup.addListener(async () => {
+  const { focus } = await chrome.storage.local.get('focus');
+  if (focus && focus.endsAt <= Date.now()) return stopFocus();
+  await Promise.all([updateBadge(), syncBlockRules()]);
+});
+
+// ── Site blocking during focus sessions ────────────────────────────────────
+// blockedSites = ['youtube.com', ...], edited in Options. Each site is only
+// blocked once the user has granted the extension access to it (asked for when
+// they add it), which is what declarativeNetRequestWithHostAccess requires.
+// Only top-level navigations are redirected, to blocked.html.
+
+
+async function syncBlockRules() {
+  const { focus, blockedSites = [] } = await chrome.storage.local.get(['focus', 'blockedSites']);
+  const active = focus && focus.endsAt > Date.now();
+  const sites = [];
+  if (active) {
+    for (const site of blockedSites) {
+      if (await chrome.permissions.contains({ origins: [siteOrigin(site)] })) sites.push(site);
+    }
+  }
+  const existing = await chrome.declarativeNetRequest.getDynamicRules();
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: existing.map((r) => r.id),
+    addRules: sites.map((site, i) => ({
+      id: i + 1,
+      priority: 1,
+      action: { type: 'redirect', redirect: { extensionPath: `/blocked.html?site=${encodeURIComponent(site)}` } },
+      condition: { requestDomains: [site], resourceTypes: ['main_frame'] },
+    })),
+  });
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.blockedSites) syncBlockRules();
+});
+chrome.permissions.onAdded.addListener(syncBlockRules);
+chrome.permissions.onRemoved.addListener(syncBlockRules);

@@ -12,6 +12,7 @@ Design and roadmap: [`docs/chrome-extension.md`](../docs/chrome-extension.md).
 | **Side panel** (`Alt+Shift+K`) | All 7 coaches (MadeHappen Coach, Action, Exec Function, CBT, Reducing the Charge, Clarity Compass, Recovery), continuing the same server-side threads as the app; Today tab |
 | **Right-click menu** | *Add to MadeHappen* on a page, link or selection (title/selection becomes the task, the URL goes in its notes). *Talk this through with a coach* on a selection opens the side panel with it pre-filled |
 | **Focus timer** | Countdown on the toolbar badge, notification at the end, pomodoro logged on the task (Premium, the same rule as the app) |
+| **Focus blocking** | Sites listed in Options (e.g. `youtube.com`, subdomains included) open a "you're focusing" page during a session instead: back to it, talk to the Action Coach, or end the session and continue |
 | **Safety** | The crisis-keyword check from the original makeHappen app shows support lines in the chat; the "not therapy" note stays visible |
 
 ## Try it locally
@@ -31,7 +32,9 @@ To use a local backend, open the extension's **Options**, set the API address to
 
 ## Permissions (and why)
 
-`storage` (session + settings) · `sidePanel` · `contextMenus` · `alarms` (focus timer) · `notifications` (timer done / task added) · `activeTab` (page title and URL, only when you right-click) · host `madehappen.app`. No `tabs`, no `<all_urls>`, no content scripts — the extension never sees your browsing history.
+`storage` (session + settings) · `sidePanel` · `contextMenus` · `alarms` (focus timer) · `notifications` (timer done / task added) · `activeTab` (page title and URL, only when you right-click) · `declarativeNetRequestWithHostAccess` (focus blocking) · host `madehappen.app`.
+
+Optional, asked for at runtime: access to each site the user adds to the block list (Chrome asks *"Read and change your data on all youtube.com sites"*), and to a custom server address. Blocking is done by Chrome's own rule engine — the extension never sees which pages you open. No `tabs`, no content scripts, and nothing extra is asked for at install.
 
 ## Files
 
@@ -40,8 +43,10 @@ manifest.json      MV3 manifest, commands, permissions
 background.js      service worker: context menus, focus timer, shortcuts
 popup.html/.js     quick capture + today list
 sidepanel.html/.js coaches + today
-options.html/.js   account, server address, privacy note
+options.html/.js   account, server address, block list, privacy note
+blocked.html/.js   the page shown instead of a blocked site
 lib/api.js         API client, coach list, crisis check
+lib/sites.js       block-list helpers
 lib/ui.js/.css     shared UI (login, task list, focus banner, crisis card)
 icons/             rendered from frontend/public/favicon.svg
 ```

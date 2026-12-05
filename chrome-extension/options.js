@@ -1,4 +1,5 @@
 import { getSettings, clearSession, DEFAULT_API_BASE } from './lib/api.js';
+import { normalizeSite, siteOrigin } from './lib/sites.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -26,3 +27,52 @@ $('#save').addEventListener('click', async () => {
 });
 
 load();
+
+// ── Focus blocking list ────────────────────────────────────────────────────
+
+async function loadSites() {
+  const { blockedSites = [] } = await chrome.storage.local.get('blockedSites');
+  const ul = $('#sites');
+  ul.replaceChildren();
+  if (!blockedSites.length) {
+    const li = document.createElement('li'); li.className = 'muted'; li.textContent = 'No sites yet.'; ul.append(li);
+  }
+  for (const site of blockedSites) {
+    const ok = await chrome.permissions.contains({ origins: [siteOrigin(site)] });
+    const li = document.createElement('li'); li.className = 'task';
+    const name = document.createElement('span'); name.className = 'desc'; name.textContent = site;
+    li.append(name);
+    if (!ok) {
+      const fix = document.createElement('button'); fix.className = 'btn'; fix.textContent = 'Allow blocking';
+      fix.title = 'Chrome needs your OK before MadeHappen can block this site';
+      fix.onclick = async () => { await chrome.permissions.request({ origins: [siteOrigin(site)] }); loadSites(); };
+      li.append(fix);
+    }
+    const rm = document.createElement('button'); rm.className = 'btn ghost'; rm.textContent = '✕'; rm.title = 'Remove';
+    rm.onclick = async () => {
+      const { blockedSites: cur = [] } = await chrome.storage.local.get('blockedSites');
+      await chrome.storage.local.set({ blockedSites: cur.filter((s) => s !== site) });
+      // Hand the access back to Chrome; the custom server's own origin is never a listed site.
+      await chrome.permissions.remove({ origins: [siteOrigin(site)] }).catch(() => {});
+      loadSites();
+    };
+    li.append(rm);
+    ul.append(li);
+  }
+}
+
+$('#addSite').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#siteStatus').textContent = '';
+  const site = normalizeSite($('#site').value);
+  if (!site) { $('#siteStatus').textContent = 'Enter a site like youtube.com'; return; }
+  // Must run inside the click's user gesture, before other awaits.
+  const granted = await chrome.permissions.request({ origins: [siteOrigin(site)] });
+  const { blockedSites = [] } = await chrome.storage.local.get('blockedSites');
+  if (!blockedSites.includes(site)) await chrome.storage.local.set({ blockedSites: [...blockedSites, site] });
+  if (!granted) $('#siteStatus').textContent = `Added, but Chrome wasn't given permission — ${site} won't be blocked until you allow it.`;
+  $('#site').value = '';
+  loadSites();
+});
+
+loadSites();

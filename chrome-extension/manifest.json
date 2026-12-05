@@ -2,29 +2,70 @@
   "manifest_version": 3,
   "name": "MadeHappen",
   "short_name": "MadeHappen",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Capture tasks from any page, run focus sessions and talk to your MadeHappen coaches without leaving the tab.",
   "minimum_chrome_version": "116",
-  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
   "action": {
     "default_title": "MadeHappen — quick capture",
     "default_popup": "popup.html",
-    "default_icon": { "16": "icons/16.png", "32": "icons/32.png" }
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
   },
-  "side_panel": { "default_path": "sidepanel.html" },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
   "options_page": "options.html",
-  "background": { "service_worker": "background.js", "type": "module" },
-  "permissions": ["storage", "sidePanel", "contextMenus", "alarms", "notifications", "activeTab"],
-  "host_permissions": ["https://madehappen.app/*"],
-  "optional_host_permissions": ["https://*/*", "http://localhost/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "sidePanel",
+    "contextMenus",
+    "alarms",
+    "notifications",
+    "activeTab",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "https://madehappen.app/*"
+  ],
+  "optional_host_permissions": [
+    "*://*/*"
+  ],
   "commands": {
     "_execute_action": {
-      "suggested_key": { "default": "Alt+Shift+M", "mac": "Alt+Shift+M" },
+      "suggested_key": {
+        "default": "Alt+Shift+M",
+        "mac": "Alt+Shift+M"
+      },
       "description": "Quick-capture a task"
     },
     "open-side-panel": {
-      "suggested_key": { "default": "Alt+Shift+K", "mac": "Alt+Shift+K" },
+      "suggested_key": {
+        "default": "Alt+Shift+K",
+        "mac": "Alt+Shift+K"
+      },
       "description": "Open the MadeHappen side panel"
     }
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "blocked.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
 }

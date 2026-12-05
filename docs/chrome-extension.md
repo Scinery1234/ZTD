@@ -44,8 +44,20 @@ goals and coach threads stay in sync with web and iOS.
 - Toolbar badge counts down in minutes; a notification marks the end.
 - On completion it calls `POST /api/tasks/<id>/pomodoro` — Premium-only on the server, as in the app; free users still get the timer.
 
-### 5. Options
-- Account (signed-in email and tier, sign out), server address for self-hosted/dev, plain-language privacy note.
+### 5. Focus blocking
+- The user lists sites in Options (`youtube.com` covers its subdomains). While a focus session runs, opening one
+  shows `blocked.html` instead: the task, time left, **Back to it**, **I'm stuck — talk to the Action Coach**
+  (opens the side panel with a prompt pre-filled), and **End the session and continue**.
+- Implemented with `declarativeNetRequest` dynamic rules (`redirect` → `/blocked.html?site=…`, `main_frame` only),
+  added when a session starts and removed when it ends, when the browser restarts after it ended, or when the list changes.
+- Uses `declarativeNetRequestWithHostAccess`: no install-time warning, but each site needs host access, which
+  Options requests when the site is added (*"Read and change your data on all youtube.com sites"*). A site whose
+  access was declined stays on the list with an **Allow blocking** button and is not blocked. Removing a site gives the access back.
+- Chrome applies the rules itself; the extension is never told which pages are visited.
+- Limits: tabs already open on a site aren't affected until they navigate; "continue" opens the site's home page, not the exact page that was blocked.
+
+### 6. Options
+- Account (signed-in email and tier, sign out), server address for self-hosted/dev, block list, plain-language privacy note.
 
 ## Architecture
 
@@ -61,8 +73,8 @@ background service worker ─────┘        │
 - **Auth:** email + password → `POST /api/auth/login` → JWT in `chrome.storage.local`. A 401/422 clears it and shows sign-in.
 - **CORS:** with a host permission for the API origin, Chrome exempts extension requests from CORS, so the
   backend's `FRONTEND_URL` allow-list does not need a `chrome-extension://` entry.
-- **Permissions:** `storage, sidePanel, contextMenus, alarms, notifications, activeTab` + host `madehappen.app`.
-  Custom servers are requested at runtime through `optional_host_permissions`.
+- **Permissions:** `storage, sidePanel, contextMenus, alarms, notifications, activeTab, declarativeNetRequestWithHostAccess`
+  + host `madehappen.app`. Block-list sites and custom servers are requested at runtime through `optional_host_permissions`.
 
 ## Backend changes
 
@@ -77,17 +89,15 @@ None for v1. Worth doing before or soon after launch:
 
 ## Roadmap
 
-**v1 — built (this branch):** popup capture, side-panel coaches, context menu, focus timer, options.
+**v1 — built (this branch):** popup capture, side-panel coaches, context menu, focus timer with site blocking, options.
 
 **v1.1**
 - Goals strip in the side panel (`/api/goals`), linking captured tasks to a milestone.
 - Hat switcher (`/api/hats`) so capture lands in the right hat.
 - Omnibox keyword: type `mh Call Sam !today` in the address bar.
 
-**v2 — opt-in nudges** (each off by default, user-defined, local-only)
-- *Gentle redirect:* when the user opens a site they listed as a distraction during a focus session, show a
-  small, dismissible page banner offering to return to the task or talk to the Action Coach. Needs the
-  `tabs` permission or a content script on listed sites only — requested when the user turns the feature on.
+**v2 — opt-in nudges** (each off by default)
+- *Scheduled blocking:* block the list during set hours, not only during focus sessions.
 - *Daily check-in:* a notification at a chosen time opening the side panel on Today Wins / the guide.
 - *Calendar awareness:* show the next time-boxed block from `/api/blocks` in the popup.
 

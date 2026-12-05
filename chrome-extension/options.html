@@ -19,10 +19,22 @@
     <div><button class="btn primary" id="save">Save</button> <span id="status" class="muted"></span></div>
   </section>
   <section class="stack">
+    <strong>Block during focus sessions</strong>
+    <div class="muted">While a focus timer runs, these sites show a “you're focusing” page instead.
+      Chrome will ask once per site to let MadeHappen block it.</div>
+    <form id="addSite" style="display:flex;gap:8px">
+      <input type="text" id="site" placeholder="e.g. youtube.com">
+      <button class="btn" type="submit">Add</button>
+    </form>
+    <div id="siteStatus" class="error"></div>
+    <ul id="sites" class="tasks"></ul>
+  </section>
+  <section class="stack">
     <strong>Privacy</strong>
     <div class="muted">The extension only talks to the MadeHappen server above. It never reads your
       browsing history: a page’s title, address and selected text are sent only when you choose
-      “Add to MadeHappen” or “Talk this through with a coach”.</div>
+      “Add to MadeHappen” or “Talk this through with a coach”. Sites on your block list are only
+      checked by Chrome itself while a focus session runs; MadeHappen is never told what you visit.</div>
   </section>
 </main>
 <script type="module" src="options.js"></script>

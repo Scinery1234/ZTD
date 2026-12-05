@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Focusing — MadeHappen</title>
+<link rel="icon" href="icons/32.png">
+<link rel="stylesheet" href="lib/ui.css">
+<style>
+  html, body { height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; }
+  main { max-width: 440px; text-align: center; padding: 24px; }
+  h1 { font-size: 22px; margin: 12px 0 4px; }
+  .task { font-size: 18px; font-weight: 600; margin: 18px 0 4px; padding: 14px; border-radius: 12px;
+    background: var(--card); border: 1px solid var(--line); }
+  #left { font-variant-numeric: tabular-nums; }
+  .actions { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; }
+  .actions .btn { padding: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <img src="icons/128.png" width="56" height="56" alt="">
+  <h1><span id="site">This site</span> is on pause</h1>
+  <div class="muted">You're in a focus session. It'll be here when you're done.</div>
+  <div class="task" id="task">Focus session</div>
+  <div class="muted"><span id="left"></span> left</div>
+  <div class="actions">
+    <button class="btn primary" id="back">Back to it</button>
+    <button class="btn" id="coach">I'm stuck — talk to the Action Coach</button>
+    <button class="btn ghost muted" id="end">End the session and continue to <span class="site"></span></button>
+  </div>
+</main>
+<script type="module" src="blocked.js"></script>
+</body>
+</html>

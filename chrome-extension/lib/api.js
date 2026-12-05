@@ -72,6 +72,9 @@ export const api = {
   done: (id) => request(`/tasks/${id}/done`, { method: 'POST' }),
   pomodoro: (id) => request(`/tasks/${id}/pomodoro`, { method: 'POST' }),
   goals: () => request('/goals'),
+  // Smart focus: only the hostname and page title are sent, never the full URL.
+  focusRelevance: ({ task_id, task, site, title }) =>
+    request('/focus/relevance', { method: 'POST', body: { task_id, task, site, title } }),
   coach: (coach_id, message, history) => request('/coach', {
     method: 'POST', timeoutMs: AI_TIMEOUT_MS,
     body: { coach_id, message, history, timezone: tz() },

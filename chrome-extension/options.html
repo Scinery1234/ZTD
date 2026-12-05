@@ -30,11 +30,27 @@
     <ul id="sites" class="tasks"></ul>
   </section>
   <section class="stack">
+    <strong>Smart focus <span class="pill">optional</span></strong>
+    <div class="muted">During a focus session, MadeHappen notices when you've been on a page for a while that
+      doesn't look connected to your task, and asks — once per site — whether it's part of the work.
+      It never blocks a page on its own judgement. It can also notice lots of tab switching and offer the Action Coach.</div>
+    <div class="muted"><strong>What's shared:</strong> while a session runs, the <em>site name and page title</em>
+      of pages you stay on are sent to MadeHappen so an AI can judge whether they fit the task. Never the full address,
+      never page content, nothing outside focus sessions, and nothing is stored on the server.
+      Chrome will ask you to allow MadeHappen to <em>“Read your browsing history”</em>; that's how it sees the
+      active tab's site and title.</div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button class="btn primary" id="smartToggle">Turn on smart focus</button>
+      <button class="btn" id="smartForget">Forget remembered answers</button>
+      <span id="smartStatus" class="muted"></span>
+    </div>
+  </section>
+  <section class="stack">
     <strong>Privacy</strong>
     <div class="muted">The extension only talks to the MadeHappen server above. It never reads your
       browsing history: a page’s title, address and selected text are sent only when you choose
       “Add to MadeHappen” or “Talk this through with a coach”. Sites on your block list are only
-      checked by Chrome itself while a focus session runs; MadeHappen is never told what you visit.</div>
+      checked by Chrome itself while a focus session runs. Unless you turn on smart focus, MadeHappen is never told what you visit.</div>
   </section>
 </main>
 <script type="module" src="options.js"></script>

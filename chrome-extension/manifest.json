@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "MadeHappen",
   "short_name": "MadeHappen",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Capture tasks from any page, run focus sessions and talk to your MadeHappen coaches without leaving the tab.",
   "minimum_chrome_version": "116",
   "icons": {
@@ -67,5 +67,8 @@
         "<all_urls>"
       ]
     }
+  ],
+  "optional_permissions": [
+    "tabs"
   ]
 }

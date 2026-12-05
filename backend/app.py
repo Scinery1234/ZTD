@@ -2089,6 +2089,61 @@ def ai_coach():
         return jsonify({'error': f'AI coaching failed: {e}'}), 500
 
 
+# === Smart focus (Chrome extension) ===
+
+def _focus_service():
+    """Build a FocusRelevanceService, or None if AI isn't configured."""
+    try:
+        from focus import FocusRelevanceService, focus_available
+    except ImportError:
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location(
+            'focus', os.path.join(BASE_DIR, 'focus.py')
+        )
+        _mod = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        FocusRelevanceService, focus_available = _mod.FocusRelevanceService, _mod.focus_available
+    if not focus_available():
+        return None
+    return FocusRelevanceService()
+
+
+@app.route('/api/focus/relevance', methods=['POST'])
+@jwt_required()
+@limiter.limit('60 per minute; 600 per day')
+def focus_relevance():
+    """Is the page the user just opened part of their focus task?
+
+    Body: {task_id? | task, site, title?}. `site` is a hostname, never a full
+    URL. Nothing is stored; the page title is not logged.
+    """
+    service = _focus_service()
+    if service is None:
+        return jsonify({'error': 'AI is not configured on this server.',
+                        'unavailable': True}), 503
+
+    user_id = int(get_jwt_identity())
+    data = request.json or {}
+    task_text, notes = (data.get('task') or '').strip(), ''
+    task_id = data.get('task_id')
+    if task_id:
+        task = Task.query.filter_by(id=task_id, user_id=user_id).first()
+        if not task:
+            return jsonify({'error': 'Task not found'}), 404
+        task_text, notes = task.description, task.notes or ''
+    site = (data.get('site') or '').strip()
+    if not task_text or not site:
+        return jsonify({'error': 'task (or task_id) and site are required'}), 400
+
+    try:
+        return jsonify(service.check(task_text, site, data.get('title') or '', notes))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception:
+        app.logger.exception('Focus relevance check failed')  # no titles in logs
+        return jsonify({'error': 'Relevance check failed'}), 502
+
+
 # === Timebox pool dismissals (synced across devices) ===
 
 @app.route('/api/timebox/dismissed/<string:date_str>', methods=['GET'])

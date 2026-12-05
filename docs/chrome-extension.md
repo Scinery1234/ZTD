@@ -56,7 +56,24 @@ goals and coach threads stay in sync with web and iOS.
 - Chrome applies the rules itself; the extension is never told which pages are visited.
 - Limits: tabs already open on a site aren't affected until they navigate; "continue" opens the site's home page, not the exact page that was blocked.
 
-### 6. Options
+### 6. Smart focus (opt-in)
+- Off by default. Turning it on in Options shows exactly what's shared, then Chrome's `tabs` prompt
+  (*"Read your browsing history"*). Turning it off removes the permission again.
+- During a focus session, once the user has stayed ~45 s on a page, the extension sends the task (by id, so the
+  server adds the task's notes), the **hostname** and the **page title** to `POST /api/focus/relevance`.
+  Never the full URL or page content; nothing outside sessions; the server stores and logs nothing about the page.
+- The backend (`backend/focus.py`) asks Claude for `relevant / unrelated / unsure` plus a one-line reason, using
+  structured JSON output at low effort. The prompt tells it to be generous and that the page title is untrusted data.
+  A refusal, bad output or outage comes back as `unsure`, and the extension stays quiet.
+- Only `unrelated` leads to a nudge: a notification *"Is this part of '<task>'?"* with **Yes, it's for this task**
+  (the site is remembered for that task and never questioned again) and **No — back to it** (goes back, counts a
+  drift; the end-of-session notification celebrates coming back). At most one nudge per site per session.
+- Costs are bounded: verdicts are remembered per task + site + title, the block list, sites the user said yes to and
+  `madehappen.app` are never sent, and there are at most 20 checks per session. Route limit 60/min, 600/day.
+- Tab-switch bursts (8 switches in 2 minutes) offer the Action Coach, at most every 10 minutes. No AI call.
+- Model: `claude-opus-5-5` by default; set `FOCUS_MODEL` (for example to a Haiku model) to trade quality for speed and cost.
+
+### 7. Options
 - Account (signed-in email and tier, sign out), server address for self-hosted/dev, block list, plain-language privacy note.
 
 ## Architecture
@@ -74,11 +91,12 @@ background service worker ─────┘        │
 - **CORS:** with a host permission for the API origin, Chrome exempts extension requests from CORS, so the
   backend's `FRONTEND_URL` allow-list does not need a `chrome-extension://` entry.
 - **Permissions:** `storage, sidePanel, contextMenus, alarms, notifications, activeTab, declarativeNetRequestWithHostAccess`
-  + host `madehappen.app`. Block-list sites and custom servers are requested at runtime through `optional_host_permissions`.
+  + host `madehappen.app`. Optional, requested at runtime: `tabs` (smart focus), block-list sites and custom servers.
 
 ## Backend changes
 
-None for v1. Worth doing before or soon after launch:
+v1 needs none. Smart focus adds `POST /api/focus/relevance` (`backend/focus.py`, tests in `tests/test_focus.py`).
+Worth doing before or soon after launch:
 
 | Change | Why |
 |---|---|
@@ -89,7 +107,7 @@ None for v1. Worth doing before or soon after launch:
 
 ## Roadmap
 
-**v1 — built (this branch):** popup capture, side-panel coaches, context menu, focus timer with site blocking, options.
+**v1 — built (this branch):** popup capture, side-panel coaches, context menu, focus timer with site blocking, opt-in smart focus, options.
 
 **v1.1**
 - Goals strip in the side panel (`/api/goals`), linking captured tasks to a milestone.
@@ -102,6 +120,12 @@ None for v1. Worth doing before or soon after launch:
 - *Calendar awareness:* show the next time-boxed block from `/api/blocks` in the popup.
 
 ## Risks and open questions
+
+- **Smart focus and the Web Store.** Sending browsing activity (site + title) to a server falls under the Chrome
+  Web Store User Data policy: it needs the in-product disclosure and consent (built), a matching section in the
+  privacy policy (to write), and the "Limited Use" certification in the listing.
+- **Smart focus cost.** Each uncached check is one Claude call. Consider making it a Pro/Premium feature
+  (the route currently allows every signed-in user).
 
 - **Web Store review for mental-health features.** The listing must say it is AI coaching, not therapy, link
   the privacy policy, and keep crisis resources visible. Crisis numbers are Australian today; international users need region-aware lists.

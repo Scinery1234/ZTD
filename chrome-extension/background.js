@@ -1,6 +1,7 @@
 // MadeHappen service worker: context menus, focus timer, keyboard commands.
 import { api, AuthError } from './lib/api.js';
 import { siteOrigin } from './lib/sites.js';
+import * as smart from './lib/smart.js';
 
 const MENU_ADD = 'mh-add-task';
 const MENU_COACH = 'mh-ask-coach';
@@ -62,7 +63,9 @@ async function startFocus({ taskId, description, minutes = 25 }) {
   await chrome.storage.local.set({ focus });
   chrome.alarms.create('focus-end', { when: focus.endsAt });
   chrome.alarms.create('focus-tick', { periodInMinutes: 1 });
-  await Promise.all([updateBadge(), syncBlockRules()]);
+  await Promise.all([updateBadge(), syncBlockRules(), smart.resetSession()]);
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  smart.onActivePage(tab);
   return focus;
 }
 
@@ -71,7 +74,7 @@ async function stopFocus() {
   await chrome.alarms.clear('focus-end');
   await chrome.alarms.clear('focus-tick');
   await chrome.action.setBadgeText({ text: '' });
-  await syncBlockRules();
+  await Promise.all([syncBlockRules(), smart.resetSession()]);
   return null;
 }
 
@@ -85,12 +88,14 @@ async function updateBadge() {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'focus-tick') return updateBadge();
+  if (alarm.name === 'smart-check') return smart.runCheck();
   if (alarm.name !== 'focus-end') return;
   const { focus } = await chrome.storage.local.get('focus');
   await stopFocus();
   if (!focus) return;
   if (focus.taskId) { try { await api.pomodoro(focus.taskId); } catch { /* offline: the session still counts locally */ } }
-  notify('Focus session done 🎉', focus.description ? `Nice work on “${focus.description}”. Take a short break.` : 'Take a short break.');
+  const back = focus.drifts ? ` You came back to it ${focus.drifts === 1 ? 'once' : `${focus.drifts} times`} — that's the skill.` : '';
+  notify('Focus session done 🎉', (focus.description ? `Nice work on “${focus.description}”. Take a short break.` : 'Take a short break.') + back);
 });
 
 // The browser may have been closed when a session ended.
@@ -133,3 +138,20 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 chrome.permissions.onAdded.addListener(syncBlockRules);
 chrome.permissions.onRemoved.addListener(syncBlockRules);
+
+// ── Smart focus (opt-in; needs the optional `tabs` permission) ────────────
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  try { smart.onActivePage(await chrome.tabs.get(tabId), { switched: true }); } catch { /* tab closed */ }
+});
+chrome.tabs.onUpdated.addListener((_id, change, tab) => {
+  if (tab.active && (change.status === 'complete' || change.title)) smart.onActivePage(tab);
+});
+chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  const [tab] = await chrome.tabs.query({ active: true, windowId });
+  smart.onActivePage(tab);
+});
+chrome.notifications.onButtonClicked.addListener((id, index) => smart.onNotificationButton(id, index));
+chrome.permissions.onRemoved.addListener(({ permissions = [] }) => {
+  if (permissions.includes('tabs')) chrome.storage.local.set({ smartFocus: false });
+});

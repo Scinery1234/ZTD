@@ -76,3 +76,34 @@ $('#addSite').addEventListener('submit', async (e) => {
 });
 
 loadSites();
+
+// ── Smart focus ────────────────────────────────────────────────────────────
+let smartOn = false;
+
+async function loadSmart() {
+  const { smartFocus } = await chrome.storage.local.get('smartFocus');
+  const on = smartOn = !!smartFocus && await chrome.permissions.contains({ permissions: ['tabs'] });
+  $('#smartToggle').textContent = on ? 'Turn off smart focus' : 'Turn on smart focus';
+  $('#smartToggle').className = on ? 'btn' : 'btn primary';
+  $('#smartStatus').textContent = on ? 'On' : '';
+}
+
+$('#smartToggle').addEventListener('click', async () => {
+  // No await before permissions.request: it must run inside the click.
+  if (smartOn) {
+    await chrome.storage.local.set({ smartFocus: false });
+    await chrome.permissions.remove({ permissions: ['tabs'] });
+  } else {
+    const granted = await chrome.permissions.request({ permissions: ['tabs'] });
+    await chrome.storage.local.set({ smartFocus: granted });
+    if (!granted) $('#smartStatus').textContent = 'Chrome permission not given, so smart focus stays off.';
+  }
+  loadSmart();
+});
+
+$('#smartForget').addEventListener('click', async () => {
+  await chrome.storage.local.remove(['smartAllowed', 'smartVerdicts']);
+  $('#smartStatus').textContent = 'Forgotten.';
+});
+
+loadSmart();

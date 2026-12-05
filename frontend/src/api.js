@@ -173,6 +173,12 @@ export const api = {
   resendVerification: () =>
     apiFetch('/auth/resend-verification', { method: 'POST' }),
   me: () => apiFetch('/auth/me'),
+  updateMe: (fields) => apiFetch('/auth/me', { method: 'PATCH', body: JSON.stringify(fields) }),
+  changePassword: (current_password, new_password) =>
+    apiFetch('/auth/change-password', { method: 'POST', body: JSON.stringify({ current_password, new_password }) }),
+  changeEmail: (email, password) =>
+    apiFetch('/auth/change-email', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  billingPortal: () => apiFetch('/stripe/billing-portal', { method: 'POST' }),
   deleteAccount: (password) =>
     apiFetch('/auth/me', { method: 'DELETE', body: JSON.stringify({ password }) }),
 

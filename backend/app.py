@@ -939,6 +939,75 @@ def get_me():
     return jsonify(user.to_dict())
 
 
+@app.route('/api/auth/me', methods=['PATCH'])
+@jwt_required()
+def update_me():
+    """Change the display name."""
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    name = ((request.json or {}).get('name') or '').strip()
+    if not name:
+        return jsonify({'error': 'Please enter a name'}), 400
+    if len(name) > 100:
+        return jsonify({'error': 'Name is too long (100 characters max)'}), 400
+    user.name = name
+    db.session.commit()
+    return jsonify(user.to_dict())
+
+
+@app.route('/api/auth/change-password', methods=['POST'])
+@jwt_required()
+@limiter.limit('5 per minute; 20 per hour')
+def change_password():
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    data = request.json or {}
+    current = data.get('current_password') or ''
+    new = data.get('new_password') or ''
+    if not check_password_hash(user.password_hash, current):
+        return jsonify({'error': 'Your current password is incorrect'}), 401
+    if len(new) < 8:
+        return jsonify({'error': 'New password must be at least 8 characters'}), 400
+    if check_password_hash(user.password_hash, new):
+        return jsonify({'error': 'That is already your password'}), 400
+    user.password_hash = generate_password_hash(new)
+    db.session.commit()
+    return jsonify({'message': 'Password changed.'})
+
+
+@app.route('/api/auth/change-email', methods=['POST'])
+@jwt_required()
+@limiter.limit('5 per minute; 20 per hour')
+def change_email():
+    """Move the account to a new address. Needs the password; the new address
+    starts unverified and gets a verification email."""
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    data = request.json or {}
+    if not check_password_hash(user.password_hash, data.get('password') or ''):
+        return jsonify({'error': 'Your password is incorrect'}), 401
+    email = (data.get('email') or '').strip().lower()
+    if not _EMAIL_RE.fullmatch(email) or len(email) > 120:
+        return jsonify({'error': 'Please enter a valid email address'}), 400
+    if email == user.email:
+        return jsonify({'error': 'That is already your email address'}), 400
+    if User.query.filter(User.email == email, User.id != user.id).first():
+        return jsonify({'error': 'Another account already uses that email'}), 409
+    user.email = email
+    user.email_verified = False
+    db.session.commit()
+
+    frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+    verify_url = f"{frontend_url}/app#verify-email?token={_make_signed_token(email, 'email-verify')}"
+    sent, _reason = _send_email_result(email, VERIFY_SUBJECT, verify_html(user.name, verify_url, frontend_url))
+    if not sent:
+        print(f'[change-email] verify URL: {verify_url}', flush=True)
+    return jsonify({'user': user.to_dict(), 'verification_sent': sent})
+
+
 @app.route('/api/auth/me', methods=['DELETE'])
 @jwt_required()
 def delete_account():
@@ -1601,6 +1670,26 @@ def create_checkout_session():
 
     except stripe.error.StripeError as e:
         return jsonify({'error': str(e)}), 400
+
+
+@app.route('/api/stripe/billing-portal', methods=['POST'])
+@jwt_required()
+def billing_portal():
+    """A Stripe customer-portal link where the user can change card, see
+    invoices, or cancel."""
+    if not stripe.api_key:
+        return jsonify({'error': 'Billing is not set up on this server.'}), 503
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user or not user.stripe_customer_id:
+        return jsonify({'error': 'There is no billing account to manage yet.'}), 404
+    frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+    try:
+        session = stripe.billing_portal.Session.create(
+            customer=user.stripe_customer_id, return_url=f'{frontend_url}/app')
+        return jsonify({'url': session.url})
+    except stripe.error.StripeError as e:
+        app.logger.error('[billing-portal] %s', e)
+        return jsonify({'error': "Couldn't open billing just now. Please try again later."}), 502
 
 
 @app.route('/api/stripe/webhook', methods=['POST'])

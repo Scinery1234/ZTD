@@ -145,7 +145,7 @@ export function AuthProvider({ children }) {
   const refreshSubscription = () => loadSubscription();
 
   return (
-    <AuthContext.Provider value={{ user, subscription, loading, login, register, logout, refreshSubscription }}>
+    <AuthContext.Provider value={{ user, setUser, subscription, loading, login, register, logout, refreshSubscription }}>
       {children}
     </AuthContext.Provider>
   );

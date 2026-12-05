@@ -27,6 +27,7 @@ import LooseThreads from './components/LooseThreads';
 import AIHub from './components/AIHub';
 import AppFooter from './components/AppFooter';
 import Onboarding from './components/Onboarding';
+import AccountPage from './pages/AccountPage';
 import CoachApp from './pages/CoachApp';
 import {
   DndContext,
@@ -331,6 +332,7 @@ function TaskApp() {
   const [dataSyncing, setDataSyncing] = useState(true);
   const [categoryOrder, setCategoryOrder] = useState([]);
   const [showPricing, setShowPricing] = useState(false);
+  const [showAccount, setShowAccount] = useState(false);
   const [limitError, setLimitError] = useState('');
   // Apple requires digital purchases to go through StoreKit and rejects apps
   // that sell subscriptions through anything else, so the native build never
@@ -747,6 +749,14 @@ function TaskApp() {
   };
 
   if (showPricing) return <PricingPage onBack={() => setShowPricing(false)} />;
+  if (showAccount) {
+    return (
+      <AccountPage
+        onBack={() => setShowAccount(false)}
+        onShowPricing={nativeApp ? null : () => { setShowAccount(false); openPricing(); }}
+      />
+    );
+  }
 
   const atLimit = subscription?.at_limit;
 
@@ -754,6 +764,7 @@ function TaskApp() {
     <div className="app">
       <Header
         onShowPricing={openPricing}
+        onShowAccount={() => setShowAccount(true)}
         onTogglePomodoro={() => setPomodoroOpen(o => !o)}
         pomodoroOpen={pomodoroOpen}
         onShowAnalytics={() => setViewMode(m => m === 'analytics' ? 'active' : 'analytics')}

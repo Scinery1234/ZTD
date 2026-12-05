@@ -334,3 +334,10 @@
 [data-theme="light"] .manage-sub a {
   color: rgba(180, 70, 0, 0.80);
 }
+
+.manage-sub-btn {
+  font: inherit; font-weight: 600; background: none; border: none; padding: 0;
+  color: #fdba74; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.manage-sub-btn:disabled { opacity: 0.6; cursor: default; }
+[data-theme="light"] .manage-sub-btn { color: #b45309; }

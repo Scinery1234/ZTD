@@ -12,7 +12,7 @@ const TIER_COLORS = {
   premium: 'linear-gradient(135deg, #fbbf24, #f97316)',
 };
 
-const Header = ({ onShowPricing, onTogglePomodoro, pomodoroOpen, onShowAnalytics, analyticsActive, onShowCalendarSync }) => {
+const Header = ({ onShowPricing, onShowAccount, onTogglePomodoro, pomodoroOpen, onShowAnalytics, analyticsActive, onShowCalendarSync }) => {
   const { user, subscription, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const tier = subscription?.tier || user?.tier || 'free';
@@ -124,10 +124,17 @@ const Header = ({ onShowPricing, onTogglePomodoro, pomodoroOpen, onShowAnalytics
                   Plans
                 </button>
               )}
+              {onShowAccount && (
+                <button className="header-btn account-btn" onClick={onShowAccount} title="Your account">
+                  Account
+                </button>
+              )}
               <button className="header-btn logout-btn" onClick={logout}>
                 Sign out
               </button>
-              <DeleteAccount onDeleted={logout} />
+              {/* Deleting the account lives on the Account page; kept here only
+                  where there is no Account page to reach it from. */}
+              {!onShowAccount && <DeleteAccount onDeleted={logout} />}
             </div>
           </div>
         )}

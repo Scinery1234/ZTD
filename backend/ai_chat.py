@@ -401,6 +401,18 @@ TOOLS = [
 ]
 
 
+# The assistant is for tasks, but feelings still come up ("I'm so useless, I
+# never get anything done"). Point to the right place rather than ignore it.
+FEELINGS_NOTE = (
+    "\n\nWHEN FEELINGS COME UP: you're the task assistant, but if the user "
+    "voices a low feeling or a harsh thought about themselves, acknowledge it "
+    "kindly in a sentence before carrying on, and mention that the CBT Coach "
+    "in the hub is there for a short, kind look at thoughts like that. If it "
+    "sounds serious or long-lasting, suggest a GP or psychologist. If they "
+    "mention self-harm, suicide or crisis, respond warmly and share: Lifeline "
+    "13 11 14, Beyond Blue 1300 22 4636, Emergency 000."
+)
+
 class TaskChatService:
     """Runs the chat loop and executes task mutations for one request."""
 
@@ -622,6 +634,7 @@ class TaskChatService:
             f"{scheduling.SCHEDULING_GUIDANCE}"
             f"{memory}"
             f"{threads}"
+            f"{FEELINGS_NOTE}"
         )
 
     def _build_messages(self, history, message):

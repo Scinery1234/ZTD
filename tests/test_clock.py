@@ -194,6 +194,11 @@ class PromptTests(unittest.TestCase):
         self.assertIn('Australia/Sydney', prompt)
         self.assertRegex(prompt, r'\d{2}:\d{2}')
 
+    def test_assistant_points_feelings_to_the_cbt_coach(self):
+        prompt = self._assistant_prompt('Australia/Sydney')
+        self.assertIn('CBT Coach', prompt)
+        self.assertIn('Lifeline 13 11 14', prompt)
+
     def test_coach_prompt_has_the_users_date_and_time(self):
         prompt = self._coach_prompt('Australia/Sydney')
         self.assertIn('Australia/Sydney', prompt)

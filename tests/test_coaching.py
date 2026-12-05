@@ -347,6 +347,46 @@ class CoachTaskEditTests(unittest.TestCase):
         names2 = {t['name'] for t in s2.client.messages.calls[0]['tools']}
         self.assertNotIn('recommend_module', names2)
 
+    def test_specialist_coaches_can_only_point_to_cbt(self):
+        for coach_id in ('action', 'exec', 'charge', 'recovery', 'clarity'):
+            s = self.svc([final_response('Hi.')])
+            s.run(self.user, coach_id, 'hello', [])
+            call = s.client.messages.calls[0]
+            tool = next(t for t in call['tools'] if t['name'] == 'recommend_module')
+            self.assertEqual(tool['input_schema']['properties']['module']['enum'], ['cbt'])
+            self.assertIn('WHEN FEELINGS COME UP', call['system'])
+            self.assertIn('GP or psychologist', call['system'])
+
+    def test_cbt_referral_card_from_a_specialist_coach(self):
+        s = self.svc([
+            tool_response(tool_block('recommend_module', {
+                'module': 'cbt', 'reason': 'That thought sounds heavy.'})),
+            final_response('There is a CBT Coach if you want it.'),
+        ])
+        out = s.run(self.user, 'action', "I'm so lazy", [])
+        self.assertEqual(out['module_suggestions'],
+                         [{'module': 'cbt', 'reason': 'That thought sounds heavy.'}])
+
+    def test_specialist_coach_cannot_recommend_other_modules(self):
+        s = self.svc([
+            tool_response(tool_block('recommend_module', {'module': 'clarity'})),
+            final_response('ok'),
+        ])
+        out = s.run(self.user, 'action', 'hi', [])
+        self.assertEqual(out['module_suggestions'], [])
+
+    def test_cbt_coach_has_no_referral_block_and_kind_rules(self):
+        s = self.svc([final_response('Hi.')])
+        s.run(self.user, 'cbt', 'hello', [])
+        system = s.client.messages.calls[0]['system']
+        self.assertNotIn('WHEN FEELINGS COME UP', system)
+        self.assertIn('NEVER LEAD THEM INTO NEGATIVE SELF-TALK', system)
+        self.assertIn("Don't ask whether they're ready", system)
+        for n, title in enumerate(['What\'s Happening', 'Feelings', 'The Thought',
+                                   'A Kinder View', 'One Small Step', 'Something Kind'], 1):
+            self.assertIn(f'{n} – {title}', system)
+        self.assertNotIn('10-step', system)
+
     def test_recommend_module_surfaces_card(self):
         s = self.svc([
             tool_response(tool_block('recommend_module', {

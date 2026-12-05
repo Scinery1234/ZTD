@@ -51,9 +51,9 @@ const TOOLS = [
     icon: '🌿',
     accent: '#4a7c59',
     name: 'CBT Coach',
-    tagline: 'Structured 10-step session',
-    desc: 'Work through what’s troubling you with a warm, guided CBT process — and turn insights into real tasks.',
-    steps: ['What’s Bothering You', 'Emotions & Behaviors', 'Beliefs', 'Challenge Beliefs', 'New Actions', 'Today’s Actions', 'Weekly Goals', 'Review Goals', 'Gratitude', 'Self-Love'],
+    tagline: 'Short, kind 6-step session',
+    desc: 'When a feeling or a harsh thought is weighing on you: name it, find a kinder way to see it, and pick one small next step.',
+    steps: ['What’s Happening', 'Feelings', 'The Thought', 'A Kinder View', 'One Small Step', 'Something Kind'],
     marker: 'Step',
   },
   {
@@ -455,7 +455,7 @@ function VoiceMenu({ voice }) {
 }
 
 // ── Conversation (shared by guide + assistant + coaches) ─────────────────────
-function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, onSelectModule, onOpenMemory, onCollapse,
+function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, onSelectModule, onOpenModule, onOpenMemory, onCollapse,
   incognito = false, onToggleIncognito }) {
   const voice = useVoice();
   const isCoach = tool.kind === 'coach';
@@ -745,7 +745,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
                   ))}
                 </div>
               )}
-              {Array.isArray(m.moduleSuggestions) && m.moduleSuggestions.length > 0 && onSelectModule && (
+              {Array.isArray(m.moduleSuggestions) && m.moduleSuggestions.length > 0 && (onSelectModule || onOpenModule) && (
                 <div className="aih-suggest">
                   {m.moduleSuggestions.map((s, j) => {
                     const t = TOOLS.find((x) => x.id === s.module);
@@ -755,7 +755,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
                         key={j}
                         className="aih-suggest__card"
                         style={{ '--accent': t.accent }}
-                        onClick={() => onSelectModule(t)}
+                        onClick={() => (onSelectModule || onOpenModule)(t)}
                       >
                         <span className="aih-suggest__icon">{t.icon}</span>
                         <span className="aih-suggest__body">
@@ -944,6 +944,7 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
           onTasksChanged={onTasksChanged}
           onBack={() => setActive(null)}
           onCrisis={showCrisis}
+          onOpenModule={setActive}
           onCollapse={isDock ? () => toggleDockCollapsed(true) : undefined}
           incognito={incognito}
           onToggleIncognito={toggleIncognito}

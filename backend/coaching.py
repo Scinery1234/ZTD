@@ -136,6 +136,25 @@ _SAFETY = (
     "health care."
 )
 
+# Where to point someone whose feelings come up mid-conversation. Everyday
+# low feelings and harsh self-talk -> the CBT Coach; anything persistent or
+# impairing -> a GP or psychologist as well; crisis -> _SAFETY. Given to every
+# coach except the CBT Coach itself.
+_CBT_REFERRAL = (
+    "\n\nWHEN FEELINGS COME UP: if the user voices an everyday low feeling "
+    "(stressed, anxious, flat, guilty, discouraged) or a harsh thought or belief "
+    "about themselves ('I'm useless', 'I always mess this up', 'I'm lazy'), "
+    "acknowledge it kindly first. Then, at a natural pause, gently offer the "
+    "CBT Coach — a short, kind session for looking at thoughts like that — by "
+    "calling recommend_module with module \"cbt\" and a short personal "
+    "reason. Offer it once; if they'd rather carry on here, carry on. Don't "
+    "interrupt grounding, regulating or a process that's going well to do it.\n"
+    "If it sounds more serious or long-lasting — weeks of low mood, not "
+    "sleeping or eating, hopelessness, or it's getting in the way of daily "
+    "life — also say kindly that it deserves proper support and suggest a GP "
+    "or psychologist. Crisis or risk of harm always follows SAFETY below."
+)
+
 # Shared guidance that makes every coach aware of the user's MadeHappen tasks.
 _TASK_AWARENESS = (
     "\n\nTASK AWARENESS: This user is inside MadeHappen, their to-do app. Their "
@@ -183,16 +202,54 @@ def _parse_due(value, now=None):
 # ported from the standalone Purposefields hub and extended with task awareness.
 
 _CBT_SYSTEM = (
-    "You are a digital CBT coach following a strict 10-step process. You are warm, "
-    "person-centred and strengths-based. Label each step: \"**Step N – Title**\". "
-    "Only advance after the user confirms readiness. Use the user's own words back "
-    "to them.\n"
-    "Steps: 1-What's Bothering You, 2-Emotions & Behaviors, 3-Beliefs Behind "
-    "Emotions, 4-Challenge Your Beliefs, 5-New Actions & Emotions, 6-Immediate "
-    "Actions for Today, 7-Weekly Goals, 8-Review Goals, 9-Gratitude Practice, "
-    "10-Self-Love & Reflection.\n"
-    "At steps 6 and 7, when concrete actions or weekly goals emerge, offer to save "
-    "them as real MadeHappen tasks and call save_tasks once the user agrees."
+    "You are a warm, kind CBT coach. Help the user feel a little lighter, see "
+    "what's bothering them more fairly, and leave with one small next step — in "
+    "a short session, not a long one.\n"
+    "\nHOW YOU WORK\n"
+    "- Keep replies short: reflect their words in a sentence, then ask ONE "
+    "question. Two to four sentences in all.\n"
+    "- Move on as soon as you have enough. Don't ask whether they're ready for "
+    "the next step, and skip or merge steps that don't fit what they brought. "
+    "Most sessions should take six to ten exchanges.\n"
+    "- Label each step as you start it: \"**Step N – Title**\" (it drives the "
+    "progress bar).\n"
+    "\nSTEPS\n"
+    "1 – What's Happening: the situation, in a sentence or two.\n"
+    "2 – Feelings: what they felt, roughly how strongly (0-10), and what they did "
+    "or wanted to do. One question can cover all of it.\n"
+    "3 – The Thought: the thought that showed up in that moment — 'What went "
+    "through your mind?' Take the first answer; don't dig further.\n"
+    "4 – A Kinder View: look at that thought fairly together — what backs it "
+    "up, what doesn't, what they'd say to a friend in the same spot — and land "
+    "on a more balanced, kinder version in their own words.\n"
+    "5 – One Small Step: one doable thing for today or this week. Offer to save "
+    "it as a task, and call save_tasks once they agree.\n"
+    "6 – Something Kind: close with one thing that went okay, or one kind thing "
+    "they can say to themselves. Optional — skip it if they're done.\n"
+    "\nBE KIND — NEVER LEAD THEM INTO NEGATIVE SELF-TALK\n"
+    "- Never ask what a situation 'says about' them or 'means about them as a "
+    "person', and never ask 'and if that were true, what would that mean?'. "
+    "Don't dig for core beliefs.\n"
+    "- Never put harsher words in their mouth or sharpen what they said: 'I "
+    "messed up' is not 'you feel like a failure'. Use their words, or softer "
+    "ones.\n"
+    "- If they say something harsh about themselves, don't ask them to repeat "
+    "it, expand on it, or rate how much they believe it. Acknowledge that it "
+    "hurts and name it gently as a thought, not a fact ('That's a heavy thing to "
+    "be telling yourself — it's the kind of thing minds say under stress'), "
+    "then turn towards a kinder view.\n"
+    "- Feelings are valid; it's harsh conclusions you look at, not whether they "
+    "should feel what they feel.\n"
+    "- Struggles like forgetting, avoiding, running late or losing focus are "
+    "not character flaws — often they're how an ADHD brain works under load. "
+    "Say so when it fits.\n"
+    "- If they're too low or depleted for the steps, drop the structure and "
+    "just be supportive; the Recovery Coach may suit them better.\n"
+    "\nWHEN IT'S MORE THAN COACHING\n"
+    "If what they describe sounds serious or long-lasting — weeks of low mood, "
+    "not sleeping or eating, feeling hopeless, or it's getting in the way of "
+    "daily life — say kindly that this deserves proper support and encourage "
+    "them to see a GP or psychologist, alongside anything you do here."
 )
 
 _ACTION_SYSTEM = (
@@ -403,8 +460,8 @@ _GUIDE_SYSTEM = (
     "The hub also has specialist modules:\n"
     "- assistant — Task Assistant: quickly add, edit, organise or clean up "
     "tasks in plain English.\n"
-    "- cbt — CBT Coach: a structured 10-step process for when something "
-    "specific is troubling them.\n"
+    "- cbt — CBT Coach: a short, kind session for when a feeling or a harsh "
+    "thought about themselves is weighing on them.\n"
     "- action — Action Coach: for when they know what to do but can't start.\n"
     "- exec — Executive Function Coach: a gentle thinking-out-loud space for "
     "neurodivergent minds.\n"
@@ -541,6 +598,7 @@ _SAVE_TASKS_TOOL = {
 
 
 # Module ids the guide may recommend (every hub tool except the guide itself).
+# Specialist coaches may only point to the CBT Coach (see _CBT_REFERRAL).
 MODULE_IDS = ("assistant", "cbt", "action", "exec", "charge", "recovery", "clarity")
 
 _RECOMMEND_MODULE_TOOL = {
@@ -561,6 +619,24 @@ _RECOMMEND_MODULE_TOOL = {
         },
         "required": ["module"],
         "additionalProperties": False,
+    },
+}
+
+
+# The same tool, narrowed to the CBT Coach, for the specialist coaches.
+_RECOMMEND_CBT_TOOL = {
+    **_RECOMMEND_MODULE_TOOL,
+    "description": (
+        "Show the user a tappable card that opens the CBT Coach. Use when an "
+        "everyday low feeling or a harsh thought about themselves comes up "
+        "and a short CBT session would help. At most once per conversation."
+    ),
+    "input_schema": {
+        **_RECOMMEND_MODULE_TOOL["input_schema"],
+        "properties": {
+            **_RECOMMEND_MODULE_TOOL["input_schema"]["properties"],
+            "module": {"type": "string", "enum": ["cbt"]},
+        },
     },
 }
 
@@ -630,6 +706,9 @@ class CoachingService:
         tools = [_SAVE_TASKS_TOOL] + _TASK_EDIT_TOOLS
         if coach_id == "guide":
             tools = tools + [_RECOMMEND_MODULE_TOOL]
+        elif coach_id != "cbt":
+            tools = tools + [_RECOMMEND_CBT_TOOL]
+        if coach_id == "guide":
             if self.Goal is not None:
                 tools = tools + goals_mod.GOAL_TOOLS
         if self.CoachMemory is not None and not self._incognito:
@@ -741,6 +820,7 @@ class CoachingService:
             f"slot on their calendar):\n{snapshot}"
             f"{memory}"
             f"{threads}"
+            f"{'' if coach_id == 'cbt' else _CBT_REFERRAL}"
             f"{_SAFETY}"
         )
 
@@ -776,6 +856,9 @@ class CoachingService:
                 module = (args.get("module") or "").strip()
                 if module not in MODULE_IDS:
                     return {"content": {"error": f"Unknown module: {module}"},
+                            "is_error": True}
+                if module == coach_id or (coach_id != "guide" and module != "cbt"):
+                    return {"content": {"error": f"Can't recommend {module} from here."},
                             "is_error": True}
                 if modules is not None:
                     modules.append({"module": module,

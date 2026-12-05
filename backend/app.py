@@ -541,6 +541,7 @@ _EMAIL_RE = re.compile(r'[\w.+-]+@[\w-]+(\.[\w-]+)+')
 # The most recent send failure, for /api/health. Email addresses are removed,
 # since that route is public.
 _last_email_error = {'message': None, 'at': None}
+_last_calendar_error = {'provider': None, 'message': None, 'at': None}
 
 
 def _email_from() -> str:
@@ -603,11 +604,67 @@ def _email_diagnostics() -> dict:
         'from_domain': m.group(1).rstrip('>').lower() if m else None,
         'from_is_default': not os.getenv('RESEND_FROM_EMAIL'),
         'frontend_url_set': bool(frontend),
-        'links_point_to_localhost': (not frontend) or 'localhost' in frontend,
+        'links_go_to': _frontend_url(),
+        'links_point_to_localhost': 'localhost' in _frontend_url(),
         'last_error': _last_email_error['message'],
         'last_error_hint': _email_hint(_last_email_error['message'] or '') or None,
         'last_error_at': _last_email_error['at'],
     }
+
+
+def _request_base_url() -> str:
+    """This server's own public address, as the browser reached it. Railway
+    terminates HTTPS in front of us, so trust its X-Forwarded-Proto/Host."""
+    try:
+        proto = (request.headers.get('X-Forwarded-Proto') or request.scheme or 'http').split(',')[0].strip()
+        host = (request.headers.get('X-Forwarded-Host') or request.host or '').split(',')[0].strip()
+        return f'{proto}://{host}'.rstrip('/') if host else ''
+    except RuntimeError:          # outside a request
+        return ''
+
+
+def _frontend_url() -> str:
+    """Where links in emails and redirects should send people. FRONTEND_URL
+    if set; otherwise this server's own address (it serves the app at /app),
+    which beats the old default of localhost."""
+    return (os.getenv('FRONTEND_URL') or _request_base_url() or 'http://localhost:3000').rstrip('/')
+
+
+def _backend_url() -> str:
+    """Public address of this API, for OAuth redirect URIs. BACKEND_URL if set,
+    else the address this request came in on. Deliberately not FRONTEND_URL:
+    if the site's domain points at a static host, /api/... there never reaches
+    this server, and Google/Microsoft would send people to a dead end."""
+    return (os.getenv('BACKEND_URL') or _request_base_url() or 'http://localhost:5001').rstrip('/')
+
+
+def _note_calendar_error(provider, message):
+    _last_calendar_error.update(
+        provider=provider,
+        message=_EMAIL_RE.sub('[email]', str(message or ''))[:300],
+        at=datetime.utcnow().isoformat(timespec='seconds') + 'Z')
+
+
+def _calendar_diagnostics() -> dict:
+    """For /api/health: which calendar settings are present (never values),
+    and the exact redirect URIs to register with Google and Microsoft."""
+    out = {}
+    for provider in ('google', 'microsoft'):
+        prefix = provider.upper()
+        out[provider] = {
+            'client_id_set': bool((os.getenv(f'{prefix}_CLIENT_ID') or '').strip()),
+            'client_secret_set': bool((os.getenv(f'{prefix}_CLIENT_SECRET') or '').strip()),
+            'redirect_uri_to_register': _calendar_redirect_uri(provider),
+        }
+    out['backend_url_set'] = bool(os.getenv('BACKEND_URL'))
+    out['last_error'] = _last_calendar_error['message']
+    out['last_error_provider'] = _last_calendar_error['provider']
+    out['last_error_at'] = _last_calendar_error['at']
+    return out
+
+
+def _calendar_redirect_uri(provider: str) -> str:
+    return f"{_backend_url()}/api/calendar/callback/{provider}"
 
 
 def _make_signed_token(value: str, salt: str) -> str:
@@ -783,7 +840,7 @@ def register():
     db.session.commit()
 
     # Send email verification
-    frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+    frontend_url = _frontend_url()
     verify_token = _make_signed_token(email, 'email-verify')
     verify_url = f"{frontend_url}/app#verify-email?token={verify_token}"
     html = verify_html(user.name, verify_url, frontend_url)
@@ -826,7 +883,7 @@ def forgot_password():
     if user:
         s = URLSafeTimedSerializer(app.config['JWT_SECRET_KEY'])
         token = s.dumps(email, salt='pw-reset')
-        frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+        frontend_url = _frontend_url()
         reset_url = f"{frontend_url}/app#reset-password?token={token}"
 
         html = (
@@ -897,7 +954,7 @@ def verify_email():
         user.email_verified = True
         db.session.commit()
         # Send welcome email
-        frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+        frontend_url = _frontend_url()
         app_url = f"{frontend_url}/app"
         _send_email(email, WELCOME_SUBJECT, welcome_html(user.name, app_url, frontend_url))
 
@@ -915,7 +972,7 @@ def resend_verification():
     if user.email_verified:
         return jsonify({'message': 'Email is already verified.'}), 200
 
-    frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+    frontend_url = _frontend_url()
     verify_token = _make_signed_token(user.email, 'email-verify')
     verify_url = f"{frontend_url}/app#verify-email?token={verify_token}"
     html = verify_html(user.name, verify_url, frontend_url)
@@ -1000,7 +1057,7 @@ def change_email():
     user.email_verified = False
     db.session.commit()
 
-    frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+    frontend_url = _frontend_url()
     verify_url = f"{frontend_url}/app#verify-email?token={_make_signed_token(email, 'email-verify')}"
     sent, _reason = _send_email_result(email, VERIFY_SUBJECT, verify_html(user.name, verify_url, frontend_url))
     if not sent:
@@ -1656,7 +1713,7 @@ def create_checkout_session():
             user.stripe_customer_id = customer.id
             db.session.commit()
 
-        frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000')
+        frontend_url = _frontend_url()
         session = stripe.checkout.Session.create(
             customer=user.stripe_customer_id,
             payment_method_types=['card'],
@@ -1682,7 +1739,7 @@ def billing_portal():
     user = db.session.get(User, int(get_jwt_identity()))
     if not user or not user.stripe_customer_id:
         return jsonify({'error': 'There is no billing account to manage yet.'}), 404
-    frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+    frontend_url = _frontend_url()
     try:
         session = stripe.billing_portal.Session.create(
             customer=user.stripe_customer_id, return_url=f'{frontend_url}/app')
@@ -1808,7 +1865,7 @@ def health():
         'ready': natural_voice.configured(),
     }
     return jsonify({'status': 'ok', 'ai': ai_info, 'email': _email_diagnostics(),
-                    'natural_voice': voice_info})
+                    'natural_voice': voice_info, 'calendar': _calendar_diagnostics()})
 
 
 @app.route('/api/admin/test-email', methods=['POST'])
@@ -1884,8 +1941,7 @@ def calendar_auth_start(provider):
             'not_configured': True,
         }), 503
 
-    base_url = os.getenv('FRONTEND_URL', 'http://localhost:5001').rstrip('/')
-    redirect_uri = f"{base_url}/api/calendar/callback/{provider}"
+    redirect_uri = _calendar_redirect_uri(provider)
     state = _make_signed_token(str(user_id), 'cal-oauth-state')
 
     if provider == 'google':
@@ -1931,13 +1987,16 @@ def calendar_auth_start(provider):
 
 @app.route('/api/calendar/callback/<provider>', methods=['GET'])
 def calendar_auth_callback(provider):
-    frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+    frontend_url = _frontend_url()
     error_redirect = f"{frontend_url}/app#calendar-connected?error=1"
 
     code = request.args.get('code')
     state = request.args.get('state', '')
 
     if not code:
+        err = request.args.get('error_description') or request.args.get('error')
+        if err:
+            _note_calendar_error(provider, err)
         return redirect(error_redirect)
 
     try:
@@ -1950,11 +2009,10 @@ def calendar_auth_callback(provider):
     if not user:
         return redirect(error_redirect)
 
-    base_url = os.getenv('FRONTEND_URL', 'http://localhost:5001').rstrip('/')
-    redirect_uri = f"{base_url}/api/calendar/callback/{provider}"
+    redirect_uri = _calendar_redirect_uri(provider)
 
     # Allow insecure transport in dev (Google rejects http:// otherwise)
-    if not base_url.startswith('https://'):
+    if not redirect_uri.startswith('https://'):
         os.environ['OAUTHLIB_INSECURE_TRANSPORT'] = '1'
 
     try:
@@ -2001,6 +2059,7 @@ def calendar_auth_callback(provider):
             )
             if 'access_token' not in result:
                 app.logger.error('MS token exchange failed: %s', result.get('error_description'))
+                _note_calendar_error(provider, result.get('error_description') or result.get('error') or 'token exchange failed')
                 return redirect(error_redirect)
             conn = CalendarConnection.query.filter_by(user_id=user_id, provider='microsoft').first()
             if not conn:
@@ -2017,6 +2076,7 @@ def calendar_auth_callback(provider):
 
     except Exception as exc:
         app.logger.error('Calendar auth callback error (%s): %s', provider, exc)
+        _note_calendar_error(provider, str(exc))
         return redirect(error_redirect)
 
 

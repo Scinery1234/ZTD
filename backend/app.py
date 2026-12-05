@@ -1893,7 +1893,11 @@ def health():
                    'api_key_set': bool(os.getenv('ANTHROPIC_API_KEY'))}
     voice_info = {
         'api_key_set': bool(natural_voice.api_key()),
-        'voice_id_set': bool(natural_voice.voice_id()),
+        'voice_id_set': bool(natural_voice.voices()),
+        'voices': [v['name'] for v in natural_voice.voices()],
+        'last_error': natural_voice.last_error['code'] or natural_voice.last_error['message'],
+        'last_error_hint': natural_voice.last_error['hint'],
+        'last_error_at': natural_voice.last_error['at'],
         'model': natural_voice.model_id(),
         'monthly_char_limit': natural_voice.monthly_limit(),
         'ready': natural_voice.configured(),
@@ -2408,7 +2412,9 @@ def _voice_status(user):
         'limit': limit,
         'model': natural_voice.model_id(),
         'missing': [name for name, ok in (('ELEVENLABS_API_KEY', natural_voice.api_key()),
-                                          ('ELEVENLABS_VOICE_ID', natural_voice.voice_id())) if not ok],
+                                          ('ELEVENLABS_VOICES', natural_voice.voices())) if not ok],
+        'voices': natural_voice.voices(),
+        'last_error_hint': natural_voice.last_error['hint'],
     }
 
 
@@ -2435,7 +2441,9 @@ def voice_speak():
     if not natural_voice.configured():
         return jsonify({'error': 'Natural voice is not set up on this server', 'fallback': True}), 503
 
-    text = natural_voice.clean_text((request.json or {}).get('text') or '')
+    body = request.json or {}
+    text = natural_voice.clean_text(body.get('text') or '')
+    chosen_voice = natural_voice.voice_id(body.get('voice'))
     if not text:
         return jsonify({'error': 'Nothing to say'}), 400
     if len(text) > natural_voice.MAX_CHARS_PER_REQUEST:
@@ -2449,19 +2457,25 @@ def voice_speak():
                         'allowance_used_up': True}), 402
 
     try:
-        upstream = natural_voice.synthesize(text)
-    except Exception:
+        upstream = natural_voice.synthesize(text, voice=chosen_voice)
+    except Exception as exc:
         app.logger.exception('Natural voice request failed')
-        return jsonify({'error': 'Natural voice is unavailable right now', 'fallback': True}), 502
+        natural_voice.last_error.update(status=None, code='network', message=str(exc)[:200],
+                                        hint="The server couldn't reach ElevenLabs.",
+                                        at=datetime.utcnow().isoformat(timespec='seconds') + 'Z')
+        return jsonify({'error': 'Natural voice is unavailable right now', 'fallback': True,
+                        'reason': 'network'}), 502
     if upstream.status_code != 200:
         detail = ''
         try:
-            detail = (upstream.text or '')[:300]
+            detail = (upstream.text or '')[:2000]
         except Exception:
             pass
         app.logger.warning('ElevenLabs returned %s: %s', upstream.status_code, detail)
         upstream.close()
-        return jsonify({'error': 'Natural voice is unavailable right now', 'fallback': True}), 502
+        err = natural_voice.note_error(upstream.status_code, detail)
+        return jsonify({'error': 'Natural voice is unavailable right now', 'fallback': True,
+                        'reason': err['code'], 'hint': err['hint']}), 502
 
     # Audio is on its way: count it now, then stream it straight through.
     natural_voice.add_usage(db, VoiceUsage, user.id, len(text))

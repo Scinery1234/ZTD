@@ -1,3 +1,4 @@
+import { ManageBillingButton } from './AccountPage';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api';
@@ -120,15 +121,8 @@ function PricingPage({ onBack }) {
         <p>All plans include a 14-day money-back guarantee. Payments processed securely by Stripe.</p>
         {currentTier !== 'free' && subscription?.has_subscription && (
           <p className="manage-sub">
-            To manage or cancel your subscription, visit your{' '}
-            <a
-              href="https://billing.stripe.com/p/login/test_placeholder"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              billing portal
-            </a>
-            .
+            To update your card, see invoices or cancel:{' '}
+            <ManageBillingButton className="manage-sub-btn" />
           </p>
         )}
       </div>

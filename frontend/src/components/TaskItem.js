@@ -23,6 +23,93 @@ class SmartPointerSensor extends PointerSensor {
   ];
 }
 
+// The task's hat, shown in the row and changeable from it. Hovering the pill
+// opens the list of hats (a short delay so brushing past doesn't flash it); one
+// click picks. Touch screens have no hover, so a tap opens it instead. Moving to
+// the list is allowed a moment's grace so the pointer can travel from the pill.
+const HAT_OPEN_DELAY = 140;   // ms
+const HAT_CLOSE_DELAY = 220;  // ms
+
+function HatSwitcher({ hats, hatId, onChange }) {
+  const [open, setOpen] = useState(false);
+  const timer = useRef(null);
+  const wrapRef = useRef(null);
+  const current = hats.find((h) => h.id === hatId) || null;
+
+  const canHover = typeof window !== 'undefined' && window.matchMedia
+    && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+  const later = (fn, ms) => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(fn, ms);
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  // Close on a click anywhere else, or Escape.
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDoc = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const pick = (id) => {
+    setOpen(false);
+    if (id !== hatId) onChange(id);
+  };
+
+  return (
+    <span
+      className="hat-switch"
+      ref={wrapRef}
+      onMouseEnter={canHover ? () => later(() => setOpen(true), HAT_OPEN_DELAY) : undefined}
+      onMouseLeave={canHover ? () => later(() => setOpen(false), HAT_CLOSE_DELAY) : undefined}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        className={`hat-switch__pill${current ? '' : ' hat-switch__pill--none'}`}
+        style={current?.color ? { '--hat': current.color } : undefined}
+        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={current ? `Hat: ${current.name} — change` : 'Choose a hat'}
+      >
+        {current ? (
+          <>
+            <span className="hat-switch__emoji" aria-hidden="true">{current.emoji}</span>
+            <span className="hat-switch__name">{current.name}</span>
+          </>
+        ) : '＋ hat'}
+      </button>
+      {open && (
+        <span className="hat-switch__menu" role="menu" aria-label="Move to hat">
+          {hats.map((h) => (
+            <button
+              key={h.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={h.id === hatId}
+              className={`hat-switch__opt${h.id === hatId ? ' hat-switch__opt--on' : ''}`}
+              style={{ '--hat': h.color || '#f97316' }}
+              onClick={(e) => { e.stopPropagation(); pick(h.id); }}
+            >
+              <span className="hat-switch__emoji" aria-hidden="true">{h.emoji}</span>
+              <span className="hat-switch__name">{h.name}</span>
+              {h.id === hatId && <span className="hat-switch__tick" aria-hidden="true">✓</span>}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function SortableSubtaskRow({ st, onUpdate, onRemove, onAddNew, shouldFocus, onFocused }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: st.id });
   const inputRef = useRef(null);
@@ -406,6 +493,13 @@ const TaskItem = ({
           <div className="task-description">{task.description}</div>
 
           <div className="task-meta">
+            {viewMode === 'active' && !selectMode && Array.isArray(hats) && hats.length > 0 && (
+              <HatSwitcher
+                hats={hats}
+                hatId={task.hat_id ?? null}
+                onChange={(id) => onUpdate({ hat_id: id })}
+              />
+            )}
             {task.category && (
               <span
                 className="task-category clickable-category"

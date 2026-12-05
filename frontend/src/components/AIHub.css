@@ -434,6 +434,15 @@
   font-family: inherit;
 }
 .aih-voice__range { width: 100%; accent-color: var(--accent); }
+/* The chosen speed, read out as a number beside the slider. */
+.aih-voice__rate {
+  align-self: flex-end;
+  margin-top: -2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.72);
+}
+[data-theme="light"] .aih-voice__rate { color: #4a4238; }
 .aih-voice__actions { display: flex; justify-content: flex-end; }
 .aih-voice__act {
   background: color-mix(in srgb, var(--accent) 22%, transparent);

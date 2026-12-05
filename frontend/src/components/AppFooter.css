@@ -1,0 +1,50 @@
+/* Signed-in app footer. Quiet on purpose: it's for finding Help, About, Privacy
+   and Terms, not for competing with the task list. Dark theme is the default;
+   light overrides at the bottom. */
+.app-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 18px;
+  padding: 22px 16px calc(28px + env(safe-area-inset-bottom, 0px));
+  /* Clear the floating AI button on phones so it never sits on a link. */
+  padding-right: max(16px, calc(16px + env(safe-area-inset-right, 0px)));
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.app-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+}
+
+.app-footer a {
+  color: rgba(255, 255, 255, 0.78);
+  text-decoration: none;
+  /* A comfortable tap target without looking like a button. */
+  padding: 8px 4px;
+  border-radius: 6px;
+}
+.app-footer a:hover,
+.app-footer a:focus-visible {
+  color: #fdba74;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.app-footer__dot { opacity: 0.5; }
+.app-footer__copy { margin: 0; }
+
+@media (max-width: 900px) {
+  /* The AI hub's round button sits bottom-right; leave room under it. */
+  .app-footer { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+}
+
+[data-theme="light"] .app-footer { color: #6b6155; }
+[data-theme="light"] .app-footer a { color: #4a4238; }
+[data-theme="light"] .app-footer a:hover,
+[data-theme="light"] .app-footer a:focus-visible { color: #b45309; }

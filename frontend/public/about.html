@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>About — happen</title>
+  <meta name="description" content="About happen — a task list, day planner and AI coaching in one place." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;0,800;1,700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --orange:     #f97316;
+      --amber:      #fbbf24;
+      --orange-dk:  #ea580c;
+      --bg-dark:    #141008;
+      --bg-dark2:   #1a1208;
+      --bg-warm:    #faf7f2;
+      --bg-warm2:   #f3ede4;
+      --text-dark:  #1c1209;
+      --text-mid:   rgba(28,18,9,.55);
+      --text-faint: rgba(28,18,9,.38);
+      --white:      #ffffff;
+      --grad:       linear-gradient(135deg, var(--orange), var(--amber));
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 1.6;
+      color: var(--text-dark);
+      background: var(--white);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container { width: 100%; max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+    .container-narrow { width: 100%; max-width: 760px; margin: 0 auto; padding: 0 24px; }
+
+    /* Nav */
+    nav {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(255,255,255,.9); backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(28,18,9,.07);
+      padding: 14px 0;
+    }
+    .nav-inner { display: flex; align-items: center; justify-content: space-between; }
+    .logo { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; }
+    .logo-mark {
+      width: 26px; height: 26px; border-radius: 7px;
+      background: linear-gradient(135deg, var(--orange), var(--amber));
+      display: flex; align-items: center; justify-content: center;
+    }
+    .logo-word { font-weight: 700; font-size: 17px; color: var(--text-dark); letter-spacing: -.3px; }
+    .nav-cta {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--orange); color: white; font-size: 14px; font-weight: 600;
+      padding: 8px 18px; border-radius: 8px; text-decoration: none;
+      transition: background .2s;
+    }
+    .nav-cta:hover { background: var(--orange-dk); }
+
+    /* Page header */
+    .page-header {
+      background: var(--bg-dark);
+      padding: 72px 0 56px;
+      text-align: center;
+    }
+    .page-header-label {
+      font-size: 12px; font-weight: 600; letter-spacing: 1px;
+      text-transform: uppercase; color: var(--orange);
+      margin-bottom: 14px;
+    }
+    .page-header h1 {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-size: clamp(32px, 5vw, 52px);
+      color: #fff;
+      margin-bottom: 16px;
+      line-height: 1.15;
+    }
+    .page-header-meta { font-size: 14px; color: rgba(255,255,255,.35); }
+
+    /* Content */
+    .legal-body { padding: 64px 0 96px; }
+
+    .legal-body h2 {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-size: 22px;
+      color: var(--text-dark);
+      margin: 48px 0 12px;
+      padding-top: 48px;
+      border-top: 1px solid var(--bg-warm2);
+    }
+    .legal-body h2:first-of-type { margin-top: 0; padding-top: 0; border-top: none; }
+
+    .legal-body h3 {
+      font-size: 15px; font-weight: 600;
+      color: var(--text-dark);
+      margin: 24px 0 8px;
+    }
+
+    .legal-body p {
+      font-size: 15px; color: var(--text-mid);
+      line-height: 1.75; margin-bottom: 14px;
+    }
+
+    .legal-body ul, .legal-body ol {
+      padding-left: 22px; margin-bottom: 14px;
+    }
+    .legal-body li {
+      font-size: 15px; color: var(--text-mid);
+      line-height: 1.75; margin-bottom: 6px;
+    }
+
+    .legal-body a { color: var(--orange); text-decoration: none; }
+    .legal-body a:hover { text-decoration: underline; }
+
+    .highlight-box {
+      background: var(--bg-warm); border-left: 3px solid var(--orange);
+      border-radius: 0 8px 8px 0; padding: 16px 20px; margin: 20px 0;
+    }
+    .highlight-box p { margin-bottom: 0; }
+
+    /* Footer */
+    footer {
+      background: var(--bg-dark);
+      border-top: 1px solid rgba(255,255,255,.06);
+      padding: 40px 0 28px;
+    }
+    .footer-bottom {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 16px;
+    }
+    .footer-copy { font-size: 12px; color: rgba(255,255,255,.22); }
+    .footer-links-row { display: flex; gap: 24px; }
+    .footer-links-row a {
+      font-size: 12px; color: rgba(255,255,255,.28);
+      text-decoration: none; transition: color .2s;
+    }
+    .footer-links-row a:hover { color: rgba(249,115,22,.8); }
+  </style>
+</head>
+<body>
+
+<nav>
+  <div class="container">
+    <div class="nav-inner">
+      <a href="/" class="logo">
+        <span class="logo-mark">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+            <polyline points="1.5,6.5 5,10 11.5,3" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span class="logo-word">happen</span>
+      </a>
+      <a href="/app" class="nav-cta">Get started</a>
+    </div>
+  </div>
+</nav>
+
+<div class="page-header">
+  <div class="container">
+    <p class="page-header-label">About</p>
+    <h1>About happen</h1>
+    <p class="page-header-meta">A task list, a day planner and a coach, in one place.</p>
+  </div>
+</div>
+
+<div class="legal-body">
+  <div class="container-narrow">
+
+    <div class="highlight-box">
+      <p>happen is for people whose to-do list isn't the hard part — starting is. It pairs a simple
+      task list and a visual day planner with AI coaches that help you get unstuck, so the plan and
+      the support live in the same place.</p>
+    </div>
+
+    <h2>What's in it</h2>
+    <ul>
+      <li><strong>Tasks and hats:</strong> one list for everything, grouped by the different roles you
+      wear — work, home, side projects — so you can look at one part of your life at a time.</li>
+      <li><strong>Timebox:</strong> drag tasks onto your day so they have a real time, see what fits,
+      and block out time for things that aren't tasks, like the school run.</li>
+      <li><strong>Goals:</strong> bigger aims broken into milestones, with the tasks that move each one forward.</li>
+      <li><strong>Coaches:</strong> conversations that help with getting started, settling overwhelm,
+      working through difficult thoughts, recovering from burnout and making decisions. They can see
+      your tasks and add new ones when you ask.</li>
+      <li><strong>Loose threads:</strong> a place to park thoughts so they stop taking up space in your head.</li>
+    </ul>
+
+    <h2>What the coaches are — and aren't</h2>
+    <p>The coaches are AI, and they offer coaching and reflection, not therapy or medical advice. If
+    you're struggling, please talk to a professional or someone you trust. If you're in crisis,
+    contact your local emergency number; in Australia you can call Lifeline on 13 11 14.</p>
+
+    <h2>Your data</h2>
+    <p>Your tasks and conversations belong to you. You can delete your account and everything in it
+    at any time from the app. Our <a href="/privacy.html">Privacy Policy</a> explains what we store
+    and why.</p>
+
+    <h2>Get in touch</h2>
+    <p>Questions, ideas or something not working? Email
+    <a href="mailto:hello@happen.app">hello@happen.app</a>.</p>
+
+  </div>
+</div>
+
+<footer>
+  <div class="container">
+    <div class="footer-bottom">
+      <p class="footer-copy">© <span id="year"></span> happen. All rights reserved.</p>
+      <div class="footer-links-row">
+        <a href="/help.html">Help</a>
+        <a href="/about.html">About</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/terms.html">Terms</a>
+        <a href="/">Home</a>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script>
+  document.getElementById('year').textContent = new Date().getFullYear();
+</script>
+</body>
+</html>

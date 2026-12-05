@@ -988,3 +988,121 @@
 [data-theme="light"] .edit-notes-upgrade-text {
   color: rgba(28, 18, 9, 0.35);
 }
+
+/* ── Hat switcher in the task row ──────────────────────────────────────────
+   The hat pill sits first in the row's badges; hovering it (or tapping, on
+   touch) opens the list of hats. Each row is its own stacking layer — the
+   backdrop-filter makes it one — so later rows would paint over an open menu.
+   The row holding the open menu lifts itself above its neighbours. */
+.task-item:has(.hat-switch__menu) { position: relative; z-index: 40; }
+
+.hat-switch { position: relative; display: inline-flex; }
+
+.hat-switch__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 150px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 20px;
+  cursor: pointer;
+  color: rgba(255, 255, 255, 0.85);
+  background: color-mix(in srgb, var(--hat, #94a3b8) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--hat, #94a3b8) 55%, transparent);
+  transition: background 0.15s, border-color 0.15s;
+}
+.hat-switch__pill:hover,
+.hat-switch__pill[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--hat, #94a3b8) 36%, transparent);
+  border-color: var(--hat, #94a3b8);
+}
+.hat-switch__pill--none {
+  color: rgba(255, 255, 255, 0.55);
+  border-style: dashed;
+  background: transparent;
+}
+.hat-switch__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.hat-switch__emoji { flex-shrink: 0; }
+
+.hat-switch__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 50;
+  min-width: 190px;
+  max-width: 260px;
+  max-height: 280px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 12px;
+  background: #241709;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  animation: hat-switch-in 0.12s ease-out;
+}
+/* An invisible bridge across the gap, so moving from pill to menu doesn't
+   count as leaving and close it. */
+.hat-switch__menu::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -8px;
+  height: 8px;
+}
+@keyframes hat-switch-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.hat-switch__opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: rgba(255, 255, 255, 0.88);
+  background: transparent;
+  border: none;
+  border-left: 3px solid var(--hat, #f97316);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.hat-switch__opt:hover,
+.hat-switch__opt:focus-visible {
+  background: color-mix(in srgb, var(--hat, #f97316) 20%, transparent);
+  outline: none;
+}
+.hat-switch__opt--on { font-weight: 600; }
+.hat-switch__opt .hat-switch__name { flex: 1; }
+.hat-switch__tick { color: #fdba74; }
+
+/* On phones the menu is opened by tap; give it more room to hit. */
+@media (hover: none) {
+  .hat-switch__opt { min-height: 44px; }
+}
+
+[data-theme="light"] .hat-switch__pill { color: #3d3428; }
+[data-theme="light"] .hat-switch__pill--none { color: #6b6155; }
+[data-theme="light"] .hat-switch__menu {
+  background: #fffdf9;
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+}
+[data-theme="light"] .hat-switch__opt { color: #2b2219; }
+[data-theme="light"] .hat-switch__tick { color: #b45309; }

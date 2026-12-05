@@ -14,6 +14,7 @@ import './AIHub.css';
  * resilience, and getting executive-function support.
  */
 
+const VOICE_RATE_MAX = 2;   // fastest read-aloud speed offered
 const CONSENT_KEY = 'mh_ai_consent_v1';
 const CONSENT_MAX_AGE_DAYS = 90;
 
@@ -416,15 +417,20 @@ function VoiceMenu({ voice }) {
 
           <div className="aih-voice__row aih-voice__field">
             <span className="aih-voice__label">Speed</span>
+            {/* Up to 2×: past that most system voices stop getting faster or
+                turn to mush. The number shows what you've picked, since a
+                slider alone doesn't say whether 1.6 is "a bit" or "a lot". */}
             <input
               className="aih-voice__range"
               type="range"
               min="0.7"
-              max="1.3"
+              max={VOICE_RATE_MAX}
               step="0.05"
               value={voice.rate}
               onChange={(e) => voice.setRate(parseFloat(e.target.value))}
+              aria-valuetext={`${voice.rate.toFixed(2)} times normal speed`}
             />
+            <span className="aih-voice__rate">{+voice.rate.toFixed(2)}×</span>
           </div>
 
           <div className="aih-voice__actions">

@@ -25,6 +25,7 @@ import CalendarSync from './components/CalendarSync';
 import GoalsStrip from './components/GoalsStrip';
 import LooseThreads from './components/LooseThreads';
 import AIHub from './components/AIHub';
+import AppFooter from './components/AppFooter';
 import CoachApp from './pages/CoachApp';
 import {
   DndContext,
@@ -212,6 +213,7 @@ function GuestTaskApp({ onSignUp, onLogin }) {
         </div>
         <LooseThreads />
       </div>
+      <AppFooter />
     </div>
   );
 }
@@ -943,6 +945,8 @@ function TaskApp() {
           }}
         />
       </div>
+
+      <AppFooter />
 
       {showCalendarSync && (
         <CalendarSync

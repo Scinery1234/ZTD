@@ -404,6 +404,34 @@ function VoiceMenu({ voice }) {
             ><span className="aih-switch__knob" /></button>
           </label>
 
+          {voice.naturalStatus && voice.naturalStatus.configured && (
+            voice.naturalStatus.premium ? (
+              <div className="aih-voice__row aih-voice__natural">
+                <label className="aih-voice__toggle">
+                  <span>Natural voice</span>
+                  <button
+                    className={`aih-switch${voice.natural ? ' aih-switch--on' : ''}`}
+                    onClick={() => voice.setNatural(!voice.natural)}
+                    role="switch"
+                    aria-checked={voice.natural}
+                    aria-label="Use the natural voice"
+                  ><span className="aih-switch__knob" /></button>
+                </label>
+                <span className="aih-voice__hint">
+                  {voice.naturalStatus.available
+                    ? `${Math.max(0, Math.round((1 - (voice.naturalStatus.used || 0) / (voice.naturalStatus.limit || 1)) * 100))}% of this month's allowance left`
+                    : 'This month’s allowance is used up — using your device voice until next month.'}
+                </span>
+              </div>
+            ) : (
+              <div className="aih-voice__row aih-voice__natural aih-voice__natural--locked">
+                <span>Natural voice</span>
+                <span className="aih-voice__hint">A more lifelike voice, included with Premium.</span>
+              </div>
+            )
+          )}
+
+          {!voice.naturalOn && (
           <div className="aih-voice__row aih-voice__field">
             <span className="aih-voice__label">Voice</span>
             <select
@@ -419,6 +447,7 @@ function VoiceMenu({ voice }) {
               ))}
             </select>
           </div>
+          )}
 
           <div className="aih-voice__row aih-voice__field">
             <span className="aih-voice__label">Speed</span>

@@ -366,6 +366,17 @@ class TimeboxDismissed(db.Model):
     __table_args__ = (db.UniqueConstraint('user_id', 'date', name='uq_dismissed_user_date'),)
 
 
+class VoiceUsage(db.Model):
+    """Characters of natural (ElevenLabs) voice used per user per month, so
+    each Premium user stays inside their allowance."""
+    __tablename__ = 'voice_usage'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    month = db.Column(db.String(7), nullable=False)       # YYYY-MM (UTC)
+    characters = db.Column(db.Integer, default=0, nullable=False)
+    __table_args__ = (db.UniqueConstraint('user_id', 'month', name='uq_voice_usage_user_month'),)
+
+
 class TimeBlock(db.Model):
     """Named time that isn't a task — a school run, a standup, a gym slot.
 
@@ -900,7 +911,8 @@ def delete_account():
     # Every table that carries user data. Milestones go before goals so the
     # child rows never outlive their parent.
     for model in (GoalMilestone, Goal, CoachMemory, TimeboxDismissed,
-                  ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarConnection):
+                  ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarConnection,
+                  VoiceUsage):
         model.query.filter_by(user_id=user_id).delete(synchronize_session=False)
 
     db.session.delete(user)
@@ -2111,6 +2123,94 @@ def ai_coach():
         db.session.rollback()
         app.logger.exception('AI coaching failed')
         return jsonify({'error': f'AI coaching failed: {e}'}), 500
+
+
+# === Natural voice (ElevenLabs, Premium) ===
+
+try:
+    import natural_voice
+except ImportError:  # imported as backend.app (tests)
+    from backend import natural_voice
+
+
+def _voice_status(user):
+    premium = bool(user and user.tier == 'premium')
+    limit = natural_voice.monthly_limit()
+    used = natural_voice.used_this_month(VoiceUsage, user.id) if user else 0
+    return {
+        'premium': premium,
+        'configured': natural_voice.configured(),
+        'available': premium and natural_voice.configured() and used < limit,
+        'used': used,
+        'limit': limit,
+        'model': natural_voice.model_id(),
+    }
+
+
+@app.route('/api/voice/status', methods=['GET'])
+@jwt_required()
+def voice_status():
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    return jsonify(_voice_status(user))
+
+
+@app.route('/api/voice/speak', methods=['POST'])
+@jwt_required()
+@limiter.limit('20 per minute')
+def voice_speak():
+    """Speak one reply in the natural voice. Any refusal tells the app to use
+    the device voice instead (`fallback: true`), so speech never just stops."""
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    if user.tier != 'premium':
+        return jsonify({'error': 'Natural voice is a Premium feature', 'fallback': True}), 403
+    if not natural_voice.configured():
+        return jsonify({'error': 'Natural voice is not set up on this server', 'fallback': True}), 503
+
+    text = natural_voice.clean_text((request.json or {}).get('text') or '')
+    if not text:
+        return jsonify({'error': 'Nothing to say'}), 400
+    if len(text) > natural_voice.MAX_CHARS_PER_REQUEST:
+        return jsonify({'error': 'Too long to read aloud in one go', 'fallback': True}), 413
+
+    used = natural_voice.used_this_month(VoiceUsage, user.id)
+    limit = natural_voice.monthly_limit()
+    if used + len(text) > limit:
+        return jsonify({'error': "You've used this month's natural voice allowance",
+                        'fallback': True, 'used': used, 'limit': limit,
+                        'allowance_used_up': True}), 402
+
+    try:
+        upstream = natural_voice.synthesize(text)
+    except Exception:
+        app.logger.exception('Natural voice request failed')
+        return jsonify({'error': 'Natural voice is unavailable right now', 'fallback': True}), 502
+    if upstream.status_code != 200:
+        detail = ''
+        try:
+            detail = (upstream.text or '')[:300]
+        except Exception:
+            pass
+        app.logger.warning('ElevenLabs returned %s: %s', upstream.status_code, detail)
+        upstream.close()
+        return jsonify({'error': 'Natural voice is unavailable right now', 'fallback': True}), 502
+
+    # Audio is on its way: count it now, then stream it straight through.
+    natural_voice.add_usage(db, VoiceUsage, user.id, len(text))
+
+    def generate():
+        try:
+            for chunk in upstream.iter_content(chunk_size=8192):
+                if chunk:
+                    yield chunk
+        finally:
+            upstream.close()
+
+    return Response(generate(), mimetype='audio/mpeg',
+                    headers={'Cache-Control': 'no-store'})
 
 
 # === Timebox pool dismissals (synced across devices) ===

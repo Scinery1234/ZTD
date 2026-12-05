@@ -27,6 +27,7 @@ NOTE_MAX_CHARS = 500
 
 # Human labels for note provenance shown to the model and in the UI.
 SOURCE_LABELS = {
+    "user": "You",   # written or edited by the user in a Memory panel
     "": "Task Assistant",
     "assistant": "Task Assistant",
     "cbt": "CBT Coach",
@@ -111,10 +112,48 @@ MEMORY_GUIDANCE = (
     "- Curate (memory_update / memory_delete): when a note is outdated, "
     "rewrite it; when it is wrong or the user asks you to forget something, "
     "delete it and confirm briefly.\n"
+    "- Notes marked 'You' were written or edited by the user themselves: "
+    "treat them as accurate, and don't rewrite or delete them unless the "
+    "user asks.\n"
     "- Do NOT save: passing moods, one-off details, anything the user asks "
     "you not to keep, or sensitive disclosures (health, crisis content) "
     "unless the user explicitly asks you to remember them."
 )
+
+
+def user_save(db, CoachMemory, user_id, content):
+    """A note the user adds by hand. Unlike model saves, a full memory is
+    refused rather than silently trimmed, so nothing disappears unasked."""
+    content = (content or "").strip()
+    if not content:
+        raise ValueError("Write something to remember.")
+    if len(content) > NOTE_MAX_CHARS:
+        raise ValueError(f"Keep it under {NOTE_MAX_CHARS} characters.")
+    if CoachMemory.query.filter_by(user_id=user_id).count() >= MAX_MEMORY_NOTES:
+        raise ValueError(f"Memory is full ({MAX_MEMORY_NOTES} notes). "
+                         "Edit or delete one first.")
+    row = CoachMemory(user_id=user_id, coach_id="user", content=content,
+                      created_at=datetime.utcnow())
+    db.session.add(row)
+    db.session.commit()
+    return row
+
+
+def user_update(db, CoachMemory, user_id, note_id, content):
+    """The user rewrites a note. It becomes theirs ('You'), so coaches treat
+    it as authoritative. Returns None if the note isn't the user's."""
+    row = CoachMemory.query.filter_by(id=note_id, user_id=user_id).first()
+    if not row:
+        return None
+    content = (content or "").strip()
+    if not content:
+        raise ValueError("A note can't be empty — delete it instead.")
+    if len(content) > NOTE_MAX_CHARS:
+        raise ValueError(f"Keep it under {NOTE_MAX_CHARS} characters.")
+    row.content = content
+    row.coach_id = "user"
+    db.session.commit()
+    return row
 
 
 def memory_snapshot(CoachMemory, user_id):

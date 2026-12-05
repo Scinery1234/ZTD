@@ -31,6 +31,9 @@ goals and coach threads stay in sync with web and iOS.
 - Loads the server-side thread (`GET /api/chat/thread/<coach_id>`) and sends turns to `POST /api/coach`,
   so a conversation started on the laptop continues on the phone. Tasks a coach adds are announced inline.
 - Today tab: the same list as the popup with more room.
+- Memory tab: the coaches' shared memory notes (`/api/coach/memory`) with add, edit, delete and forget-everything.
+  Notes the user writes or edits are stored as source `user`, shown as "You", and the coaches' prompt tells them
+  to treat those as accurate and not to rewrite or delete them unasked.
 - The side panel stays open while the user browses, which suits long coaching sessions better than a popup that closes on blur.
 
 ### 3. Right-click menu

@@ -79,6 +79,12 @@ export const api = {
     method: 'POST', timeoutMs: AI_TIMEOUT_MS,
     body: { coach_id, message, history, timezone: tz() },
   }),
+  // Shared coach memory: the same notes the web app's 🧠 Memory panel shows.
+  memoryList: () => request('/coach/memory'),
+  memoryAdd: (content) => request('/coach/memory', { method: 'POST', body: { content } }),
+  memoryUpdate: (id, content) => request(`/coach/memory/${id}`, { method: 'PUT', body: { content } }),
+  memoryDelete: (id) => request(`/coach/memory/${id}`, { method: 'DELETE' }),
+  memoryClear: () => request('/coach/memory', { method: 'DELETE' }),
   coachThread: (coach_id) => request(`/chat/thread/${encodeURIComponent(coach_id)}`),
 };
 
@@ -92,6 +98,16 @@ export const COACHES = [
   { id: 'clarity', icon: '🧿', name: 'Clarity Compass' },
   { id: 'recovery', icon: '🌱', name: 'Recovery Coach' },
 ];
+
+export const MEMORY_MAX_CHARS = 500;  // backend memory_notes.NOTE_MAX_CHARS
+export const MEMORY_MAX_NOTES = 40;   // backend memory_notes.MAX_MEMORY_NOTES
+
+export function memorySource(coachId) {
+  if (coachId === 'user') return '🙋 You';
+  if (!coachId || coachId === 'assistant') return '✨ Task Assistant';
+  const c = COACHES.find((x) => x.id === coachId);
+  return c ? `${c.icon} ${c.name}` : `🧠 ${coachId}`;
+}
 
 // Client-side safety net, mirrors the original makeHappen crisis gate.
 const CRISIS_KW = ['suicide', 'suicidal', 'kill myself', 'end my life', 'want to die', "don't want to live",

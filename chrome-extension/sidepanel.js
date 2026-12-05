@@ -1,4 +1,4 @@
-import { api, COACHES, detectCrisis } from './lib/api.js';
+import { api, COACHES, detectCrisis, memorySource, MEMORY_MAX_CHARS, MEMORY_MAX_NOTES } from './lib/api.js';
 import { $, h, taskList, focusBanner, crisisCard, withSession } from './lib/ui.js';
 
 const root = $('#root');
@@ -10,13 +10,84 @@ document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click
 
 function show() {
   document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-  return withSession(root, tab === 'coach' ? renderCoach : renderToday);
+  return withSession(root, { coach: renderCoach, today: renderToday, memory: renderMemory }[tab]);
 }
 
 // ── Today ──────────────────────────────────────────────────────────────────
 async function renderToday() {
   const [tasks, banner] = await Promise.all([api.tasks(), focusBanner(renderToday)]);
   root.replaceChildren(...[banner, h('div', { class: 'list' }, taskList(tasks, { onChange: renderToday }))].filter(Boolean));
+}
+
+// ── Memory ─────────────────────────────────────────────────────────────────
+// What every coach remembers about the user. Same notes as the web app.
+async function renderMemory() {
+  const notes = await api.memoryList();
+  const err = h('div', { class: 'error', style: 'padding:0 12px' });
+  const box = h('textarea', { maxlength: MEMORY_MAX_CHARS, placeholder: 'Add something to remember… e.g. “I work best in the mornings.”' });
+  const addBtn = h('button', { class: 'btn primary', type: 'submit' }, 'Add');
+  const add = async (e) => {
+    e?.preventDefault();
+    const text = box.value.trim();
+    if (!text) return;
+    addBtn.disabled = true; err.textContent = '';
+    try { await api.memoryAdd(text); await renderMemory(); }
+    catch (ex) { err.textContent = ex.message; addBtn.disabled = false; }
+  };
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) add(e); });
+
+  const list = h('div', { class: 'list' },
+    notes.length ? notes.map(noteView) : h('div', { class: 'empty' },
+      'Nothing saved yet. As you talk with the coaches, goals and anything you ask them to remember appear here — or add a note yourself.'));
+
+  let confirming = false;
+  const clearBtn = h('button', { class: 'btn', onclick: async () => {
+    if (!confirming) { confirming = true; clearBtn.textContent = 'Yes, forget everything'; clearBtn.style.color = 'var(--danger)'; return; }
+    await api.memoryClear(); renderMemory();
+  } }, 'Forget everything');
+
+  root.replaceChildren(
+    h('div', { class: 'note', style: 'border:none' },
+      'What your coaches remember between conversations, shared by all of them. Notes you add or edit are marked “You” and treated as accurate.'),
+    h('form', { class: 'memadd', onsubmit: add }, box, addBtn), err, list,
+    notes.length ? h('div', { class: 'row pad', style: 'border-top:1px solid var(--line);margin:0' },
+      clearBtn, h('span', { class: 'muted count' }, `${notes.length} of ${MEMORY_MAX_NOTES}`)) : null);
+
+  function noteView(n) {
+    const el = h('div', { class: 'mem' });
+    const read = () => el.replaceChildren(
+      h('div', { class: 'meta' }, h('span', {}, memorySource(n.coach_id)), h('span', {}, (n.created_at || '').slice(0, 10))),
+      h('div', { class: 'text' }, n.content),
+      h('div', { class: 'tools' },
+        h('button', { class: 'btn ghost', title: 'Edit', onclick: edit }, '✎'),
+        h('button', { class: 'btn ghost', title: 'Forget this', onclick: async () => {
+          el.style.opacity = .4;
+          try { await api.memoryDelete(n.id); el.remove(); } catch (ex) { el.style.opacity = 1; alert(ex.message); }
+        } }, '✕')));
+    const edit = () => {
+      el.classList.add('editing');
+      const ta = h('textarea', { maxlength: MEMORY_MAX_CHARS, rows: 3 }); ta.value = n.content;
+      const count = h('span', { class: 'muted count' }, `${n.content.length}/${MEMORY_MAX_CHARS}`);
+      const e2 = h('div', { class: 'error' });
+      const cancel = () => { el.classList.remove('editing'); read(); };
+      const save = async () => {
+        const text = ta.value.trim();
+        if (!text) { e2.textContent = 'A note can’t be empty — delete it instead.'; return; }
+        if (text === n.content) return cancel();
+        try { n = await api.memoryUpdate(n.id, text); cancel(); } catch (ex) { e2.textContent = ex.message; }
+      };
+      ta.addEventListener('input', () => { count.textContent = `${ta.value.length}/${MEMORY_MAX_CHARS}`; });
+      ta.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); }
+        if (e.key === 'Escape') cancel();
+      });
+      el.replaceChildren(ta, e2, h('div', { class: 'row' },
+        h('button', { class: 'btn primary', onclick: save }, 'Save'), h('button', { class: 'btn', onclick: cancel }, 'Cancel'), count));
+      ta.focus();
+    };
+    read();
+    return el;
+  }
 }
 
 // ── Coach ──────────────────────────────────────────────────────────────────

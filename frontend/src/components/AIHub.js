@@ -184,7 +184,7 @@ function CrisisOverlay({ onClose }) {
 const CONSENT_ITEMS = [
   { k: 'notTherapy', t: 'This is coaching, not therapy', b: 'These tools offer AI-assisted reflection and coaching. They are not a substitute for professional mental health care.' },
   { k: 'ai', t: 'Responses are AI-generated', b: 'All coaching is powered by Claude (Anthropic). Use your own judgment.' },
-  { k: 'private', t: 'This is your space', b: 'Your conversations and short memory notes are saved to your account so every chat picks up where you left off — even after closing the tab or switching devices. You’re in control: “Start fresh” clears a conversation, and the 🧠 Memory panel lets you delete anything remembered. Tasks you choose to keep are added to your task list.' },
+  { k: 'private', t: 'This is your space', b: 'Your conversations and short memory notes are saved to your account so every chat picks up where you left off — even after closing the tab or switching devices. You’re in control: “Start fresh” clears a conversation, and the 🧠 Memory panel lets you see, add, edit or delete anything remembered. Tasks you choose to keep are added to your task list.' },
   { k: 'age', t: 'I’m 18 years or older', b: 'These tools are designed for adults.' },
 ];
 
@@ -223,17 +223,80 @@ function ConsentGate({ onAccept, onCrisis }) {
   );
 }
 
-// ── Memory panel — view & delete what the hub remembers ─────────────────────
+// ── Memory panel — view, add, edit & delete what the hub remembers ──────────
+const MEMORY_MAX_CHARS = 500;
+const MEMORY_MAX_NOTES = 40; // backend memory_notes.MAX_MEMORY_NOTES
+
 function memorySource(coachId) {
+  if (coachId === 'user') return { icon: '🙋', name: 'You' };
   if (!coachId || coachId === 'assistant') return { icon: '✨', name: 'Task Assistant' };
   const tool = TOOLS.find((t) => t.id === coachId);
   return tool ? { icon: tool.icon, name: tool.name } : { icon: '🧠', name: coachId };
+}
+
+function MemoryNote({ note, onSave, onRemove }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(note.content);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const src = memorySource(note.coach_id);
+
+  const save = async () => {
+    const text = draft.trim();
+    if (!text) { setError('A note can’t be empty — delete it instead.'); return; }
+    if (text === note.content) { setEditing(false); return; }
+    setSaving(true); setError('');
+    try { await onSave(note.id, text); setEditing(false); }
+    catch (err) { setError(err.message); }
+    setSaving(false);
+  };
+
+  return (
+    <div className="aih-memory__item">
+      <div className="aih-memory__meta">
+        <span>{src.icon} {src.name}</span>
+        {note.created_at && <span>{note.created_at.slice(0, 10)}</span>}
+      </div>
+      {editing ? (
+        <div className="aih-memory__edit">
+          <textarea
+            value={draft}
+            maxLength={MEMORY_MAX_CHARS}
+            rows={3}
+            autoFocus
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); }
+              if (e.key === 'Escape') { setDraft(note.content); setEditing(false); setError(''); }
+            }}
+          />
+          {error && <div className="aih-memory__error">{error}</div>}
+          <div className="aih-memory__actions">
+            <button onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+            <button onClick={() => { setDraft(note.content); setEditing(false); setError(''); }}>Cancel</button>
+            <span className="aih-memory__count">{draft.length}/{MEMORY_MAX_CHARS}</span>
+          </div>
+        </div>
+      ) : (
+        <div className="aih-memory__content">{note.content}</div>
+      )}
+      {!editing && (
+        <>
+          <button className="aih-memory__editbtn" onClick={() => setEditing(true)} title="Edit">✎</button>
+          <button className="aih-memory__del" onClick={() => onRemove(note.id)} title="Forget this">✕</button>
+        </>
+      )}
+    </div>
+  );
 }
 
 function MemoryPanel({ onClose }) {
   const [notes, setNotes] = useState(null); // null = loading
   const [error, setError] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -244,6 +307,24 @@ function MemoryPanel({ onClose }) {
     }
   }, []);
   useEffect(() => { load(); }, [load]);
+
+  const add = async (e) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text) return;
+    setAdding(true); setAddError('');
+    try {
+      const note = await api.coachMemoryAdd(text);
+      setNotes((prev) => [note, ...(prev || [])]);
+      setDraft('');
+    } catch (err) { setAddError(err.message); }
+    setAdding(false);
+  };
+
+  const update = async (id, content) => {
+    const note = await api.coachMemoryUpdate(id, content); // throws → shown in the note
+    setNotes((prev) => prev.map((n) => (n.id === id ? note : n)));
+  };
 
   const remove = async (id) => {
     setNotes((prev) => prev.filter((n) => n.id !== id));
@@ -264,32 +345,37 @@ function MemoryPanel({ onClose }) {
           <button className="aih-memory__close" onClick={onClose} aria-label="Close">✕</button>
         </div>
         <p className="aih-memory__lead">
-          Things the hub has saved to remember you between conversations. Every
-          coach and the task assistant share this memory. Delete anything you
-          don’t want kept — or just tell a coach to “forget that”.
+          What the hub remembers about you between conversations. Every coach
+          and the task assistant share this memory. Add anything you’d like
+          them to know, fix what’s not quite right, or delete what you don’t
+          want kept — notes you write or edit are marked “You”, and coaches
+          treat them as accurate.
         </p>
+        <form className="aih-memory__add" onSubmit={add}>
+          <textarea
+            value={draft}
+            maxLength={MEMORY_MAX_CHARS}
+            rows={2}
+            placeholder="Add something to remember… e.g. “I work best in the mornings.”"
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); add(e); } }}
+          />
+          <button type="submit" disabled={adding || !draft.trim()}>{adding ? 'Adding…' : 'Add'}</button>
+        </form>
+        {addError && <div className="aih-memory__error">{addError}</div>}
         <div className="aih-memory__list">
           {notes === null && <div className="aih-memory__empty">Loading…</div>}
           {notes !== null && error && <div className="aih-memory__empty">{error}</div>}
           {notes !== null && !error && notes.length === 0 && (
             <div className="aih-memory__empty">
               Nothing saved yet. As you talk, important things — goals, themes,
-              anything you ask it to remember — will appear here.
+              anything you ask it to remember — will appear here. You can also
+              add notes yourself above.
             </div>
           )}
-          {(notes || []).map((n) => {
-            const src = memorySource(n.coach_id);
-            return (
-              <div key={n.id} className="aih-memory__item">
-                <div className="aih-memory__meta">
-                  <span>{src.icon} {src.name}</span>
-                  {n.created_at && <span>{n.created_at.slice(0, 10)}</span>}
-                </div>
-                <div className="aih-memory__content">{n.content}</div>
-                <button className="aih-memory__del" onClick={() => remove(n.id)} title="Forget this">✕</button>
-              </div>
-            );
-          })}
+          {(notes || []).map((n) => (
+            <MemoryNote key={`${n.id}:${n.content}`} note={n} onSave={update} onRemove={remove} />
+          ))}
         </div>
         {(notes || []).length > 0 && (
           <div className="aih-memory__foot">
@@ -304,6 +390,7 @@ function MemoryPanel({ onClose }) {
                 Forget everything
               </button>
             )}
+            <span className="aih-memory__count">{notes.length} of {MEMORY_MAX_NOTES}</span>
           </div>
         )}
       </div>

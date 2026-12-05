@@ -237,6 +237,53 @@ class MemoryRouteTests(MemoryBase):
         self.assertEqual(res.status_code, 404)
         self.assertIsNotNone(CoachMemory.query.get(foreign.id))
 
+    def test_user_adds_and_edits_notes(self):
+        res = self.client.post('/api/coach/memory', json={'content': '  Prefers short replies.  '},
+                               headers=self.auth)
+        self.assertEqual(res.status_code, 201)
+        note = res.get_json()
+        self.assertEqual((note['content'], note['coach_id']), ('Prefers short replies.', 'user'))
+
+        # Editing a coach's note makes it the user's own.
+        coach_note = self._seed('Training for a 10k.', 'action')
+        res = self.client.put(f'/api/coach/memory/{coach_note}', json={'content': 'Training for a half marathon.'},
+                              headers=self.auth)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.get_json()['coach_id'], 'user')
+        self.assertEqual(CoachMemory.query.get(coach_note).content, 'Training for a half marathon.')
+
+    def test_add_and_edit_validation(self):
+        for body in ({}, {'content': '   '}, {'content': 'x' * 501}):
+            self.assertEqual(self.client.post('/api/coach/memory', json=body, headers=self.auth).status_code, 400)
+        nid = self._seed('Keep me.')
+        self.assertEqual(self.client.put(f'/api/coach/memory/{nid}', json={'content': ''},
+                                         headers=self.auth).status_code, 400)
+        self.assertEqual(CoachMemory.query.get(nid).content, 'Keep me.')
+
+    def test_full_memory_refuses_user_add_instead_of_trimming(self):
+        for i in range(MAX_MEMORY_NOTES):
+            self._seed(f'note {i}')
+        res = self.client.post('/api/coach/memory', json={'content': 'one more'}, headers=self.auth)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('full', res.get_json()['error'])
+        self.assertEqual(CoachMemory.query.filter_by(user_id=self.route_user.id).count(), MAX_MEMORY_NOTES)
+
+    def test_cannot_edit_other_users_memory(self):
+        foreign = CoachMemory(user_id=self.user.id, content='not yours')
+        db.session.add(foreign)
+        db.session.commit()
+        res = self.client.put(f'/api/coach/memory/{foreign.id}', json={'content': 'mine now'},
+                              headers=self.auth)
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(CoachMemory.query.get(foreign.id).content, 'not yours')
+
+    def test_user_notes_are_labelled_for_coaches(self):
+        from backend.memory_notes import memory_prompt_block
+        self._seed('Has two kids.', 'user')
+        block = memory_prompt_block(CoachMemory, self.route_user.id)
+        self.assertIn('· You] Has two kids.', block)
+        self.assertIn("Notes marked 'You'", block)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -311,6 +311,10 @@ export const api = {
 
   // AI memory — persistent notes the hub keeps between conversations
   coachMemoryList: () => apiFetch('/coach/memory'),
+  coachMemoryAdd: (content) =>
+    apiFetch('/coach/memory', { method: 'POST', body: JSON.stringify({ content }) }),
+  coachMemoryUpdate: (id, content) =>
+    apiFetch(`/coach/memory/${id}`, { method: 'PUT', body: JSON.stringify({ content }) }),
   coachMemoryDelete: (id) => apiFetch(`/coach/memory/${id}`, { method: 'DELETE' }),
   coachMemoryClear: () => apiFetch('/coach/memory', { method: 'DELETE' }),
 };

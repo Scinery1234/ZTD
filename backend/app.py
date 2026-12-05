@@ -412,7 +412,7 @@ class TimeBlock(db.Model):
 class CoachMemory(db.Model):
     """A short durable note the AI hub keeps about a user, shared across the
     task assistant and every coach so conversations pick up where they left
-    off. Users can view and delete notes via /api/coach/memory."""
+    off. Users can view, add, edit and delete notes via /api/coach/memory."""
     __tablename__ = 'coach_memory'
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
@@ -2334,6 +2334,41 @@ def coach_memory_list():
     notes = (CoachMemory.query.filter_by(user_id=user_id)
              .order_by(CoachMemory.created_at.desc(), CoachMemory.id.desc()).all())
     return jsonify([n.to_dict() for n in notes])
+
+
+def _memory_notes_mod():
+    try:
+        import memory_notes as _mn
+    except ImportError:  # imported as backend.app (tests, wsgi)
+        from backend import memory_notes as _mn
+    return _mn
+
+
+@app.route('/api/coach/memory', methods=['POST'])
+@jwt_required()
+def coach_memory_add():
+    """The user adds a note by hand (shown to every coach as written by 'You')."""
+    user_id = int(get_jwt_identity())
+    try:
+        note = _memory_notes_mod().user_save(db, CoachMemory, user_id,
+                                             (request.json or {}).get('content'))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify(note.to_dict()), 201
+
+
+@app.route('/api/coach/memory/<int:memory_id>', methods=['PUT'])
+@jwt_required()
+def coach_memory_update(memory_id):
+    user_id = int(get_jwt_identity())
+    try:
+        note = _memory_notes_mod().user_update(db, CoachMemory, user_id, memory_id,
+                                               (request.json or {}).get('content'))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    if note is None:
+        return jsonify({'error': 'Memory not found'}), 404
+    return jsonify(note.to_dict())
 
 
 @app.route('/api/coach/memory/<int:memory_id>', methods=['DELETE'])

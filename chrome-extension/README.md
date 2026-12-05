@@ -10,6 +10,7 @@ Design and roadmap: [`docs/chrome-extension.md`](../docs/chrome-extension.md).
 |---|---|
 | **Toolbar popup** (`Alt+Shift+M`) | Quick-add with the app's syntax (`Call Sam @work !today ~weekly`, commas for several), today-first task list, tick to complete, ▶ to start a 25-min focus session |
 | **Side panel** (`Alt+Shift+K`) | All 7 coaches (MadeHappen Coach, Action, Exec Function, CBT, Reducing the Charge, Clarity Compass, Recovery), continuing the same server-side threads as the app; Today tab |
+| **Memory tab** (side panel) | See everything the coaches remember about you, add notes, edit or delete any note, or forget everything. Same notes as the web app's 🧠 Memory panel; notes you write or edit are marked "You" and coaches treat them as accurate |
 | **Right-click menu** | *Add to MadeHappen* on a page, link or selection (title/selection becomes the task, the URL goes in its notes). *Talk this through with a coach* on a selection opens the side panel with it pre-filled |
 | **Focus timer** | Countdown on the toolbar badge, notification at the end, pomodoro logged on the task (Premium, the same rule as the app) |
 | **Smart focus** (opt-in) | During a session, after ~45 s on a page an AI judges unrelated to the task, a notification asks *"Is this part of 'Write proposal'?"* — **Yes** remembers the site for that task, **No — back to it** goes back and counts the drift. Lots of tab switching offers the Action Coach. Never blocks |

@@ -18,6 +18,13 @@ from backend.app import app, db, limiter  # noqa: E402
 limiter.enabled = False
 
 
+# Near today: the PUT route prunes entries older than 30 days, so a fixed date
+# would silently start failing once it fell out of that window.
+from datetime import date as _date, timedelta as _td
+DAY = _date.today().isoformat()
+NEXT_DAY = (_date.today() + _td(days=1)).isoformat()
+
+
 class DismissedRouteTests(unittest.TestCase):
     def setUp(self):
         self.ctx = app.app_context()
@@ -40,40 +47,40 @@ class DismissedRouteTests(unittest.TestCase):
         self.ctx.pop()
 
     def test_requires_auth(self):
-        self.assertEqual(self.client.get('/api/timebox/dismissed/2026-07-04').status_code, 401)
+        self.assertEqual(self.client.get(f'/api/timebox/dismissed/{DAY}').status_code, 401)
 
     def test_roundtrip_like_two_devices(self):
         # "Desktop" starts empty, dismisses two tasks
-        res = self.client.get('/api/timebox/dismissed/2026-07-04', headers=self.auth)
+        res = self.client.get(f'/api/timebox/dismissed/{DAY}', headers=self.auth)
         self.assertEqual(res.get_json()['task_ids'], [])
-        put = self.client.put('/api/timebox/dismissed/2026-07-04',
+        put = self.client.put(f'/api/timebox/dismissed/{DAY}',
                               json={'task_ids': [4, 9]}, headers=self.auth)
         self.assertEqual(put.status_code, 200)
 
         # "Mobile" (same account, fresh device) sees them
-        res2 = self.client.get('/api/timebox/dismissed/2026-07-04', headers=self.auth)
+        res2 = self.client.get(f'/api/timebox/dismissed/{DAY}', headers=self.auth)
         self.assertEqual(sorted(res2.get_json()['task_ids']), [4, 9])
 
         # Different date is independent
-        other = self.client.get('/api/timebox/dismissed/2026-07-05', headers=self.auth)
+        other = self.client.get(f'/api/timebox/dismissed/{NEXT_DAY}', headers=self.auth)
         self.assertEqual(other.get_json()['task_ids'], [])
 
         # Overwrite replaces
-        self.client.put('/api/timebox/dismissed/2026-07-04',
+        self.client.put(f'/api/timebox/dismissed/{DAY}',
                         json={'task_ids': [4]}, headers=self.auth)
-        self.assertEqual(self.client.get('/api/timebox/dismissed/2026-07-04',
+        self.assertEqual(self.client.get(f'/api/timebox/dismissed/{DAY}',
                                          headers=self.auth).get_json()['task_ids'], [4])
 
     def test_user_scoped(self):
-        self.client.put('/api/timebox/dismissed/2026-07-04',
+        self.client.put(f'/api/timebox/dismissed/{DAY}',
                         json={'task_ids': [1, 2]}, headers=self.auth)
-        res = self.client.get('/api/timebox/dismissed/2026-07-04', headers=self.auth2)
+        res = self.client.get(f'/api/timebox/dismissed/{DAY}', headers=self.auth2)
         self.assertEqual(res.get_json()['task_ids'], [])
 
     def test_garbage_ids_filtered(self):
-        self.client.put('/api/timebox/dismissed/2026-07-04',
+        self.client.put(f'/api/timebox/dismissed/{DAY}',
                         json={'task_ids': [1, 'nope', None, '7', {}]}, headers=self.auth)
-        res = self.client.get('/api/timebox/dismissed/2026-07-04', headers=self.auth)
+        res = self.client.get(f'/api/timebox/dismissed/{DAY}', headers=self.auth)
         self.assertEqual(sorted(res.get_json()['task_ids']), [1, 7])
 
 

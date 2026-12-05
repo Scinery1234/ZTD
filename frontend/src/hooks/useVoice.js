@@ -47,7 +47,10 @@ export function useVoice() {
     try { return localStorage.getItem(URI_KEY) || ''; } catch { return ''; }
   });
   const [rate, setRateState] = useState(() => {
-    try { return parseFloat(localStorage.getItem(RATE_KEY)) || 1; } catch { return 1; }
+    try {
+      const r = parseFloat(localStorage.getItem(RATE_KEY));
+      return Number.isFinite(r) ? Math.min(2, Math.max(0.5, r)) : 1;
+    } catch { return 1; }
   });
   const [speaking, setSpeaking] = useState(false);
   const [listening, setListening] = useState(false);

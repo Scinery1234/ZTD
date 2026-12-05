@@ -346,7 +346,11 @@ def append_chat_thread(user_id, tool_id, new_messages):
         thread = ChatThread(user_id=user_id, tool_id=tool_id, messages='[]')
         db.session.add(thread)
     msgs = thread.messages_list()
-    msgs.extend(new_messages)
+    # Stamp each message with when it was said. Excerpts of this thread are
+    # shown to the other coaches, and without a time they read a weeks-old
+    # "I've got the flu" as if it were today.
+    now_iso = datetime.utcnow().isoformat(timespec='seconds')
+    msgs.extend({**m, 'ts': m.get('ts') or now_iso} for m in new_messages)
     thread.messages = json.dumps(msgs[-MAX_THREAD_MESSAGES:])
     db.session.commit()
 
@@ -419,6 +423,10 @@ class CoachMemory(db.Model):
     coach_id = db.Column(db.String(20), default='')   # which tool saved it ('' = assistant)
     content = db.Column(db.String(500), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # Set when a note is rewritten. Without it a corrected note ("user has
+    # recovered from the flu") kept the date of the stale one it replaced, so
+    # the model couldn't tell the correction was the newest thing it knew.
+    updated_at = db.Column(db.DateTime, nullable=True)
 
     def to_dict(self):
         return {
@@ -426,6 +434,7 @@ class CoachMemory(db.Model):
             'coach_id': self.coach_id or '',
             'content': self.content,
             'created_at': self.created_at.isoformat() if self.created_at else None,
+            'updated_at': self.updated_at.isoformat() if self.updated_at else None,
         }
 
 
@@ -1417,6 +1426,9 @@ def get_analytics():
         'overdue_count': overdue,
         'avg_per_day': round(len(done_30) / 30, 1),
         'streak': streak,
+        # Shown instead of the streak: a running total that a missed day can't
+        # wipe out (streaks that reset tend to feel like failure).
+        'active_days_30': sum(1 for c in by_day.values() if c > 0),
     })
 
 
@@ -1462,12 +1474,12 @@ def export_tasks():
         return Response(
             out.getvalue(),
             mimetype='text/csv',
-            headers={'Content-Disposition': 'attachment; filename=madehappen-export.csv'},
+            headers={'Content-Disposition': 'attachment; filename=happen-export.csv'},
         )
     return Response(
         json.dumps(rows, indent=2),
         mimetype='application/json',
-        headers={'Content-Disposition': 'attachment; filename=madehappen-export.json'},
+        headers={'Content-Disposition': 'attachment; filename=happen-export.json'},
     )
 
 
@@ -1983,14 +1995,20 @@ def ai_chat():
     history = data.get('history') or []
 
     try:
+        # Strictly True, not truthy: the string "false" must not turn it on.
+        incognito = data.get('incognito') is True
         result = service.run(user, hat_id, message, history,
-                             tz_name=data.get('timezone'))
-        append_chat_thread(user_id, 'assistant', [
-            {'role': 'user', 'content': message},
-            {'role': 'assistant', 'content': result['reply'],
-             'actions': result.get('actions') or [],
-             'undo_token': result.get('undo_token') if result.get('undo_available') else None},
-        ])
+                             tz_name=data.get('timezone'), incognito=incognito)
+        # Incognito turns aren't saved, so they never resume and never appear
+        # in another coach's view of the user's conversations.
+        if not incognito:
+            append_chat_thread(user_id, 'assistant', [
+                {'role': 'user', 'content': message},
+                {'role': 'assistant', 'content': result['reply'],
+                 'actions': result.get('actions') or [],
+                 'undo_token': result.get('undo_token') if result.get('undo_available') else None},
+            ])
+        result['incognito'] = incognito
         return jsonify(result)
     except Exception as e:
         db.session.rollback()
@@ -2070,16 +2088,22 @@ def ai_coach():
     history = data.get('history') or []
 
     try:
+        # Strictly True, not truthy: the string "false" must not turn it on.
+        incognito = data.get('incognito') is True
         result = service.run(user, coach_id, message, history, hat_id,
-                             tz_name=data.get('timezone'))
-        append_chat_thread(user_id, coach_id, [
-            {'role': 'user', 'content': message},
-            {'role': 'assistant', 'content': result['reply'],
-             'tasksAdded': result.get('tasks_added') or [],
-             'taskActions': result.get('task_actions') or [],
-             'moduleSuggestions': result.get('module_suggestions') or [],
-             'goalActions': result.get('goal_actions') or []},
-        ])
+                             tz_name=data.get('timezone'), incognito=incognito)
+        # Incognito turns aren't saved, so they never resume and never appear
+        # in another coach's view of the user's conversations.
+        if not incognito:
+            append_chat_thread(user_id, coach_id, [
+                {'role': 'user', 'content': message},
+                {'role': 'assistant', 'content': result['reply'],
+                 'tasksAdded': result.get('tasks_added') or [],
+                 'taskActions': result.get('task_actions') or [],
+                 'moduleSuggestions': result.get('module_suggestions') or [],
+                 'goalActions': result.get('goal_actions') or []},
+            ])
+        result['incognito'] = incognito
         return jsonify(result)
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
@@ -2535,6 +2559,7 @@ def migrate_db():
             'ALTER TABLE task ADD COLUMN ms_event_id VARCHAR(200)',
             'ALTER TABLE task ADD COLUMN milestone_id INTEGER',
             'ALTER TABLE goal_milestone ADD COLUMN due VARCHAR(10)',
+            'ALTER TABLE coach_memory ADD COLUMN updated_at TIMESTAMP',
         ]:
             try:
                 with db.engine.connect() as conn:

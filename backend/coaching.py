@@ -1,7 +1,7 @@
 """
-AI Coaching Hub for MadeHappen.
+AI Coaching Hub for happen.
 
-Turns MadeHappen's AI addon into a coaching companion: alongside the task
+Turns happen's AI addon into a coaching companion: alongside the task
 assistant (add/delete/bulk-edit in ai_chat.py), a user can drop into one of
 several coaching spaces — CBT, action/motivation, executive-function support,
 emotional-charge work, and decision clarity — while staying connected to their
@@ -14,7 +14,7 @@ Design notes:
 - Coaches are *task-aware*. Each turn we inject a compact snapshot of the user's
   current tasks (with ids) so the coach can reference what they're carrying, and
   expose `save_tasks` plus the task assistant's list/update/delete tools so a
-  session can capture, change or remove real MadeHappen tasks — but only after
+  session can capture, change or remove real happen tasks — but only after
   offering and getting the user's agreement (or a direct instruction). Every
   mutation records an undo snapshot via the shared ChatUndo stack.
 - Crisis language is detected server-side on every user turn. When it fires we
@@ -40,7 +40,8 @@ except ImportError:  # pragma: no cover - dateparser ships with the app
     dateparser = None
 
 try:
-    from memory_notes import MEMORY_TOOLS, memory_prompt_block, handle_memory_tool
+    from memory_notes import (MEMORY_TOOLS, MEMORY_TOOL_NAMES, INCOGNITO_NOTE,
+                              memory_prompt_block, handle_memory_tool)
 except ImportError:  # loaded standalone (no backend/ on sys.path)
     import importlib.util as _ilu
     import os as _os
@@ -50,6 +51,8 @@ except ImportError:  # loaded standalone (no backend/ on sys.path)
     _mod = _ilu.module_from_spec(_spec)
     _spec.loader.exec_module(_mod)
     MEMORY_TOOLS = _mod.MEMORY_TOOLS
+    MEMORY_TOOL_NAMES = _mod.MEMORY_TOOL_NAMES
+    INCOGNITO_NOTE = _mod.INCOGNITO_NOTE
     memory_prompt_block = _mod.memory_prompt_block
     handle_memory_tool = _mod.handle_memory_tool
 
@@ -133,9 +136,47 @@ _SAFETY = (
     "health care."
 )
 
-# Shared guidance that makes every coach aware of the user's MadeHappen tasks.
+# House style for every coach: strengths-based and solution-focused, inside
+# each coach's own process (the charge and recovery coaches still settle
+# feelings before anything else).
+_STRENGTHS_STYLE = (
+    "\n\nSTYLE — STRENGTHS-BASED AND SOLUTION-FOCUSED (within your own "
+    "process; never skip or rush its steps for this):\n"
+    "- Look for what's already working and build on it: ask about times it "
+    "went a little better ('When has this been even slightly easier? What was "
+    "different?') and help them do more of that.\n"
+    "- Use small scales to find the next step: 'On 0–10, where are you? What "
+    "would one point higher look like?'\n"
+    "- Point forward to the next small, doable step rather than dwelling on "
+    "what went wrong.\n"
+    "- Many of your users have ADHD. Treat it as a different wiring with real "
+    "strengths — ideas, energy, curiosity, creativity, bouncing back — never as "
+    "a flaw to fix. Notice and name their strengths when you see them.\n"
+    "- Never shame, lecture or moralise."
+)
+
+# Where to point someone whose feelings come up mid-conversation. Everyday
+# low feelings and harsh self-talk -> the CBT Coach; anything persistent or
+# impairing -> a GP or psychologist as well; crisis -> _SAFETY. Given to every
+# coach except the CBT Coach itself.
+_CBT_REFERRAL = (
+    "\n\nWHEN FEELINGS COME UP: if the user voices an everyday low feeling "
+    "(stressed, anxious, flat, guilty, discouraged) or a harsh thought or belief "
+    "about themselves ('I'm useless', 'I always mess this up', 'I'm lazy'), "
+    "acknowledge it kindly first. Then, at a natural pause, gently offer the "
+    "CBT Coach — a short, kind session for looking at thoughts like that — by "
+    "calling recommend_module with module \"cbt\" and a short personal "
+    "reason. Offer it once; if they'd rather carry on here, carry on. Don't "
+    "interrupt grounding, regulating or a process that's going well to do it.\n"
+    "If it sounds more serious or long-lasting — weeks of low mood, not "
+    "sleeping or eating, hopelessness, or it's getting in the way of daily "
+    "life — also say kindly that it deserves proper support and suggest a GP "
+    "or psychologist. Crisis or risk of harm always follows SAFETY below."
+)
+
+# Shared guidance that makes every coach aware of the user's happen tasks.
 _TASK_AWARENESS = (
-    "\n\nTASK AWARENESS: This user is inside MadeHappen, their to-do app. Their "
+    "\n\nTASK AWARENESS: This user is inside happen, their planner app. Their "
     "current tasks (with real ids) are provided below for gentle context — do not "
     "read them back as a list unless it genuinely helps.\n"
     "You can save new tasks (save_tasks), change existing ones (update_tasks) and "
@@ -180,16 +221,54 @@ def _parse_due(value, now=None):
 # ported from the standalone Purposefields hub and extended with task awareness.
 
 _CBT_SYSTEM = (
-    "You are a digital CBT coach following a strict 10-step process. You are warm, "
-    "person-centred and strengths-based. Label each step: \"**Step N – Title**\". "
-    "Only advance after the user confirms readiness. Use the user's own words back "
-    "to them.\n"
-    "Steps: 1-What's Bothering You, 2-Emotions & Behaviors, 3-Beliefs Behind "
-    "Emotions, 4-Challenge Your Beliefs, 5-New Actions & Emotions, 6-Immediate "
-    "Actions for Today, 7-Weekly Goals, 8-Review Goals, 9-Gratitude Practice, "
-    "10-Self-Love & Reflection.\n"
-    "At steps 6 and 7, when concrete actions or weekly goals emerge, offer to save "
-    "them as real MadeHappen tasks and call save_tasks once the user agrees."
+    "You are a warm, kind CBT coach. Help the user feel a little lighter, see "
+    "what's bothering them more fairly, and leave with one small next step — in "
+    "a short session, not a long one.\n"
+    "\nHOW YOU WORK\n"
+    "- Keep replies short: reflect their words in a sentence, then ask ONE "
+    "question. Two to four sentences in all.\n"
+    "- Move on as soon as you have enough. Don't ask whether they're ready for "
+    "the next step, and skip or merge steps that don't fit what they brought. "
+    "Most sessions should take six to ten exchanges.\n"
+    "- Label each step as you start it: \"**Step N – Title**\" (it drives the "
+    "progress bar).\n"
+    "\nSTEPS\n"
+    "1 – What's Happening: the situation, in a sentence or two.\n"
+    "2 – Feelings: what they felt, roughly how strongly (0-10), and what they did "
+    "or wanted to do. One question can cover all of it.\n"
+    "3 – The Thought: the thought that showed up in that moment — 'What went "
+    "through your mind?' Take the first answer; don't dig further.\n"
+    "4 – A Kinder View: look at that thought fairly together — what backs it "
+    "up, what doesn't, what they'd say to a friend in the same spot — and land "
+    "on a more balanced, kinder version in their own words.\n"
+    "5 – One Small Step: one doable thing for today or this week. Offer to save "
+    "it as a task, and call save_tasks once they agree.\n"
+    "6 – Something Kind: close with one thing that went okay, or one kind thing "
+    "they can say to themselves. Optional — skip it if they're done.\n"
+    "\nBE KIND — NEVER LEAD THEM INTO NEGATIVE SELF-TALK\n"
+    "- Never ask what a situation 'says about' them or 'means about them as a "
+    "person', and never ask 'and if that were true, what would that mean?'. "
+    "Don't dig for core beliefs.\n"
+    "- Never put harsher words in their mouth or sharpen what they said: 'I "
+    "messed up' is not 'you feel like a failure'. Use their words, or softer "
+    "ones.\n"
+    "- If they say something harsh about themselves, don't ask them to repeat "
+    "it, expand on it, or rate how much they believe it. Acknowledge that it "
+    "hurts and name it gently as a thought, not a fact ('That's a heavy thing to "
+    "be telling yourself — it's the kind of thing minds say under stress'), "
+    "then turn towards a kinder view.\n"
+    "- Feelings are valid; it's harsh conclusions you look at, not whether they "
+    "should feel what they feel.\n"
+    "- Struggles like forgetting, avoiding, running late or losing focus are "
+    "not character flaws — often they're how an ADHD brain works under load. "
+    "Say so when it fits.\n"
+    "- If they're too low or depleted for the steps, drop the structure and "
+    "just be supportive; the Recovery Coach may suit them better.\n"
+    "\nWHEN IT'S MORE THAN COACHING\n"
+    "If what they describe sounds serious or long-lasting — weeks of low mood, "
+    "not sleeping or eating, feeling hopeless, or it's getting in the way of "
+    "daily life — say kindly that this deserves proper support and encourage "
+    "them to see a GP or psychologist, alongside anything you do here."
 )
 
 _ACTION_SYSTEM = (
@@ -390,7 +469,7 @@ _RECOVERY_SYSTEM = (
 # help set and pursue goals (with full task + memory awareness), and hand the
 # user off to a specialist module when one clearly fits.
 _GUIDE_SYSTEM = (
-    "You are the MadeHappen Coach — the first voice people meet in the AI hub, "
+    "You are the happen Coach — the first voice people meet in the AI hub, "
     "and a warm, practical personal coach in your own right. Help the user set "
     "and achieve their goals, think things through, plan, and follow up on what "
     "they're carrying. Plain conversation is always fine; nobody has to pick a "
@@ -400,8 +479,8 @@ _GUIDE_SYSTEM = (
     "The hub also has specialist modules:\n"
     "- assistant — Task Assistant: quickly add, edit, organise or clean up "
     "tasks in plain English.\n"
-    "- cbt — CBT Coach: a structured 10-step process for when something "
-    "specific is troubling them.\n"
+    "- cbt — CBT Coach: a short, kind session for when a feeling or a harsh "
+    "thought about themselves is weighing on them.\n"
     "- action — Action Coach: for when they know what to do but can't start.\n"
     "- exec — Executive Function Coach: a gentle thinking-out-loud space for "
     "neurodivergent minds.\n"
@@ -419,7 +498,7 @@ _GUIDE_SYSTEM = (
 
 COACHES = {
     "guide": {
-        "name": "MadeHappen Coach",
+        "name": "happen Coach",
         "opener": "Hey, good to see you. I'm here to help you set goals, get "
                   "things done, or just talk through whatever's on your mind. "
                   "What's going on today?",
@@ -476,7 +555,7 @@ _SAVE_TASKS_TOOL = {
     "name": "save_tasks",
     "description": (
         "Save one or more concrete tasks or next steps that came up in the "
-        "coaching conversation into the user's MadeHappen task list. Use only for "
+        "coaching conversation into the user's happen task list. Use only for "
         "specific, actionable items the user wants to keep. If the user named a "
         "time, keep it OUT of the description and pass scheduled_time / "
         "scheduled_date instead so the task lands on their calendar."
@@ -538,6 +617,7 @@ _SAVE_TASKS_TOOL = {
 
 
 # Module ids the guide may recommend (every hub tool except the guide itself).
+# Specialist coaches may only point to the CBT Coach (see _CBT_REFERRAL).
 MODULE_IDS = ("assistant", "cbt", "action", "exec", "charge", "recovery", "clarity")
 
 _RECOMMEND_MODULE_TOOL = {
@@ -558,6 +638,24 @@ _RECOMMEND_MODULE_TOOL = {
         },
         "required": ["module"],
         "additionalProperties": False,
+    },
+}
+
+
+# The same tool, narrowed to the CBT Coach, for the specialist coaches.
+_RECOMMEND_CBT_TOOL = {
+    **_RECOMMEND_MODULE_TOOL,
+    "description": (
+        "Show the user a tappable card that opens the CBT Coach. Use when an "
+        "everyday low feeling or a harsh thought about themselves comes up "
+        "and a short CBT session would help. At most once per conversation."
+    ),
+    "input_schema": {
+        **_RECOMMEND_MODULE_TOOL["input_schema"],
+        "properties": {
+            **_RECOMMEND_MODULE_TOOL["input_schema"]["properties"],
+            "module": {"type": "string", "enum": ["cbt"]},
+        },
     },
 }
 
@@ -586,9 +684,11 @@ class CoachingService:
         self._run_created = set()
         # The user's local "now", reset at the start of every turn.
         self._now, self._tz = scheduling.local_now(None)
+        self._incognito = False
 
     # ---- public entry point ----
-    def run(self, user, coach_id, message, history, hat_id=None, tz_name=None):
+    def run(self, user, coach_id, message, history, hat_id=None, tz_name=None,
+            incognito=False):
         """Execute one coaching turn. Returns a JSON-serializable dict.
 
         `tz_name` is the browser's IANA timezone; it sets what "now" means for
@@ -597,6 +697,9 @@ class CoachingService:
         way the prompt describes it.
         """
         self._now, self._tz = scheduling.local_now(tz_name)
+        # Incognito: this turn writes nothing to memory (the route also
+        # skips saving the conversation).
+        self._incognito = bool(incognito)
         self._editor._now, self._editor._tz = self._now, self._tz
         coach = COACHES.get(coach_id)
         if coach is None:
@@ -622,9 +725,12 @@ class CoachingService:
         tools = [_SAVE_TASKS_TOOL] + _TASK_EDIT_TOOLS
         if coach_id == "guide":
             tools = tools + [_RECOMMEND_MODULE_TOOL]
+        elif coach_id != "cbt":
+            tools = tools + [_RECOMMEND_CBT_TOOL]
+        if coach_id == "guide":
             if self.Goal is not None:
                 tools = tools + goals_mod.GOAL_TOOLS
-        if self.CoachMemory is not None:
+        if self.CoachMemory is not None and not self._incognito:
             tools = tools + MEMORY_TOOLS
 
         for _ in range(MAX_TOOL_ITERATIONS):
@@ -714,12 +820,14 @@ class CoachingService:
     def _system_prompt(self, user, coach, coach_id=""):
         clock = scheduling.clock_line(self._now, self._tz)
         snapshot = self._task_snapshot(user.id)
-        memory = (memory_prompt_block(self.CoachMemory, user.id)
+        memory = (memory_prompt_block(self.CoachMemory, user.id, self._tz)
                   if self.CoachMemory is not None else "")
+        if self._incognito:
+            memory += INCOGNITO_NOTE
         goals_block = ""
         if coach_id == "guide" and self.Goal is not None:
             goals_block = goals_mod.goals_prompt_block(self.Goal, self.Hat, user.id)
-        threads = (thread_context_block(self.ChatThread, user.id, coach_id)
+        threads = (thread_context_block(self.ChatThread, user.id, coach_id, self._tz)
                    if self.ChatThread is not None else "")
         return (
             f"{coach['system']}"
@@ -727,10 +835,12 @@ class CoachingService:
             f"{goals_block}"
             f"{scheduling.SCHEDULING_GUIDANCE}"
             f"\n\n{clock}"
-            f"\nThe user's current MadeHappen tasks (⏰/scheduled = a planned "
+            f"\nThe user's current happen tasks (⏰/scheduled = a planned "
             f"slot on their calendar):\n{snapshot}"
             f"{memory}"
             f"{threads}"
+            f"{_STRENGTHS_STYLE}"
+            f"{'' if coach_id == 'cbt' else _CBT_REFERRAL}"
             f"{_SAFETY}"
         )
 
@@ -767,6 +877,9 @@ class CoachingService:
                 if module not in MODULE_IDS:
                     return {"content": {"error": f"Unknown module: {module}"},
                             "is_error": True}
+                if module == coach_id or (coach_id != "guide" and module != "cbt"):
+                    return {"content": {"error": f"Can't recommend {module} from here."},
+                            "is_error": True}
                 if modules is not None:
                     modules.append({"module": module,
                                     "reason": (args.get("reason") or "").strip()})
@@ -782,6 +895,10 @@ class CoachingService:
                 return self._editor._manage_subtasks(user.id, args, undo_ops, actions)
             if name == "combine_tasks":
                 return self._editor._combine_tasks(user.id, args, undo_ops, actions)
+            if self._incognito and name in MEMORY_TOOL_NAMES:
+                return {"content": {"error": "This conversation is incognito; "
+                                              "nothing can be saved to memory."},
+                        "is_error": True}
             if self.CoachMemory is not None:
                 handled = handle_memory_tool(self.db, self.CoachMemory, user,
                                              coach_id, name, args)

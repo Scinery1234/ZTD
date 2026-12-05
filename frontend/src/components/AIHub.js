@@ -5,7 +5,7 @@ import { useVoice } from '../hooks/useVoice';
 import './AIHub.css';
 
 /*
- * AIHub — MadeHappen's AI companion.
+ * AIHub — happen's AI companion.
  *
  * Replaces the old bottom-right slide-over with a full-screen hub. A landing
  * screen offers the Task Assistant (natural-language add/edit/delete) plus five
@@ -14,6 +14,7 @@ import './AIHub.css';
  * resilience, and getting executive-function support.
  */
 
+const VOICE_RATE_MAX = 2;   // fastest read-aloud speed offered
 const CONSENT_KEY = 'mh_ai_consent_v1';
 const CONSENT_MAX_AGE_DAYS = 90;
 
@@ -50,9 +51,9 @@ const TOOLS = [
     icon: '🌿',
     accent: '#4a7c59',
     name: 'CBT Coach',
-    tagline: 'Structured 10-step session',
-    desc: 'Work through what’s troubling you with a warm, guided CBT process — and turn insights into real tasks.',
-    steps: ['What’s Bothering You', 'Emotions & Behaviors', 'Beliefs', 'Challenge Beliefs', 'New Actions', 'Today’s Actions', 'Weekly Goals', 'Review Goals', 'Gratitude', 'Self-Love'],
+    tagline: 'Short, kind 6-step session',
+    desc: 'When a feeling or a harsh thought is weighing on you: name it, find a kinder way to see it, and pick one small next step.',
+    steps: ['What’s Happening', 'Feelings', 'The Thought', 'A Kinder View', 'One Small Step', 'Something Kind'],
     marker: 'Step',
   },
   {
@@ -114,7 +115,7 @@ const GUIDE_TOOL = {
   kind: 'coach',
   icon: '🧡',
   accent: '#f97316',
-  name: 'MadeHappen Coach',
+  name: 'happen Coach',
   tagline: 'Chat, set goals, find your way',
 };
 
@@ -194,7 +195,7 @@ function ConsentGate({ onAccept, onCrisis }) {
   return (
     <div className="aih-consent">
       <div className="aih-consent__body">
-        <div className="aih-eyebrow">MadeHappen · AI Hub</div>
+        <div className="aih-eyebrow">happen · AI Hub</div>
         <h1>A few things to know first</h1>
         <p className="aih-consent__lead">Tick each one to continue.</p>
         {CONSENT_ITEMS.map(({ k, t, b }) => (
@@ -283,7 +284,12 @@ function MemoryPanel({ onClose }) {
               <div key={n.id} className="aih-memory__item">
                 <div className="aih-memory__meta">
                   <span>{src.icon} {src.name}</span>
-                  {n.created_at && <span>{n.created_at.slice(0, 10)}</span>}
+                  {n.created_at && (
+                    <span>
+                      {n.created_at.slice(0, 10)}
+                      {n.updated_at && ` · updated ${n.updated_at.slice(0, 10)}`}
+                    </span>
+                  )}
                 </div>
                 <div className="aih-memory__content">{n.content}</div>
                 <button className="aih-memory__del" onClick={() => remove(n.id)} title="Forget this">✕</button>
@@ -416,15 +422,20 @@ function VoiceMenu({ voice }) {
 
           <div className="aih-voice__row aih-voice__field">
             <span className="aih-voice__label">Speed</span>
+            {/* Up to 2×: past that most system voices stop getting faster or
+                turn to mush. The number shows what you've picked, since a
+                slider alone doesn't say whether 1.6 is "a bit" or "a lot". */}
             <input
               className="aih-voice__range"
               type="range"
               min="0.7"
-              max="1.3"
+              max={VOICE_RATE_MAX}
               step="0.05"
               value={voice.rate}
               onChange={(e) => voice.setRate(parseFloat(e.target.value))}
+              aria-valuetext={`${voice.rate.toFixed(2)} times normal speed`}
             />
+            <span className="aih-voice__rate">{+voice.rate.toFixed(2)}×</span>
           </div>
 
           <div className="aih-voice__actions">
@@ -444,7 +455,8 @@ function VoiceMenu({ voice }) {
 }
 
 // ── Conversation (shared by guide + assistant + coaches) ─────────────────────
-function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, onSelectModule, onOpenMemory, onCollapse }) {
+function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, onSelectModule, onOpenModule, onOpenMemory, onCollapse,
+  incognito = false, onToggleIncognito, draft = '', onDraftUsed }) {
   const voice = useVoice();
   const isCoach = tool.kind === 'coach';
   const seed = isCoach
@@ -469,7 +481,14 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
 
   // Chats are saved server-side per tool — resume where we left off, so
   // closing the tab (or switching devices) never loses the conversation.
+  // Incognito starts blank and never loads or saves: turning it off brings the
+  // saved conversation back and discards the private one.
   useEffect(() => {
+    if (incognito) {
+      setMessages(seed);
+      setStep(1);
+      return undefined;
+    }
     let alive = true;
     api.chatThreadGet(tool.id)
       .then((res) => {
@@ -492,19 +511,35 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
       })
       .catch(() => { if (alive) setMessages(seed); });
     return () => { alive = false; };
-  }, [tool.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tool.id, incognito]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const startFresh = useCallback(async () => {
-    try { await api.chatThreadClear(tool.id); } catch { /* clearing is best-effort */ }
+    // In incognito "New" only clears the private chat — it must never reach
+    // through and delete the user's saved conversation.
+    if (!incognito) {
+      try { await api.chatThreadClear(tool.id); } catch { /* clearing is best-effort */ }
+    }
     setMessages(seed);
     setStep(1);
     inputRef.current?.focus();
-  }, [tool.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tool.id, incognito]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [messages, busy]);
   useEffect(() => { inputRef.current?.focus(); }, []);
+
+  // A message handed over from elsewhere in the app (e.g. "Turn into a plan"
+  // on a Loose Thread). It's put in the box, not sent, so you can edit it.
+  useEffect(() => {
+    if (!draft) return;
+    setInput(draft);
+    if (onDraftUsed) onDraftUsed();
+    setTimeout(() => {
+      const el = inputRef.current;
+      if (el) { el.focus(); el.setSelectionRange?.(el.value.length, el.value.length); }
+    }, 0);
+  }, [draft, onDraftUsed]);
 
   // Stay pinned to the latest messages when the pane resizes (mobile keyboard
   // opening/closing) — but only if the user was already reading the bottom.
@@ -552,7 +587,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
     setBusy(true);
     try {
       if (isCoach) {
-        const res = await api.coach(tool.id, text, hatId, history);
+        const res = await api.coach(tool.id, text, hatId, history, { incognito });
         if (res.crisis) onCrisis();
         setMessages((prev) => [...prev, {
           role: 'assistant',
@@ -571,7 +606,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
           onTasksChanged?.();
         }
       } else {
-        const res = await api.chat(text, hatId, history);
+        const res = await api.chat(text, hatId, history, { incognito });
         setMessages((prev) => [...prev, {
           role: 'assistant',
           content: res.reply,
@@ -590,7 +625,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
       setBusy(false);
       sendingRef.current = false;
     }
-  }, [input, busy, messages, isCoach, tool.id, hatId, onTasksChanged, onCrisis, detectStepIn, voice]);
+  }, [input, busy, messages, isCoach, tool.id, hatId, onTasksChanged, onCrisis, detectStepIn, voice, incognito]);
 
   const undo = useCallback(async (index, token) => {
     setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, undoing: true } : m)));
@@ -613,7 +648,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
   const totalSteps = tool.steps?.length || 0;
 
   return (
-    <div className="aih-convo" style={{ '--accent': tool.accent }}>
+    <div className={`aih-convo${incognito ? ' aih-convo--incognito' : ''}`} style={{ '--accent': tool.accent }}>
       <header className="aih-convo__head">
         {onBack && <button className="aih-back" onClick={onBack} aria-label="Back to coach">←</button>}
         <span className="aih-convo__icon">{tool.icon}</span>
@@ -632,8 +667,20 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
             className="aih-fresh"
             onClick={startFresh}
             disabled={busy || !messages}
-            title="Start a fresh conversation (your saved chat is cleared; memory notes are kept)"
+            title={incognito
+              ? 'Clear this private chat'
+              : 'Start a fresh conversation (your saved chat is cleared; memory notes are kept)'}
           >↺<span className="aih-fresh__label"> New</span></button>
+          {onToggleIncognito && (
+            <button
+              className={`aih-incognito-btn${incognito ? ' aih-incognito-btn--on' : ''}`}
+              onClick={onToggleIncognito}
+              aria-pressed={incognito}
+              title={incognito
+                ? 'Incognito is on — nothing here is saved. Click to turn it off (this private chat will be cleared).'
+                : 'Incognito — talk privately: nothing is saved to your history or memory'}
+            >🕶<span className="aih-fresh__label"> {incognito ? 'Private' : 'Incognito'}</span></button>
+          )}
           {onOpenMemory && (
             <button className="aih-memory-btn" onClick={onOpenMemory} title="What the AI remembers about you">🧠</button>
           )}
@@ -644,6 +691,13 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
           )}
         </div>
       </header>
+
+      {incognito && (
+        <div className="aih-incognito-banner" role="status">
+          <strong>🕶 Incognito.</strong> This conversation isn’t saved and nothing from it goes into
+          memory. The coach still knows what it remembered before. Tasks you add are kept.
+        </div>
+      )}
 
       {totalSteps > 0 && (
         <div className="aih-progress">
@@ -703,7 +757,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
                   ))}
                 </div>
               )}
-              {Array.isArray(m.moduleSuggestions) && m.moduleSuggestions.length > 0 && onSelectModule && (
+              {Array.isArray(m.moduleSuggestions) && m.moduleSuggestions.length > 0 && (onSelectModule || onOpenModule) && (
                 <div className="aih-suggest">
                   {m.moduleSuggestions.map((s, j) => {
                     const t = TOOLS.find((x) => x.id === s.module);
@@ -713,7 +767,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
                         key={j}
                         className="aih-suggest__card"
                         style={{ '--accent': t.accent }}
-                        onClick={() => onSelectModule(t)}
+                        onClick={() => (onSelectModule || onOpenModule)(t)}
                       >
                         <span className="aih-suggest__icon">{t.icon}</span>
                         <span className="aih-suggest__body">
@@ -823,6 +877,12 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
   const [active, setActive] = useState(null); // active tool object, or null = hub
   const [crisis, setCrisis] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  // Held here, not per conversation, so switching coach can't quietly drop
+  // you out of incognito. Not persisted: a reload starts a normal session.
+  const [incognito, setIncognito] = useState(false);
+  const toggleIncognito = useCallback(() => setIncognito((v) => !v), []);
+  const [draft, setDraft] = useState('');
+  const clearDraft = useCallback(() => setDraft(''), []);
 
   // Size the hub to the visible viewport so the iOS keyboard doesn't hide
   // the composer or the latest messages.
@@ -839,9 +899,16 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
   // Other parts of the app (e.g. the Goals strip's "Talk it through") can
   // summon the hub: expand the dock, or open the overlay on small screens.
   useEffect(() => {
-    const onSummon = () => {
+    const onSummon = (e) => {
       if (isDock || (docked && !standalone)) toggleDockCollapsed(false);
       if (!isDock && !standalone) setOpen(true);
+      // Optional: { detail: { draft } } opens the main coach with a message
+      // ready to send.
+      const d = e && e.detail;
+      if (d && typeof d.draft === 'string' && d.draft.trim()) {
+        setActive(null);
+        setDraft(d.draft.trim().slice(0, 3500));
+      }
     };
     window.addEventListener('mh-open-ai-hub', onSummon);
     return () => window.removeEventListener('mh-open-ai-hub', onSummon);
@@ -898,7 +965,10 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
           onTasksChanged={onTasksChanged}
           onBack={() => setActive(null)}
           onCrisis={showCrisis}
+          onOpenModule={setActive}
           onCollapse={isDock ? () => toggleDockCollapsed(true) : undefined}
+          incognito={incognito}
+          onToggleIncognito={toggleIncognito}
         />
       ) : (
         <Conversation
@@ -911,7 +981,11 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
           onCrisis={showCrisis}
           onSelectModule={setActive}
           onOpenMemory={() => setMemoryOpen(true)}
+          draft={draft}
+          onDraftUsed={clearDraft}
           onCollapse={isDock ? () => toggleDockCollapsed(true) : undefined}
+          incognito={incognito}
+          onToggleIncognito={toggleIncognito}
         />
       )}
     </>

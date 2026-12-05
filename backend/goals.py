@@ -1,5 +1,5 @@
 """
-Goal-setting framework for MadeHappen.
+Goal-setting framework for happen.
 
 Structure: Goal → milestones → tasks.
 A goal is a meaningful outcome (max MAX_ACTIVE_GOALS_PER_HAT active per hat)

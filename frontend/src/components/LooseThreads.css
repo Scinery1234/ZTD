@@ -733,3 +733,21 @@
 [data-theme="light"] .lt-trash-delete {
   color: rgba(28, 18, 9, 0.18);
 }
+
+/* "Turn into a plan": hands the note to the coach. */
+.lt-plan-btn {
+  margin-left: auto;
+  border: 1px solid rgba(249, 115, 22, 0.45);
+  background: rgba(249, 115, 22, 0.12);
+  color: #fdba74;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 99px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lt-plan-btn:hover { background: rgba(249, 115, 22, 0.22); }
+.lt-plan-btn:focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
+[data-theme="light"] .lt-plan-btn { color: #9a3412; background: #fff1e6; border-color: #fdba74; }

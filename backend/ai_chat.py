@@ -29,7 +29,8 @@ except ImportError:  # SDK optional — feature self-disables when absent
 import dateparser
 
 try:
-    from memory_notes import MEMORY_TOOLS, memory_prompt_block, handle_memory_tool
+    from memory_notes import (MEMORY_TOOLS, MEMORY_TOOL_NAMES, INCOGNITO_NOTE,
+                              memory_prompt_block, handle_memory_tool)
 except ImportError:  # loaded standalone (no backend/ on sys.path)
     import importlib.util as _ilu
     _spec = _ilu.spec_from_file_location(
@@ -38,6 +39,8 @@ except ImportError:  # loaded standalone (no backend/ on sys.path)
     _mod = _ilu.module_from_spec(_spec)
     _spec.loader.exec_module(_mod)
     MEMORY_TOOLS = _mod.MEMORY_TOOLS
+    MEMORY_TOOL_NAMES = _mod.MEMORY_TOOL_NAMES
+    INCOGNITO_NOTE = _mod.INCOGNITO_NOTE
     memory_prompt_block = _mod.memory_prompt_block
     handle_memory_tool = _mod.handle_memory_tool
 
@@ -398,6 +401,18 @@ TOOLS = [
 ]
 
 
+# The assistant is for tasks, but feelings still come up ("I'm so useless, I
+# never get anything done"). Point to the right place rather than ignore it.
+FEELINGS_NOTE = (
+    "\n\nWHEN FEELINGS COME UP: you're the task assistant, but if the user "
+    "voices a low feeling or a harsh thought about themselves, acknowledge it "
+    "kindly in a sentence before carrying on, and mention that the CBT Coach "
+    "in the hub is there for a short, kind look at thoughts like that. If it "
+    "sounds serious or long-lasting, suggest a GP or psychologist. If they "
+    "mention self-harm, suicide or crisis, respond warmly and share: Lifeline "
+    "13 11 14, Beyond Blue 1300 22 4636, Emergency 000."
+)
+
 class TaskChatService:
     """Runs the chat loop and executes task mutations for one request."""
 
@@ -416,9 +431,10 @@ class TaskChatService:
         self._run_created = set()
         # The user's local "now", reset at the start of every turn.
         self._now, self._tz = scheduling.local_now(None)
+        self._incognito = False
 
     # ---- public entry point ----
-    def run(self, user, hat_id, message, history, tz_name=None):
+    def run(self, user, hat_id, message, history, tz_name=None, incognito=False):
         """Execute one chat turn. Returns a JSON-serializable dict.
 
         `tz_name` is the browser's IANA timezone; it sets what "now" means for
@@ -426,6 +442,9 @@ class TaskChatService:
         """
         self._run_created = set()   # fresh duplicate-guard scope for this turn
         self._now, self._tz = scheduling.local_now(tz_name)
+        # Incognito: this turn writes nothing to memory (the route also
+        # skips saving the conversation).
+        self._incognito = bool(incognito)
         hats = self.Hat.query.filter_by(user_id=user.id).order_by(self.Hat.position, self.Hat.id).all()
         default_hat_id = self._resolve_default_hat(user.id, hat_id, hats)
 
@@ -437,7 +456,8 @@ class TaskChatService:
         actions = []       # human-facing summary of what changed (for the UI)
 
         reply_text = ""
-        tools = TOOLS if self.CoachMemory is None else TOOLS + MEMORY_TOOLS
+        tools = (TOOLS + MEMORY_TOOLS
+                 if self.CoachMemory is not None and not self._incognito else TOOLS)
         for _ in range(MAX_TOOL_ITERATIONS):
             response = self.client.messages.create(
                 model=MODEL,
@@ -554,12 +574,14 @@ class TaskChatService:
         clock = scheduling.clock_line(self._now, self._tz)
         hat_lines = "\n".join(f"  - id {h.id}: {h.name}" for h in hats) or "  (none)"
         snapshot = self._task_snapshot(user.id)
-        memory = (memory_prompt_block(self.CoachMemory, user.id)
+        memory = (memory_prompt_block(self.CoachMemory, user.id, self._tz)
                   if self.CoachMemory is not None else "")
-        threads = (thread_context_block(self.ChatThread, user.id, "assistant")
+        if self._incognito:
+            memory += INCOGNITO_NOTE
+        threads = (thread_context_block(self.ChatThread, user.id, "assistant", self._tz)
                    if self.ChatThread is not None else "")
         return (
-            "You are the task assistant for MadeHappen, a to-do app. You are a full "
+            "You are the task assistant for happen, a planner app. You are a full "
             "task manager: you can add, edit, reschedule, change due dates, move "
             "between hats/categories, reprioritise, combine, delete, and manage "
             "subtasks (checklists) — one task or many at once — through the "
@@ -612,6 +634,7 @@ class TaskChatService:
             f"{scheduling.SCHEDULING_GUIDANCE}"
             f"{memory}"
             f"{threads}"
+            f"{FEELINGS_NOTE}"
         )
 
     def _build_messages(self, history, message):
@@ -642,6 +665,10 @@ class TaskChatService:
                 return self._manage_subtasks(user.id, args, undo_ops, actions)
             if name == "combine_tasks":
                 return self._combine_tasks(user.id, args, undo_ops, actions)
+            if self._incognito and name in MEMORY_TOOL_NAMES:
+                return {"content": {"error": "This conversation is incognito; "
+                                              "nothing can be saved to memory."},
+                        "is_error": True}
             if self.CoachMemory is not None:
                 handled = handle_memory_tool(self.db, self.CoachMemory, user,
                                              "assistant", name, args)

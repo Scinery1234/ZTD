@@ -434,6 +434,15 @@
   font-family: inherit;
 }
 .aih-voice__range { width: 100%; accent-color: var(--accent); }
+/* The chosen speed, read out as a number beside the slider. */
+.aih-voice__rate {
+  align-self: flex-end;
+  margin-top: -2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.72);
+}
+[data-theme="light"] .aih-voice__rate { color: #4a4238; }
 .aih-voice__actions { display: flex; justify-content: flex-end; }
 .aih-voice__act {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
@@ -919,3 +928,44 @@
 
 .aih-added__when { color: rgba(255, 255, 255, 0.5); font-size: 12px; }
 [data-theme="light"] .aih-added__when { color: #8a7d6a; }
+
+/* ── Incognito ────────────────────────────────────────────────────────────
+   Has to be unmistakable: someone who has said something private needs to
+   see at a glance that it isn't being kept. A cool slate tint replaces the
+   warm accent, plus a banner that says plainly what is and isn't saved. */
+.aih-incognito-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.75);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.aih-incognito-btn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.aih-incognito-btn--on {
+  background: #334155;
+  border-color: #64748b;
+  color: #f1f5f9;
+}
+.aih-incognito-btn--on:hover { background: #3e4c61; }
+
+.aih-incognito-banner {
+  margin: 0;
+  padding: 9px 16px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #e2e8f0;
+  background: #1e293b;
+  border-bottom: 1px solid #334155;
+}
+.aih-convo--incognito { --accent: #64748b !important; }
+
+[data-theme="light"] .aih-incognito-btn {
+  color: #4a4238;
+  border-color: rgba(0, 0, 0, 0.12);
+  background: rgba(0, 0, 0, 0.04);
+}
+[data-theme="light"] .aih-incognito-btn--on { background: #334155; border-color: #334155; color: #f8fafc; }
+[data-theme="light"] .aih-incognito-banner { background: #e2e8f0; color: #1e293b; border-bottom-color: #cbd5e1; }

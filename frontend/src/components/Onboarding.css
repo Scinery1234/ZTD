@@ -1,0 +1,195 @@
+/* First-run onboarding: welcome cards + spotlight tour. */
+
+.ob-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 7, 3, 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: ob-fade 0.25s ease-out;
+}
+
+.ob-card {
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+  padding: 36px 32px 24px;
+  border-radius: 24px;
+  background: #1f1810;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+  color: rgba(255, 255, 255, 0.92);
+  text-align: center;
+  outline: none;
+  animation: ob-rise 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.ob-skip {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.5);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.ob-skip:hover, .ob-skip:focus-visible { color: rgba(255, 255, 255, 0.9); background: rgba(255, 255, 255, 0.06); }
+
+.ob-art {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 14px;
+  height: 112px;
+  margin: 4px auto 18px;
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at 30% 30%, rgba(249, 115, 22, 0.28), transparent 60%),
+    radial-gradient(circle at 75% 70%, rgba(245, 158, 11, 0.22), transparent 60%),
+    rgba(255, 255, 255, 0.03);
+}
+.ob-art__item {
+  font-size: 40px;
+  line-height: 1;
+  animation: ob-pop 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+  animation-delay: calc(var(--i) * 110ms);
+}
+
+.ob-title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin-bottom: 10px;
+}
+.ob-body {
+  font-size: 15px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.72);
+  min-height: 70px;
+}
+
+.ob-dots {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: 22px 0 20px;
+}
+.ob-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  transition: width 0.2s, background 0.2s;
+}
+.ob-dot--on { width: 22px; background: #f97316; }
+
+.ob-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.ob-actions__end { display: flex; gap: 8px; margin-left: auto; }
+
+.ob-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px 16px;
+  border-radius: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ob-btn:hover { background: rgba(255, 255, 255, 0.1); }
+.ob-btn--primary {
+  border-color: transparent;
+  background: linear-gradient(135deg, #f97316, #f59e0b);
+  color: #1a1004;
+}
+.ob-btn--primary:hover { filter: brightness(1.06); background: linear-gradient(135deg, #f97316, #f59e0b); }
+.ob-btn--quiet { border-color: transparent; background: none; color: rgba(255, 255, 255, 0.55); padding-left: 4px; }
+.ob-btn--quiet:hover { background: none; color: rgba(255, 255, 255, 0.9); }
+.ob-btn:focus-visible, .ob-dot:focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
+
+/* ── Spotlight tour ── */
+.ob-tour { position: fixed; inset: 0; z-index: 3000; pointer-events: none; }
+.ob-tour__catch { position: absolute; inset: 0; pointer-events: auto; }
+.ob-spot {
+  position: fixed;
+  border-radius: 14px;
+  box-shadow: 0 0 0 9999px rgba(10, 7, 3, 0.62), 0 0 0 2px #f97316;
+  transition: top 0.3s ease, left 0.3s ease, width 0.3s ease, height 0.3s ease;
+  pointer-events: none;
+}
+.ob-tip {
+  position: fixed;
+  pointer-events: auto;
+  padding: 18px 18px 14px;
+  border-radius: 18px;
+  background: #1f1810;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.92);
+  outline: none;
+  transition: top 0.3s ease, left 0.3s ease;
+  animation: ob-fade 0.2s ease-out;
+}
+.ob-tip__count { font-size: 12px; font-weight: 600; color: #fb923c; margin-bottom: 4px; }
+.ob-tip__title { font-size: 17px; font-weight: 700; margin-bottom: 6px; }
+.ob-tip__body { font-size: 14px; line-height: 1.5; color: rgba(255, 255, 255, 0.72); margin-bottom: 14px; }
+
+/* Light theme */
+[data-theme="light"] .ob-backdrop { background: rgba(40, 28, 12, 0.35); }
+[data-theme="light"] .ob-card,
+[data-theme="light"] .ob-tip {
+  background: #fffdf9;
+  color: #1c1209;
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 30px 80px rgba(60, 40, 10, 0.2);
+}
+[data-theme="light"] .ob-body,
+[data-theme="light"] .ob-tip__body { color: rgba(28, 18, 9, 0.7); }
+[data-theme="light"] .ob-skip,
+[data-theme="light"] .ob-btn--quiet { color: rgba(28, 18, 9, 0.5); }
+[data-theme="light"] .ob-skip:hover { color: #1c1209; background: rgba(0, 0, 0, 0.05); }
+[data-theme="light"] .ob-btn { border-color: rgba(0, 0, 0, 0.12); background: rgba(0, 0, 0, 0.03); }
+[data-theme="light"] .ob-btn:hover { background: rgba(0, 0, 0, 0.07); }
+[data-theme="light"] .ob-btn--primary { border-color: transparent; background: linear-gradient(135deg, #f97316, #f59e0b); color: #1a1004; }
+[data-theme="light"] .ob-dot { background: rgba(0, 0, 0, 0.15); }
+[data-theme="light"] .ob-dot--on { background: #f97316; }
+[data-theme="light"] .ob-spot { box-shadow: 0 0 0 9999px rgba(40, 28, 12, 0.4), 0 0 0 2px #f97316; }
+[data-theme="light"] .ob-tip__count { color: #c2410c; }
+
+@media (max-width: 480px) {
+  .ob-card { padding: 32px 20px 20px; border-radius: 20px; }
+  .ob-title { font-size: 20px; }
+  .ob-actions__end .ob-btn { padding: 10px 12px; }
+}
+
+@keyframes ob-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ob-rise { from { opacity: 0; transform: translateY(14px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes ob-pop { from { opacity: 0; transform: translateY(10px) scale(0.6); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-backdrop, .ob-card, .ob-art__item, .ob-tip { animation: none; }
+  .ob-spot, .ob-tip, .ob-dot { transition: none; }
+}
+
+[data-theme="light"] .ob-btn--quiet,
+[data-theme="light"] .ob-btn--quiet:hover { border-color: transparent; background: none; }
+[data-theme="light"] .ob-btn--quiet:hover { color: #1c1209; }

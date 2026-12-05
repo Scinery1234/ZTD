@@ -8,6 +8,7 @@ export default function VerifyBanner() {
   const [dismissed, setDismissed] = useState(() => !!sessionStorage.getItem(DISMISS_KEY));
   const [sent, setSent] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   if (dismissed) return null;
 
@@ -18,12 +19,14 @@ export default function VerifyBanner() {
 
   const resend = async () => {
     setLoading(true);
+    setError('');
     try {
       await api.resendVerification();
       setSent(true);
     } catch (err) {
       // If already verified (race), just dismiss
       if (/already verified/i.test(err.message)) { dismiss(); return; }
+      setError(err.message || "We couldn't send the email just now. Please try again later.");
     } finally {
       setLoading(false);
     }
@@ -34,8 +37,8 @@ export default function VerifyBanner() {
       <span className="verify-banner-icon">✉️</span>
       <span className="verify-banner-text">
         {sent
-          ? 'Verification email sent — check your inbox.'
-          : 'Please verify your email address to secure your account.'}
+          ? 'Verification email sent — check your inbox (and spam).'
+          : error || 'Please verify your email address to secure your account.'}
       </span>
       {!sent && (
         <button className="verify-banner-btn" onClick={resend} disabled={loading}>

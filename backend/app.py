@@ -536,20 +536,78 @@ def check_task_limit(user):
 
 # === Email helpers ===
 
-def _send_email(to: str, subject: str, html: str) -> bool:
-    """Send an email via Resend. Returns True on success, False if key not set."""
-    key = os.getenv('RESEND_API_KEY', '')
+DEFAULT_FROM_EMAIL = 'happen <noreply@madehappen.com>'
+_EMAIL_RE = re.compile(r'[\w.+-]+@[\w-]+(\.[\w-]+)+')
+# The most recent send failure, for /api/health. Email addresses are removed,
+# since that route is public.
+_last_email_error = {'message': None, 'at': None}
+
+
+def _email_from() -> str:
+    return (os.getenv('RESEND_FROM_EMAIL') or DEFAULT_FROM_EMAIL).strip()
+
+
+def _email_hint(message: str) -> str:
+    """A plain-English next step for the Resend errors people actually hit."""
+    m = (message or '').lower()
+    if 'domain' in m and ('verif' in m or 'not found' in m):
+        return ('The sending domain is not verified in Resend. Verify it at '
+                'resend.com/domains, or set RESEND_FROM_EMAIL to an address on a '
+                'domain that is verified.')
+    if 'testing emails' in m or 'own email address' in m:
+        return ('Resend is in test mode: it only sends to the account owner until '
+                'a domain is verified at resend.com/domains.')
+    if 'api key' in m or 'api_key' in m or 'unauthor' in m or 'forbidden' in m:
+        return 'RESEND_API_KEY is wrong, revoked, or lacks sending permission.'
+    if 'from' in m and ('invalid' in m or 'format' in m):
+        return 'RESEND_FROM_EMAIL must look like: happen <noreply@yourdomain.com>'
+    return ''
+
+
+def _send_email_result(to: str, subject: str, html: str):
+    """Send via Resend. Returns (ok, reason) where reason is None on success,
+    'not_configured' without a key, or the provider's error message."""
+    key = os.getenv('RESEND_API_KEY', '').strip()
     if not key:
         app.logger.warning('[email] RESEND_API_KEY not set — skipping send to %s', to)
-        return False
+        return False, 'not_configured'
     resend.api_key = key
-    from_addr = os.getenv('RESEND_FROM_EMAIL', 'happen <noreply@happen.app>')
+    from_addr = _email_from()
     try:
         resend.Emails.send({'from': from_addr, 'to': [to], 'subject': subject, 'html': html})
-        return True
+        return True, None
     except Exception as exc:
-        app.logger.error('[email] Resend error: %s', exc)
-        return False
+        message = str(getattr(exc, 'message', '') or exc) or exc.__class__.__name__
+        hint = _email_hint(message)
+        app.logger.error('[email] Resend refused the send (from %s): %s%s',
+                         from_addr, message, f' — {hint}' if hint else '')
+        _last_email_error['message'] = _EMAIL_RE.sub('[email]', message)[:300]
+        _last_email_error['at'] = datetime.utcnow().isoformat(timespec='seconds') + 'Z'
+        return False, message
+
+
+def _send_email(to: str, subject: str, html: str) -> bool:
+    """Send an email via Resend. True on success."""
+    return _send_email_result(to, subject, html)[0]
+
+
+def _email_diagnostics() -> dict:
+    """What /api/health reports about email — no secrets, no addresses of
+    users (the sender address is public anyway: it's on every email)."""
+    from_addr = _email_from()
+    m = re.search(r'@([\w.-]+)', from_addr)
+    frontend = os.getenv('FRONTEND_URL', '')
+    return {
+        'api_key_set': bool(os.getenv('RESEND_API_KEY', '').strip()),
+        'from': from_addr,
+        'from_domain': m.group(1).rstrip('>').lower() if m else None,
+        'from_is_default': not os.getenv('RESEND_FROM_EMAIL'),
+        'frontend_url_set': bool(frontend),
+        'links_point_to_localhost': (not frontend) or 'localhost' in frontend,
+        'last_error': _last_email_error['message'],
+        'last_error_hint': _email_hint(_last_email_error['message'] or '') or None,
+        'last_error_at': _last_email_error['at'],
+    }
 
 
 def _make_signed_token(value: str, salt: str) -> str:
@@ -771,30 +829,18 @@ def forgot_password():
         frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
         reset_url = f"{frontend_url}/app#reset-password?token={token}"
 
-        resend_key = os.getenv('RESEND_API_KEY', '')
-        if resend_key:
-            resend.api_key = resend_key
-            from_addr = os.getenv('RESEND_FROM_EMAIL', 'happen <noreply@happen.app>')
-            try:
-                resend.Emails.send({
-                    'from': from_addr,
-                    'to': [email],
-                    'subject': 'Reset your happen password',
-                    'html': (
-                        f'<p>Hi {user.name},</p>'
-                        f'<p>Click the link below to reset your password. '
-                        f'The link expires in 1 hour.</p>'
-                        f'<p><a href="{reset_url}" style="color:#f97316;font-weight:600">'
-                        f'Reset my password</a></p>'
-                        f'<p style="color:#888;font-size:13px">If you didn\'t request this, '
-                        f'you can safely ignore this email.</p>'
-                    ),
-                })
-            except Exception as exc:
-                app.logger.error('Resend error: %s', exc)
-        else:
+        html = (
+            f'<p>Hi {user.name},</p>'
+            f'<p>Click the link below to reset your password. '
+            f'The link expires in 1 hour.</p>'
+            f'<p><a href="{reset_url}" style="color:#f97316;font-weight:600">'
+            f'Reset my password</a></p>'
+            f'<p style="color:#888;font-size:13px">If you didn\'t request this, '
+            f'you can safely ignore this email.</p>'
+        )
+        if not _send_email(email, 'Reset your happen password', html):
             # Dev fallback: print the link so it can be tested without Resend
-            app.logger.warning('[forgot-password] RESEND_API_KEY not set. Reset URL: %s', reset_url)
+            app.logger.warning('[forgot-password] email not sent. Reset URL: %s', reset_url)
             print(f'[forgot-password] reset URL: {reset_url}', flush=True)
 
     return jsonify({'message': 'If an account exists with that email, a reset link has been sent.'}), 200
@@ -873,8 +919,12 @@ def resend_verification():
     verify_token = _make_signed_token(user.email, 'email-verify')
     verify_url = f"{frontend_url}/app#verify-email?token={verify_token}"
     html = verify_html(user.name, verify_url, frontend_url)
-    if not _send_email(user.email, VERIFY_SUBJECT, html):
+    ok, reason = _send_email_result(user.email, VERIFY_SUBJECT, html)
+    if not ok:
         print(f'[resend-verification] verify URL: {verify_url}', flush=True)
+        if reason == 'not_configured':
+            return jsonify({'error': "Email isn't set up yet. Please try again later."}), 503
+        return jsonify({'error': "We couldn't send the email just now. Please try again later."}), 502
 
     return jsonify({'message': 'Verification email sent.'}), 200
 
@@ -1661,7 +1711,29 @@ def health():
     except Exception:
         ai_info = {'sdk_installed': sdk_installed,
                    'api_key_set': bool(os.getenv('ANTHROPIC_API_KEY'))}
-    return jsonify({'status': 'ok', 'ai': ai_info})
+    return jsonify({'status': 'ok', 'ai': ai_info, 'email': _email_diagnostics()})
+
+
+@app.route('/api/admin/test-email', methods=['POST'])
+@limiter.limit('5 per minute')
+def admin_test_email():
+    """Send a test email and return exactly what Resend said. Needs
+    ADMIN_SECRET_KEY, like the other admin route."""
+    admin_key = os.getenv('ADMIN_SECRET_KEY')
+    if not admin_key:
+        return jsonify({'error': 'Admin access not configured'}), 403
+    data = request.json or {}
+    if data.get('admin_key') != admin_key:
+        return jsonify({'error': 'Invalid admin key'}), 403
+    to = (data.get('to') or '').strip()
+    if not _EMAIL_RE.fullmatch(to):
+        return jsonify({'error': 'Give a valid "to" address'}), 400
+    ok, reason = _send_email_result(
+        to, 'happen test email',
+        '<p>This is a test email from happen. If you can read this, email works.</p>')
+    return jsonify({'sent': ok, 'from': _email_from(),
+                    'error': None if ok else reason,
+                    'hint': None if ok else (_email_hint(reason or '') or None)}), (200 if ok else 502)
 
 
 # === Admin endpoint (no Stripe required) ===

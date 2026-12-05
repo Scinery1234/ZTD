@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { api } from '../api';
 
 /*
  * useVoice — browser-native voice mode for the AI hub.
@@ -10,11 +11,29 @@ import { useState, useEffect, useRef, useCallback } from 'react';
  *
  * Preferences (on/off, chosen voice, rate) persist in localStorage so a user's
  * voice setup follows them across every coach and every session.
+ *
+ * Premium users can switch on a "natural voice" (ElevenLabs, via our server).
+ * The device voice is always the fallback: if the natural voice is off, not
+ * set up, out of this month's allowance, or fails, the reply is still read.
  */
 
 const ENABLED_KEY = 'mh_ai_voice_on';
 const URI_KEY = 'mh_ai_voice_uri';
 const RATE_KEY = 'mh_ai_voice_rate';
+const NATURAL_KEY = 'mh_ai_voice_natural';
+
+// Audio already fetched this session, by text, so replaying a reply costs
+// nothing. Small and in-memory: object URLs are freed as entries drop out.
+const CLIP_CACHE_MAX = 20;
+const clipCache = new Map();
+function cacheClip(text, url) {
+  clipCache.set(text, url);
+  while (clipCache.size > CLIP_CACHE_MAX) {
+    const [oldest, oldUrl] = clipCache.entries().next().value;
+    clipCache.delete(oldest);
+    try { URL.revokeObjectURL(oldUrl); } catch { /* ignore */ }
+  }
+}
 
 const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
 const SpeechRec = typeof window !== 'undefined'
@@ -53,6 +72,10 @@ export function useVoice() {
     } catch { return 1; }
   });
   const [speaking, setSpeaking] = useState(false);
+  const [natural, setNaturalState] = useState(() => readBool(NATURAL_KEY, true));
+  const [naturalStatus, setNaturalStatus] = useState(null); // from /voice/status
+  const audioRef = useRef(null);     // the <audio> playing a natural-voice clip
+  const playToken = useRef(0);       // bumps on every speak/stop; stale work bails
   const [listening, setListening] = useState(false);
   const recRef = useRef(null);
 
@@ -77,15 +100,38 @@ export function useVoice() {
   const setVoiceURI = useCallback((uri) => { setVoiceURIState(uri); persist(URI_KEY, uri); }, []);
   const setRate = useCallback((r) => { setRateState(r); persist(RATE_KEY, String(r)); }, []);
 
-  const stop = useCallback(() => {
+  // Is the natural voice offered to this user? Asked once per hook.
+  useEffect(() => {
+    let live = true;
+    api.voiceStatus().then((s) => { if (live) setNaturalStatus(s); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+
+  const stopAudio = () => {
+    const a = audioRef.current;
+    if (a) { try { a.pause(); } catch { /* ignore */ } audioRef.current = null; }
+  };
+
+  // Switching voices stops whatever is playing, so the old voice doesn't
+  // carry on talking over the new setting.
+  const setNatural = useCallback((on) => {
+    setNaturalState(on);
+    persist(NATURAL_KEY, on ? '1' : '0');
+    playToken.current += 1;
+    stopAudio();
     if (synth) synth.cancel();
     setSpeaking(false);
   }, []);
 
-  const speak = useCallback((text) => {
-    if (!synth) return;
-    const body = speakable(text);
-    if (!body) return;
+  const stop = useCallback(() => {
+    playToken.current += 1;
+    stopAudio();
+    if (synth) synth.cancel();
+    setSpeaking(false);
+  }, []);
+
+  const speakDevice = useCallback((body) => {
+    if (!synth) { setSpeaking(false); return; }
     synth.cancel();
     const utter = new SpeechSynthesisUtterance(body);
     const chosen = (synth.getVoices() || []).find((v) => v.voiceURI === voiceURI);
@@ -97,11 +143,58 @@ export function useVoice() {
     synth.speak(utter);
   }, [voiceURI, rate]);
 
+  const naturalOn = !!(natural && naturalStatus && naturalStatus.available);
+
+  const speak = useCallback((text) => {
+    const body = speakable(text);
+    if (!body) return;
+    playToken.current += 1;
+    const token = playToken.current;
+    stopAudio();
+    if (synth) synth.cancel();
+    if (!naturalOn) { speakDevice(body); return; }
+
+    setSpeaking(true);   // show Stop straight away, even while the audio loads
+    const play = (url) => {
+      if (token !== playToken.current) return;
+      const audio = new Audio(url);
+      audio.playbackRate = rate;
+      try { audio.preservesPitch = true; } catch { /* ignore */ }
+      audio.onended = () => { if (audioRef.current === audio) { audioRef.current = null; setSpeaking(false); } };
+      audio.onerror = () => { if (audioRef.current === audio) { audioRef.current = null; speakDevice(body); } };
+      audioRef.current = audio;
+      // A browser can refuse to play sound that didn't follow a tap; read it
+      // with the device voice instead of staying silent.
+      const p = audio.play();
+      if (p && p.catch) p.catch(() => { if (audioRef.current === audio) { audioRef.current = null; speakDevice(body); } });
+    };
+
+    const cached = clipCache.get(body);
+    if (cached) { play(cached); return; }
+    api.voiceSpeak(body).then((res) => {
+      if (token !== playToken.current) return;           // stopped meanwhile
+      if (res.blob) {
+        const url = URL.createObjectURL(res.blob);
+        cacheClip(body, url);
+        setNaturalStatus((s) => (s ? { ...s, used: (s.used || 0) + body.length } : s));
+        play(url);
+        return;
+      }
+      if (res.allowance_used_up || res.status === 403 || res.status === 503) {
+        setNaturalStatus((s) => (s ? { ...s, available: false, used: res.used ?? s.used } : s));
+      }
+      speakDevice(body);
+    }).catch(() => { if (token === playToken.current) speakDevice(body); });
+  }, [naturalOn, rate, speakDevice]);
+
+  // Speed changes apply to a clip that's already playing.
+  useEffect(() => { if (audioRef.current) audioRef.current.playbackRate = rate; }, [rate]);
+
   const toggleEnabled = useCallback(() => {
     setEnabled((prev) => {
       const next = !prev;
       persist(ENABLED_KEY, next ? '1' : '0');
-      if (!next && synth) synth.cancel();
+      if (!next) { playToken.current += 1; stopAudio(); if (synth) synth.cancel(); setSpeaking(false); }
       return next;
     });
   }, []);
@@ -135,6 +228,8 @@ export function useVoice() {
 
   // Silence speech and dictation when the component using this unmounts.
   useEffect(() => () => {
+    playToken.current += 1;
+    stopAudio();
     if (synth) synth.cancel();
     try { recRef.current?.abort?.(); } catch { /* ignore */ }
   }, []);
@@ -151,6 +246,11 @@ export function useVoice() {
     setRate,
     speaking,
     stop,
+    // Natural voice (Premium): status is null until loaded.
+    naturalStatus,
+    natural,
+    setNatural,
+    naturalOn,
     speak,
     speakIfEnabled,
     listening,

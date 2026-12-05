@@ -198,6 +198,22 @@ export const api = {
   reorder: (tasks) => apiFetch('/tasks/reorder', { method: 'POST', body: JSON.stringify({ tasks }) }),
   incrementPomodoro: (taskId) => apiFetch(`/tasks/${taskId}/pomodoro`, { method: 'POST' }),
 
+  // Natural voice (ElevenLabs, premium)
+  voiceStatus: () => apiFetch('/voice/status'),
+  // Resolves to { blob } with the audio, or { fallback: true, ... } when the
+  // app should use the device voice instead. Never throws for an HTTP refusal.
+  voiceSpeak: async (text, signal) => {
+    const res = await fetch(`${API_URL}/voice/speak`, {
+      method: 'POST', headers: authHeaders(), body: JSON.stringify({ text }), signal,
+    });
+    if (res.ok && (res.headers.get('content-type') || '').includes('audio')) {
+      return { blob: await res.blob() };
+    }
+    let data = {};
+    try { data = await res.json(); } catch { /* not JSON */ }
+    return { fallback: true, status: res.status, ...data };
+  },
+
   // Analytics (premium)
   getAnalytics: () => apiFetch('/analytics'),
 

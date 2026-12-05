@@ -2912,8 +2912,8 @@ def robots_txt():
 
 @app.route('/.well-known/security.txt')
 def security_txt():
-    contact = os.getenv('SECURITY_CONTACT', 'security@madehappen.app')
-    canonical = os.getenv('FRONTEND_URL', 'https://madehappen.app')
+    contact = os.getenv('SECURITY_CONTACT', 'support@madehappen.com')
+    canonical = os.getenv('FRONTEND_URL', 'https://madehappen.com')
     body = (
         f'Contact: mailto:{contact}\n'
         f'Canonical: {canonical}/.well-known/security.txt\n'

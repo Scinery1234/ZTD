@@ -20,7 +20,17 @@ imports of its own — callers pass in `db` and the CoachMemory model class.
 """
 from __future__ import annotations
 
+import os
 from datetime import datetime
+
+try:
+    import scheduling as _sched
+except ImportError:  # loaded standalone (no backend/ on sys.path)
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location(
+        'scheduling', os.path.join(os.path.dirname(__file__), 'scheduling.py'))
+    _sched = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_sched)
 
 MAX_MEMORY_NOTES = 40      # per user; oldest are trimmed when exceeded
 NOTE_MAX_CHARS = 500
@@ -29,6 +39,8 @@ NOTE_MAX_CHARS = 500
 SOURCE_LABELS = {
     "": "Task Assistant",
     "assistant": "Task Assistant",
+    "guide": "Main Coach",
+    "recovery": "Recovery Coach",
     "cbt": "CBT Coach",
     "action": "Action Coach",
     "exec": "Executive Function Coach",
@@ -113,28 +125,68 @@ MEMORY_GUIDANCE = (
     "delete it and confirm briefly.\n"
     "- Do NOT save: passing moods, one-off details, anything the user asks "
     "you not to keep, or sensitive disclosures (health, crisis content) "
-    "unless the user explicitly asks you to remember them."
+    "unless the user explicitly asks you to remember them.\n"
+    "\nTIME AND RELEVANCE: every note says how long ago it was saved (and "
+    "updated). Weigh it by its age and kind before you rely on it:\n"
+    "- Some things last: jobs, family, long-running goals, preferences, "
+    "diagnoses, values. Older notes like these usually still hold.\n"
+    "- Some things pass: illness and injuries, a bad week, energy and mood, "
+    "deadlines that have gone by, plans for a specific day. Don't assume one "
+    "of these still applies once days or weeks have passed — if it matters, "
+    "ask lightly ('Are you over that flu now?') rather than presuming.\n"
+    "- What the user tells you now beats anything older, in memory or in "
+    "another conversation. If they correct something ('I don't have the flu "
+    "any more'), update or delete the note that said otherwise straight "
+    "away; if the outdated fact came from another conversation rather than a "
+    "note, save a short dated note recording the change ('User has recovered "
+    "from the flu') so every other coach stops relying on the old version. "
+    "This is the one time saving something health-related is right without "
+    "being asked: it replaces a stale fact rather than adding a new one.\n"
+    "- Never tell the user something is happening now just because a note "
+    "or an old conversation said so."
 )
 
 
-def memory_snapshot(CoachMemory, user_id):
-    """The 'Model Set Context'-style block injected into the system prompt."""
+MEMORY_TOOL_NAMES = frozenset(t["name"] for t in MEMORY_TOOLS)
+
+INCOGNITO_NOTE = (
+    "\n\nINCOGNITO: The user has made this conversation private. Nothing "
+    "from it will be saved — not the conversation itself, and not to memory "
+    "(you have no memory tools here). You can still use what you already "
+    "know about them below. Don't promise to remember anything from this "
+    "chat; if they ask you to, say gently that it's private and they can "
+    "turn incognito off if they want it kept. Task changes they ask for "
+    "still happen as normal."
+)
+
+
+def memory_snapshot(CoachMemory, user_id, tz_name=None, now_utc=None):
+    """The 'Model Set Context'-style block injected into the system prompt.
+
+    Each note carries how long ago it was saved, and when it was last
+    rewritten, in words on the user's calendar ("saved 12 days ago, Mon 23
+    Nov"). Bare dates left the model to do the arithmetic, which it does
+    badly — a three-week-old note about having the flu read as current.
+    """
     notes = (CoachMemory.query.filter_by(user_id=user_id)
              .order_by(CoachMemory.created_at, CoachMemory.id).all())
     if not notes:
         return "  (no saved memories yet)"
     lines = []
     for n in notes:
-        date = n.created_at.strftime("%Y-%m-%d") if n.created_at else ""
+        when = f"saved {_sched.stamp(n.created_at, tz_name, now_utc)}"
+        updated = getattr(n, "updated_at", None)
+        if updated:
+            when += f"; updated {_sched.stamp(updated, tz_name, now_utc)}"
         src = SOURCE_LABELS.get(n.coach_id or "", n.coach_id or "")
-        lines.append(f"  [#{n.id} · {date} · {src}] {n.content}")
+        lines.append(f"  [#{n.id} · {when} · {src}] {n.content}")
     return "\n".join(lines)
 
 
-def memory_prompt_block(CoachMemory, user_id):
+def memory_prompt_block(CoachMemory, user_id, tz_name=None, now_utc=None):
     return (
         f"{MEMORY_GUIDANCE}\n\nSaved memories (oldest first):\n"
-        f"{memory_snapshot(CoachMemory, user_id)}"
+        f"{memory_snapshot(CoachMemory, user_id, tz_name, now_utc)}"
     )
 
 
@@ -187,6 +239,8 @@ def _update(db, CoachMemory, user, args):
     if not content:
         return {"content": {"error": "New content is empty."}, "is_error": True}
     row.content = content
+    if hasattr(row, "updated_at"):
+        row.updated_at = datetime.utcnow()
     db.session.commit()
     return {"content": {"updated_id": row.id}}
 

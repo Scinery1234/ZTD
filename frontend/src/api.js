@@ -243,7 +243,7 @@ export const api = {
     apiFetch(`/calendar/event/${taskId}`, { method: 'DELETE' }),
 
   // AI Chat (add / delete / bulk-modify tasks via natural language)
-  chat: (message, hat_id, history) =>
+  chat: (message, hat_id, history, opts = {}) =>
     apiFetch('/chat', {
       method: 'POST',
       timeoutMs: AI_TIMEOUT_MS,
@@ -252,6 +252,8 @@ export const api = {
         ...(hat_id != null ? { hat_id } : {}),
         history: history || [],
         timezone: userTimezone(),
+        // Only sent when on, so an old server never sees an unknown field.
+        ...(opts.incognito ? { incognito: true } : {}),
       }),
     }),
   chatUndo: (undo_token) =>
@@ -261,7 +263,7 @@ export const api = {
     }),
 
   // AI Coaching Hub (CBT, action, executive-function, charge, clarity coaches)
-  coach: (coach_id, message, hat_id, history) =>
+  coach: (coach_id, message, hat_id, history, opts = {}) =>
     apiFetch('/coach', {
       method: 'POST',
       timeoutMs: AI_TIMEOUT_MS,
@@ -271,6 +273,8 @@ export const api = {
         ...(hat_id != null ? { hat_id } : {}),
         history: history || [],
         timezone: userTimezone(),
+        // Only sent when on, so an old server never sees an unknown field.
+        ...(opts.incognito ? { incognito: true } : {}),
       }),
     }),
 

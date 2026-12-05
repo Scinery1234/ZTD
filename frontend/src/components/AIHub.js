@@ -284,7 +284,12 @@ function MemoryPanel({ onClose }) {
               <div key={n.id} className="aih-memory__item">
                 <div className="aih-memory__meta">
                   <span>{src.icon} {src.name}</span>
-                  {n.created_at && <span>{n.created_at.slice(0, 10)}</span>}
+                  {n.created_at && (
+                    <span>
+                      {n.created_at.slice(0, 10)}
+                      {n.updated_at && ` · updated ${n.updated_at.slice(0, 10)}`}
+                    </span>
+                  )}
                 </div>
                 <div className="aih-memory__content">{n.content}</div>
                 <button className="aih-memory__del" onClick={() => remove(n.id)} title="Forget this">✕</button>
@@ -450,7 +455,8 @@ function VoiceMenu({ voice }) {
 }
 
 // ── Conversation (shared by guide + assistant + coaches) ─────────────────────
-function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, onSelectModule, onOpenMemory, onCollapse }) {
+function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, onSelectModule, onOpenMemory, onCollapse,
+  incognito = false, onToggleIncognito }) {
   const voice = useVoice();
   const isCoach = tool.kind === 'coach';
   const seed = isCoach
@@ -475,7 +481,14 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
 
   // Chats are saved server-side per tool — resume where we left off, so
   // closing the tab (or switching devices) never loses the conversation.
+  // Incognito starts blank and never loads or saves: turning it off brings the
+  // saved conversation back and discards the private one.
   useEffect(() => {
+    if (incognito) {
+      setMessages(seed);
+      setStep(1);
+      return undefined;
+    }
     let alive = true;
     api.chatThreadGet(tool.id)
       .then((res) => {
@@ -498,14 +511,18 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
       })
       .catch(() => { if (alive) setMessages(seed); });
     return () => { alive = false; };
-  }, [tool.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tool.id, incognito]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const startFresh = useCallback(async () => {
-    try { await api.chatThreadClear(tool.id); } catch { /* clearing is best-effort */ }
+    // In incognito "New" only clears the private chat — it must never reach
+    // through and delete the user's saved conversation.
+    if (!incognito) {
+      try { await api.chatThreadClear(tool.id); } catch { /* clearing is best-effort */ }
+    }
     setMessages(seed);
     setStep(1);
     inputRef.current?.focus();
-  }, [tool.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tool.id, incognito]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
@@ -558,7 +575,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
     setBusy(true);
     try {
       if (isCoach) {
-        const res = await api.coach(tool.id, text, hatId, history);
+        const res = await api.coach(tool.id, text, hatId, history, { incognito });
         if (res.crisis) onCrisis();
         setMessages((prev) => [...prev, {
           role: 'assistant',
@@ -577,7 +594,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
           onTasksChanged?.();
         }
       } else {
-        const res = await api.chat(text, hatId, history);
+        const res = await api.chat(text, hatId, history, { incognito });
         setMessages((prev) => [...prev, {
           role: 'assistant',
           content: res.reply,
@@ -596,7 +613,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
       setBusy(false);
       sendingRef.current = false;
     }
-  }, [input, busy, messages, isCoach, tool.id, hatId, onTasksChanged, onCrisis, detectStepIn, voice]);
+  }, [input, busy, messages, isCoach, tool.id, hatId, onTasksChanged, onCrisis, detectStepIn, voice, incognito]);
 
   const undo = useCallback(async (index, token) => {
     setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, undoing: true } : m)));
@@ -619,7 +636,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
   const totalSteps = tool.steps?.length || 0;
 
   return (
-    <div className="aih-convo" style={{ '--accent': tool.accent }}>
+    <div className={`aih-convo${incognito ? ' aih-convo--incognito' : ''}`} style={{ '--accent': tool.accent }}>
       <header className="aih-convo__head">
         {onBack && <button className="aih-back" onClick={onBack} aria-label="Back to coach">←</button>}
         <span className="aih-convo__icon">{tool.icon}</span>
@@ -638,8 +655,20 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
             className="aih-fresh"
             onClick={startFresh}
             disabled={busy || !messages}
-            title="Start a fresh conversation (your saved chat is cleared; memory notes are kept)"
+            title={incognito
+              ? 'Clear this private chat'
+              : 'Start a fresh conversation (your saved chat is cleared; memory notes are kept)'}
           >↺<span className="aih-fresh__label"> New</span></button>
+          {onToggleIncognito && (
+            <button
+              className={`aih-incognito-btn${incognito ? ' aih-incognito-btn--on' : ''}`}
+              onClick={onToggleIncognito}
+              aria-pressed={incognito}
+              title={incognito
+                ? 'Incognito is on — nothing here is saved. Click to turn it off (this private chat will be cleared).'
+                : 'Incognito — talk privately: nothing is saved to your history or memory'}
+            >🕶<span className="aih-fresh__label"> {incognito ? 'Private' : 'Incognito'}</span></button>
+          )}
           {onOpenMemory && (
             <button className="aih-memory-btn" onClick={onOpenMemory} title="What the AI remembers about you">🧠</button>
           )}
@@ -650,6 +679,13 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
           )}
         </div>
       </header>
+
+      {incognito && (
+        <div className="aih-incognito-banner" role="status">
+          <strong>🕶 Incognito.</strong> This conversation isn’t saved and nothing from it goes into
+          memory. The coach still knows what it remembered before. Tasks you add are kept.
+        </div>
+      )}
 
       {totalSteps > 0 && (
         <div className="aih-progress">
@@ -829,6 +865,10 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
   const [active, setActive] = useState(null); // active tool object, or null = hub
   const [crisis, setCrisis] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  // Held here, not per conversation, so switching coach can't quietly drop
+  // you out of incognito. Not persisted: a reload starts a normal session.
+  const [incognito, setIncognito] = useState(false);
+  const toggleIncognito = useCallback(() => setIncognito((v) => !v), []);
 
   // Size the hub to the visible viewport so the iOS keyboard doesn't hide
   // the composer or the latest messages.
@@ -905,6 +945,8 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
           onBack={() => setActive(null)}
           onCrisis={showCrisis}
           onCollapse={isDock ? () => toggleDockCollapsed(true) : undefined}
+          incognito={incognito}
+          onToggleIncognito={toggleIncognito}
         />
       ) : (
         <Conversation
@@ -918,6 +960,8 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
           onSelectModule={setActive}
           onOpenMemory={() => setMemoryOpen(true)}
           onCollapse={isDock ? () => toggleDockCollapsed(true) : undefined}
+          incognito={incognito}
+          onToggleIncognito={toggleIncognito}
         />
       )}
     </>

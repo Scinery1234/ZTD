@@ -68,6 +68,56 @@ def clock_line(now, tz_name=None):
             "date or time matters for what they asked, ask what their local time is.")
 
 
+def local_day(utc_dt, tz_name=None):
+    """The calendar date a stored UTC timestamp falls on for the user."""
+    if utc_dt is None:
+        return None
+    if pytz is not None and tz_name:
+        try:
+            return pytz.utc.localize(utc_dt).astimezone(pytz.timezone(tz_name)).date()
+        except Exception:
+            pass
+    return utc_dt.date()
+
+
+def age_phrase(utc_dt, tz_name=None, now_utc=None):
+    """How long ago a stored UTC timestamp was, in words, on the user's calendar.
+
+    Models are unreliable at date arithmetic: shown "2026-11-23" beside "today
+    is 2026-12-05" they will often treat the older thing as current. Saying
+    "12 days ago" outright is what lets them weigh it. Counted in the user's
+    calendar days, so something from late last night is "yesterday", not
+    "today", even when it was under 24 hours ago.
+    """
+    if utc_dt is None:
+        return "at an unknown time"
+    now_utc = now_utc or datetime.utcnow()
+    then_day = local_day(utc_dt, tz_name)
+    now_day = local_day(now_utc, tz_name)
+    days = (now_day - then_day).days
+    if days <= 0:
+        return "today"
+    if days == 1:
+        return "yesterday"
+    if days < 14:
+        return f"{days} days ago"
+    if days < 60:
+        return f"{round(days / 7)} weeks ago"
+    if days < 365:
+        return f"{round(days / 30)} months ago"
+    years = round(days / 365)
+    return "over a year ago" if years <= 1 else f"{years} years ago"
+
+
+def stamp(utc_dt, tz_name=None, now_utc=None):
+    """'12 days ago, Sun 23 Nov' — relative first (what the model needs), then
+    the date so it can be quoted back to the user."""
+    if utc_dt is None:
+        return "at an unknown time"
+    d = local_day(utc_dt, tz_name)
+    return f"{age_phrase(utc_dt, tz_name, now_utc)}, {d.strftime('%a')} {d.day} {d.strftime('%b')}"
+
+
 def parse_hhmm(value):
     """Normalize a time to 'HH:MM' (24h). Accepts '06:00', '6:00', or natural
     language like '6am' / '6.30 pm'. Returns None when there is no time."""

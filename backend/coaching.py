@@ -40,7 +40,8 @@ except ImportError:  # pragma: no cover - dateparser ships with the app
     dateparser = None
 
 try:
-    from memory_notes import MEMORY_TOOLS, memory_prompt_block, handle_memory_tool
+    from memory_notes import (MEMORY_TOOLS, MEMORY_TOOL_NAMES, INCOGNITO_NOTE,
+                              memory_prompt_block, handle_memory_tool)
 except ImportError:  # loaded standalone (no backend/ on sys.path)
     import importlib.util as _ilu
     import os as _os
@@ -50,6 +51,8 @@ except ImportError:  # loaded standalone (no backend/ on sys.path)
     _mod = _ilu.module_from_spec(_spec)
     _spec.loader.exec_module(_mod)
     MEMORY_TOOLS = _mod.MEMORY_TOOLS
+    MEMORY_TOOL_NAMES = _mod.MEMORY_TOOL_NAMES
+    INCOGNITO_NOTE = _mod.INCOGNITO_NOTE
     memory_prompt_block = _mod.memory_prompt_block
     handle_memory_tool = _mod.handle_memory_tool
 
@@ -586,9 +589,11 @@ class CoachingService:
         self._run_created = set()
         # The user's local "now", reset at the start of every turn.
         self._now, self._tz = scheduling.local_now(None)
+        self._incognito = False
 
     # ---- public entry point ----
-    def run(self, user, coach_id, message, history, hat_id=None, tz_name=None):
+    def run(self, user, coach_id, message, history, hat_id=None, tz_name=None,
+            incognito=False):
         """Execute one coaching turn. Returns a JSON-serializable dict.
 
         `tz_name` is the browser's IANA timezone; it sets what "now" means for
@@ -597,6 +602,9 @@ class CoachingService:
         way the prompt describes it.
         """
         self._now, self._tz = scheduling.local_now(tz_name)
+        # Incognito: this turn writes nothing to memory (the route also
+        # skips saving the conversation).
+        self._incognito = bool(incognito)
         self._editor._now, self._editor._tz = self._now, self._tz
         coach = COACHES.get(coach_id)
         if coach is None:
@@ -624,7 +632,7 @@ class CoachingService:
             tools = tools + [_RECOMMEND_MODULE_TOOL]
             if self.Goal is not None:
                 tools = tools + goals_mod.GOAL_TOOLS
-        if self.CoachMemory is not None:
+        if self.CoachMemory is not None and not self._incognito:
             tools = tools + MEMORY_TOOLS
 
         for _ in range(MAX_TOOL_ITERATIONS):
@@ -714,12 +722,14 @@ class CoachingService:
     def _system_prompt(self, user, coach, coach_id=""):
         clock = scheduling.clock_line(self._now, self._tz)
         snapshot = self._task_snapshot(user.id)
-        memory = (memory_prompt_block(self.CoachMemory, user.id)
+        memory = (memory_prompt_block(self.CoachMemory, user.id, self._tz)
                   if self.CoachMemory is not None else "")
+        if self._incognito:
+            memory += INCOGNITO_NOTE
         goals_block = ""
         if coach_id == "guide" and self.Goal is not None:
             goals_block = goals_mod.goals_prompt_block(self.Goal, self.Hat, user.id)
-        threads = (thread_context_block(self.ChatThread, user.id, coach_id)
+        threads = (thread_context_block(self.ChatThread, user.id, coach_id, self._tz)
                    if self.ChatThread is not None else "")
         return (
             f"{coach['system']}"
@@ -782,6 +792,10 @@ class CoachingService:
                 return self._editor._manage_subtasks(user.id, args, undo_ops, actions)
             if name == "combine_tasks":
                 return self._editor._combine_tasks(user.id, args, undo_ops, actions)
+            if self._incognito and name in MEMORY_TOOL_NAMES:
+                return {"content": {"error": "This conversation is incognito; "
+                                              "nothing can be saved to memory."},
+                        "is_error": True}
             if self.CoachMemory is not None:
                 handled = handle_memory_tool(self.db, self.CoachMemory, user,
                                              coach_id, name, args)

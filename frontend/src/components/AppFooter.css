@@ -22,7 +22,8 @@
   gap: 4px 10px;
 }
 
-.app-footer a {
+.app-footer a,
+.app-footer__tour {
   color: rgba(255, 255, 255, 0.78);
   text-decoration: none;
   /* A comfortable tap target without looking like a button. */
@@ -30,12 +31,15 @@
   border-radius: 6px;
 }
 .app-footer a:hover,
-.app-footer a:focus-visible {
+.app-footer a:focus-visible,
+.app-footer__tour:hover,
+.app-footer__tour:focus-visible {
   color: #fdba74;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
+.app-footer__tour { border: 0; background: none; font: inherit; cursor: pointer; }
 .app-footer__dot { opacity: 0.5; }
 .app-footer__copy { margin: 0; }
 
@@ -45,6 +49,8 @@
 }
 
 [data-theme="light"] .app-footer { color: #6b6155; }
-[data-theme="light"] .app-footer a { color: #4a4238; }
+[data-theme="light"] .app-footer a,
+[data-theme="light"] .app-footer__tour { color: #4a4238; }
 [data-theme="light"] .app-footer a:hover,
-[data-theme="light"] .app-footer a:focus-visible { color: #b45309; }
+[data-theme="light"] .app-footer a:focus-visible,
+[data-theme="light"] .app-footer__tour:hover { color: #b45309; }

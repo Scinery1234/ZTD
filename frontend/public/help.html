@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Help — happen</title>
+  <meta name="description" content="How every part of happen works — hats, tasks, Timebox, goals, the AI coaches — plus answers to common questions." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;0,800;1,700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --orange:     #f97316;
+      --amber:      #fbbf24;
+      --orange-dk:  #ea580c;
+      --bg-dark:    #141008;
+      --bg-warm:    #faf7f2;
+      --bg-warm2:   #f3ede4;
+      --text-dark:  #1c1209;
+      --text-mid:   rgba(28,18,9,.68);
+      --text-faint: rgba(28,18,9,.45);
+      --white:      #ffffff;
+    }
+
+    html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 1.6;
+      color: var(--text-dark);
+      background: var(--white);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container { width: 100%; max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+    .container-narrow { width: 100%; max-width: 760px; margin: 0 auto; padding: 0 24px; }
+
+    /* Nav */
+    nav.top {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(255,255,255,.92); backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(28,18,9,.07);
+      padding: 14px 0;
+    }
+    .nav-inner { display: flex; align-items: center; justify-content: space-between; }
+    .logo { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; }
+    .logo-mark {
+      width: 26px; height: 26px; border-radius: 7px;
+      background: linear-gradient(135deg, var(--orange), var(--amber));
+      display: flex; align-items: center; justify-content: center;
+    }
+    .logo-word { font-weight: 700; font-size: 17px; color: var(--text-dark); letter-spacing: -.3px; }
+    .nav-cta {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--orange); color: white; font-size: 14px; font-weight: 600;
+      padding: 8px 18px; border-radius: 8px; text-decoration: none;
+      transition: background .2s;
+    }
+    .nav-cta:hover { background: var(--orange-dk); }
+
+    /* Header */
+    .page-header { background: var(--bg-dark); padding: 64px 0 40px; text-align: center; }
+    .page-header-label {
+      font-size: 12px; font-weight: 600; letter-spacing: 1px;
+      text-transform: uppercase; color: var(--orange); margin-bottom: 14px;
+    }
+    .page-header h1 {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-size: clamp(32px, 5vw, 52px); color: #fff; margin-bottom: 12px; line-height: 1.15;
+    }
+    .page-header-meta { font-size: 15px; color: rgba(255,255,255,.6); margin-bottom: 24px; }
+
+    .search {
+      position: relative; max-width: 520px; margin: 0 auto;
+    }
+    .search input {
+      width: 100%; font: inherit; font-size: 16px;
+      padding: 14px 16px 14px 44px; border-radius: 12px;
+      border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.08); color: #fff;
+    }
+    .search input::placeholder { color: rgba(255,255,255,.45); }
+    .search input:focus { outline: 2px solid var(--amber); outline-offset: 2px; }
+    .search svg { position: absolute; left: 15px; top: 50%; transform: translateY(-50%); opacity: .55; }
+    .search-empty { display: none; color: rgba(255,255,255,.65); font-size: 14px; margin-top: 14px; }
+
+    /* Quick links */
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 22px 0 6px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 14px; font-weight: 500; color: var(--text-dark); text-decoration: none;
+      padding: 8px 14px; border-radius: 99px; background: var(--bg-warm); border: 1px solid var(--bg-warm2);
+    }
+    .chip:hover, .chip:focus-visible { border-color: var(--orange); color: var(--orange-dk); }
+
+    .start-box {
+      display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+      background: var(--bg-warm); border-left: 3px solid var(--orange);
+      border-radius: 0 12px 12px 0; padding: 18px 20px; margin: 28px 0 8px;
+    }
+    .start-box p { font-size: 15px; color: var(--text-mid); margin: 0; flex: 1 1 280px; }
+    .start-box a.btn {
+      background: var(--orange); color: #fff; text-decoration: none; font-weight: 600; font-size: 14px;
+      padding: 10px 16px; border-radius: 10px; white-space: nowrap;
+    }
+    .start-box a.btn:hover { background: var(--orange-dk); }
+
+    /* Sections */
+    .help-body { padding: 16px 0 96px; }
+    section.topic { padding-top: 40px; }
+    section.topic > h2 {
+      font-family: 'Playfair Display', Georgia, serif;
+      font-size: 26px; margin-bottom: 6px; display: flex; align-items: center; gap: 10px;
+    }
+    section.topic > .lede { font-size: 16px; color: var(--text-mid); margin-bottom: 14px; }
+
+    details {
+      border: 1px solid var(--bg-warm2); border-radius: 12px; margin-bottom: 10px; background: #fff;
+    }
+    details[open] { border-color: rgba(249,115,22,.35); }
+    summary {
+      cursor: pointer; list-style: none; padding: 14px 44px 14px 16px; position: relative;
+      font-weight: 600; font-size: 15px;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::after {
+      content: '+'; position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
+      font-size: 20px; font-weight: 400; color: var(--orange);
+    }
+    details[open] summary::after { content: '–'; }
+    summary:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; border-radius: 12px; }
+    .answer { padding: 0 16px 16px; }
+    .answer p, .answer li { font-size: 15px; color: var(--text-mid); line-height: 1.7; }
+    .answer p + p, .answer p + ul, .answer ul + p, .answer p + ol, .answer ol + p { margin-top: 10px; }
+    .answer ul, .answer ol { padding-left: 22px; }
+    .answer li { margin-bottom: 4px; }
+    .answer strong { color: var(--text-dark); font-weight: 600; }
+    .answer code {
+      font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13.5px;
+      background: var(--bg-warm); border: 1px solid var(--bg-warm2); padding: 1px 6px; border-radius: 6px;
+      color: var(--text-dark);
+    }
+    .answer a, .help-body a.inline { color: var(--orange-dk); }
+    .tag {
+      display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .3px;
+      padding: 2px 8px; border-radius: 99px; background: #fff1e6; color: #9a3412; vertical-align: middle;
+      margin-left: 6px;
+    }
+    .note {
+      font-size: 14px; background: var(--bg-warm); border-radius: 10px; padding: 10px 12px; margin-top: 10px;
+      color: var(--text-mid);
+    }
+    .crisis {
+      background: #fff5f5; border: 1px solid #fecaca; border-radius: 12px; padding: 16px 18px; margin-top: 12px;
+    }
+    .crisis p { font-size: 15px; color: #7f1d1d; }
+    .crisis ul { margin-top: 8px; padding-left: 22px; }
+    .crisis li { font-size: 15px; color: #7f1d1d; }
+
+    .hidden { display: none !important; }
+    mark { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 1px; }
+
+    /* Footer */
+    footer { background: var(--bg-dark); border-top: 1px solid rgba(255,255,255,.06); padding: 40px 0 28px; }
+    .footer-bottom { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+    .footer-copy { font-size: 12px; color: rgba(255,255,255,.4); }
+    .footer-links-row { display: flex; gap: 24px; flex-wrap: wrap; }
+    .footer-links-row a { font-size: 12px; color: rgba(255,255,255,.55); text-decoration: none; transition: color .2s; }
+    .footer-links-row a:hover { color: rgba(249,115,22,.9); }
+
+    @media (max-width: 600px) {
+      .page-header { padding: 48px 0 32px; }
+      section.topic > h2 { font-size: 22px; }
+    }
+  </style>
+</head>
+<body>
+
+<nav class="top">
+  <div class="container">
+    <div class="nav-inner">
+      <a href="/" class="logo">
+        <span class="logo-mark">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+            <polyline points="1.5,6.5 5,10 11.5,3" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span class="logo-word">happen</span>
+      </a>
+      <a href="/app" class="nav-cta">Open the app</a>
+    </div>
+  </div>
+</nav>
+
+<header class="page-header">
+  <div class="container">
+    <p class="page-header-label">Help</p>
+    <h1>How happen works</h1>
+    <p class="page-header-meta">Short answers. Tap a question to open it.</p>
+    <div class="search" role="search">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
+      <input id="q" type="search" placeholder="Search help — e.g. “hat”, “calendar”, “private”" aria-label="Search help" autocomplete="off" />
+      <p class="search-empty" id="empty" role="status">Nothing matched. Try a shorter word, or email <a class="inline" style="color:#fdba74" href="mailto:hello@happen.app">hello@happen.app</a>.</p>
+    </div>
+  </div>
+</header>
+
+<main class="help-body">
+  <div class="container-narrow">
+
+    <div class="chips" aria-label="Jump to a topic">
+      <a class="chip" href="#start">🚀 Getting started</a>
+      <a class="chip" href="#hats">🎩 Hats</a>
+      <a class="chip" href="#tasks">✅ Tasks</a>
+      <a class="chip" href="#timebox">🗓️ Timebox</a>
+      <a class="chip" href="#goals">🎯 Goals</a>
+      <a class="chip" href="#focus">🍅 Focus tools</a>
+      <a class="chip" href="#coach">✨ AI coach</a>
+      <a class="chip" href="#privacy">🔒 Privacy &amp; data</a>
+      <a class="chip" href="#plans">💳 Plans</a>
+      <a class="chip" href="#troubleshooting">🛠️ Fixes</a>
+    </div>
+
+    <div class="start-box">
+      <p><strong>New here?</strong> The quick tour shows you around the real app in about a minute. You can replay it any time from <em>Take the tour</em> at the bottom of the app.</p>
+      <a class="btn" href="/app?tour=1">Take the tour</a>
+    </div>
+
+    <!-- ── Getting started ── -->
+    <section class="topic" id="start">
+      <h2>🚀 Getting started</h2>
+      <p class="lede">The whole idea: get things out of your head, then decide what actually happens today.</p>
+
+      <details><summary>What's the quickest way to start?</summary><div class="answer">
+        <ol>
+          <li>Type everything on your mind into the task box — one per line, or separated by commas.</li>
+          <li>Put tasks in <strong>hats</strong> (work, home…) so you can look at one part of life at a time.</li>
+          <li>Open <strong>Timebox</strong> and drag a few tasks into today, or press <strong>⚡ Auto</strong>.</li>
+          <li>Stuck? Ask the <strong>AI coach</strong> on the right (or the ✨ button on a phone).</li>
+        </ol>
+      </div></details>
+
+      <details><summary>Can I try it without an account?</summary><div class="answer">
+        <p>Yes — choose <strong>Continue without account</strong> on the sign-in screen. Guest mode keeps tasks only in that browser tab, and they're gone when you close it. Hats, goals, Timebox and the AI coach need a free account.</p>
+      </div></details>
+
+      <details><summary>Do I need to verify my email?</summary><div class="answer">
+        <p>Please do — it secures your account and lets you reset your password. Use <strong>Resend email</strong> on the banner if the first one didn't arrive (check spam). Links last 24 hours.</p>
+      </div></details>
+    </section>
+
+    <!-- ── Hats ── -->
+    <section class="topic" id="hats">
+      <h2>🎩 Hats</h2>
+      <p class="lede">Hats are the roles you wear — work, home, study, a side project. Every task can belong to one.</p>
+
+      <details><summary>How do I make a new hat?</summary><div class="answer">
+        <p>Click <strong>+ Hat</strong> in the row above your tasks, type a name, and optionally pick an emoji and colour. Press Enter to save.</p>
+      </div></details>
+
+      <details><summary>How do I see only one hat's tasks?</summary><div class="answer">
+        <p>Click a hat. Click more hats to see several together. <strong>🌐 All</strong> shows everything again.</p>
+      </div></details>
+
+      <details><summary>How do I move a task to a different hat?</summary><div class="answer">
+        <p>Each task shows its hat as a small pill. <strong>Hover over it</strong> (or tap it on a phone) and pick the new hat — no need to open the task. You can also move many at once: <strong>☑ Select</strong> → tick tasks → <strong>Move to…</strong>.</p>
+      </div></details>
+
+      <details><summary>How do I rename or delete a hat?</summary><div class="answer">
+        <p><strong>Double-click</strong> the hat to edit its name, emoji or colour. The 🗑 button there deletes it straight away — its tasks aren't deleted; they just become “No hat”.</p>
+      </div></details>
+    </section>
+
+    <!-- ── Tasks ── -->
+    <section class="topic" id="tasks">
+      <h2>✅ Tasks</h2>
+      <p class="lede">Add fast, add details later — or never.</p>
+
+      <details><summary>What are the typing shortcuts?</summary><div class="answer">
+        <p>Add these anywhere in a task as you type:</p>
+        <ul>
+          <li><code>@work</code> — category</li>
+          <li><code>!urgent</code>, <code>!today</code>, <code>!tomorrow</code>, <code>!later</code> — priority</li>
+          <li><code>~daily</code>, <code>~weekly</code>, <code>~monthly</code> — repeat</li>
+          <li><code>^tomorrow</code>, <code>^next Friday</code> — due date</li>
+        </ul>
+        <p>Example: <code>email boss @work !urgent ^tomorrow</code>. Separate tasks with commas to add several at once.</p>
+      </div></details>
+
+      <details><summary>How do I edit, finish or delete a task?</summary><div class="answer">
+        <ul>
+          <li><strong>Finish:</strong> click the circle. It moves to <em>Completed</em> at the bottom, where ↩ brings it back.</li>
+          <li><strong>Edit:</strong> double-click the task. Enter saves, Esc cancels.</li>
+          <li><strong>Delete:</strong> the ✕ on the task. This is immediate and can't be undone.</li>
+          <li><strong>Due date:</strong> click the date badge (or <em>＋ due</em>) to change it in place.</li>
+        </ul>
+      </div></details>
+
+      <details><summary>What are subtasks?</summary><div class="answer">
+        <p>A mini checklist inside a task — great for breaking something big into small steps. Click <strong>+</strong> on a task to add one, and tick them off right in the list.</p>
+      </div></details>
+
+      <details><summary>What happens when I finish a repeating task?</summary><div class="answer">
+        <p>It's logged as done and a fresh copy appears with the next due date (a day, a week or a month after the day you finished it). Its subtasks start unticked again.</p>
+      </div></details>
+
+      <details><summary>Can I change lots of tasks at once?</summary><div class="answer">
+        <p>Yes. Click <strong>☑ Select</strong>, tick tasks (or <em>All</em>), then mark them done, change priority, move them to a hat, or delete them.</p>
+      </div></details>
+
+      <details><summary>What do the Tasks, Category and Timebox tabs do?</summary><div class="answer">
+        <ul>
+          <li><strong>Tasks:</strong> your list, with goals, filters and stats.</li>
+          <li><strong>Category:</strong> tasks grouped by category; drag ☰ to reorder groups.</li>
+          <li><strong>Timebox:</strong> plan when things happen — see below.</li>
+        </ul>
+      </div></details>
+
+      <details><summary>What are Loose Threads?</summary><div class="answer">
+        <p>A notepad for thoughts that aren't tasks yet — ideas, worries, half-plans. Park them so they stop circling. On a phone, find them in the <strong>Threads</strong> tab.</p>
+        <p class="note">Loose Threads are saved in this browser only — they don't sync to other devices.</p>
+      </div></details>
+    </section>
+
+    <!-- ── Timebox ── -->
+    <section class="topic" id="timebox">
+      <h2>🗓️ Timebox</h2>
+      <p class="lede">Give tasks a real time, so “later” turns into a slot in your day.</p>
+
+      <details><summary>How do I schedule a task?</summary><div class="answer">
+        <p>Drag it from the <strong>Task Pool</strong> on the left onto the day. On a phone, press and hold first. Or press ⚡ on a task to put it in the next free slot.</p>
+      </div></details>
+
+      <details><summary>What does ⚡ Auto do?</summary><div class="answer">
+        <p>It fills your free time with pool tasks, in the order they're listed — starting from now if it's today. It skips blocked time and anything you've locked 🔒.</p>
+      </div></details>
+
+      <details><summary>How do I move or resize a block?</summary><div class="answer">
+        <p>Drag it to move (hold first on a phone). Drag its top or bottom edge to change how long it takes. Things in the way move later unless they're locked. Made a mess? <strong>↶ Undo</strong> steps back.</p>
+      </div></details>
+
+      <details><summary>What's “Block Time”?</summary><div class="answer">
+        <p>Drag across empty time (or double-click a slot) and choose <strong>Block Time</strong> for things that aren't tasks — lunch, school run, gym. Blocks can repeat every day, every weekday or weekly.</p>
+      </div></details>
+
+      <details><summary>What's the ⭐ star?</summary><div class="answer">
+        <p>Your <strong>Most Important Tasks</strong> — up to three a day. If the day goes sideways, do those.</p>
+      </div></details>
+
+      <details><summary>How do I hide a task from today without deleting it?</summary><div class="answer">
+        <p>Press × on it in the Task Pool. It's only hidden for that day, and stays on your list.</p>
+      </div></details>
+
+      <details><summary>Can I set my working hours?</summary><div class="answer">
+        <p>Yes — drag the ▲ start and ▼ end bars on the day. Auto only fills inside them.</p>
+      </div></details>
+
+      <details><summary>How does calendar sync work? <span class="tag">Premium</span></summary><div class="answer">
+        <p>Click 📅 in the top bar, then <strong>Connect</strong> Google Calendar or Outlook. Scheduled tasks are sent to your calendar as busy events; changes update them. It's one-way — nothing comes back from your calendar.</p>
+        <p class="note">The event title is the task's name, so anyone who can see full details of your calendar will see it.</p>
+      </div></details>
+    </section>
+
+    <!-- ── Goals ── -->
+    <section class="topic" id="goals">
+      <h2>🎯 Goals</h2>
+      <p class="lede">Bigger aims, broken into milestones you can actually see moving.</p>
+
+      <details><summary>How do I set a goal?</summary><div class="answer">
+        <p>At the top of the Tasks tab, click <strong>+ Set a goal</strong>. Add why it matters (optional), a few milestones, a target date and how often you'd like to check in. Not sure where to start? <strong>💬 Talk it through</strong> opens the coach.</p>
+        <p>You can have up to 3 active goals per hat.</p>
+      </div></details>
+
+      <details><summary>How do tasks connect to goals?</summary><div class="answer">
+        <p>Add tasks from a milestone's ☰ list. They show a 🎯. When the last one is done, the milestone ticks itself off.</p>
+      </div></details>
+
+      <details><summary>What are check-ins?</summary><div class="answer">
+        <p>A one-line “how's it going?” on the rhythm you chose. There's no penalty for missing one — just check in when you're back.</p>
+      </div></details>
+    </section>
+
+    <!-- ── Focus tools ── -->
+    <section class="topic" id="focus">
+      <h2>🍅 Focus tools</h2>
+
+      <details><summary>How does the focus timer work? <span class="tag">Pro</span></summary><div class="answer">
+        <p>Click 🍅 in the top bar, or 🍅 on a task to pin that task to the timer. Focus is 25 minutes and breaks 5 or 15 by default — change them with ⚙ to whatever suits you.</p>
+      </div></details>
+
+      <details><summary>Where can I see what I've done?</summary><div class="answer">
+        <ul>
+          <li><strong>Completed</strong> at the bottom of the Tasks tab.</li>
+          <li><strong>Today's Wins</strong> <span class="tag">Premium</span> — everything you finished today.</li>
+          <li><strong>📊 Analytics</strong> <span class="tag">Premium</span> — totals and charts over the last 30 days.</li>
+        </ul>
+      </div></details>
+
+      <details><summary>Is there a dark mode?</summary><div class="answer">
+        <p>Yes — 🌙 / ☀️ in the top bar.</p>
+      </div></details>
+    </section>
+
+    <!-- ── AI coach ── -->
+    <section class="topic" id="coach">
+      <h2>✨ The AI coach</h2>
+      <p class="lede">Chat in plain words. It knows your tasks and can change them when you ask.</p>
+
+      <details><summary>What can I ask it?</summary><div class="answer">
+        <p>Anything from “add buy milk tomorrow” to “I can't get started on my report” or “help me plan my week”. It can add, edit and finish tasks, set goals, and talk things through. When it changes your tasks, <strong>↩ Undo</strong> appears under its reply.</p>
+      </div></details>
+
+      <details><summary>What are the different coaches?</summary><div class="answer">
+        <ul>
+          <li><strong>✨ Task Assistant</strong> — quick task changes in plain English.</li>
+          <li><strong>⚡ Action Coach</strong> — when you know what to do but can't start.</li>
+          <li><strong>🧭 Executive Function Coach</strong> — think out loud and get the swirl out of your head.</li>
+          <li><strong>🌿 CBT Coach</strong> — a short, kind look at a feeling or a harsh thought, ending in one small step.</li>
+          <li><strong>🌊 Reducing the Charge</strong> — settle strong emotions before you act.</li>
+          <li><strong>🔋 Recovery Coach</strong> — for burnout and empty-tank days. Rest first, plans later.</li>
+          <li><strong>🧿 Clarity Compass</strong> — a step-by-step guide for big decisions.</li>
+        </ul>
+        <p>You don't need to choose — the main coach will suggest one when it fits.</p>
+      </div></details>
+
+      <details><summary>Does it remember me?</summary><div class="answer">
+        <p>Yes. Each coach keeps its conversation, so you can pick up where you left off on any device. The coaches also save short <strong>memory notes</strong> (like “working towards a 10k run”), each dated so they can tell old news from today.</p>
+        <p>Open <strong>🧠 Memory</strong> to see every note and delete any of them — or all of them. <strong>↺ New</strong> starts a coach's conversation fresh.</p>
+      </div></details>
+
+      <details><summary>Can I talk privately?</summary><div class="answer">
+        <p>Turn on <strong>🕶 Incognito</strong>. That conversation isn't saved and nothing from it goes into memory. The coach can still use what it already knew, and any tasks you ask it to add are still kept. Turning it off (or reloading the page) ends the private chat.</p>
+      </div></details>
+
+      <details><summary>Can it read replies aloud or take voice input?</summary><div class="answer">
+        <p>Yes. The voice menu turns on read-aloud, picks a voice and sets the speed (up to 2×). 🎤 lets you speak your message in browsers that support it.</p>
+      </div></details>
+
+      <details><summary>Is this therapy?</summary><div class="answer">
+        <p>No. The coaches are AI and offer coaching and reflection, not therapy, diagnosis or medical advice. If low mood, anxiety or burnout is lasting for weeks or getting in the way of life, please see a GP or psychologist — the coaches will say so too.</p>
+        <div class="crisis">
+          <p><strong>If you're in crisis or thinking about harming yourself, please reach out now.</strong> In Australia:</p>
+          <ul>
+            <li>Lifeline — <a href="tel:131114">13 11 14</a> (24/7)</li>
+            <li>Beyond Blue — <a href="tel:1300224636">1300 22 4636</a></li>
+            <li>13YARN — <a href="tel:139276">13 92 76</a></li>
+            <li>Emergency — <a href="tel:000">000</a></li>
+          </ul>
+          <p style="margin-top:8px">Outside Australia, call your local emergency number. The 🆘 button in the coach shows these any time.</p>
+        </div>
+      </div></details>
+    </section>
+
+    <!-- ── Privacy & data ── -->
+    <section class="topic" id="privacy">
+      <h2>🔒 Privacy &amp; data</h2>
+
+      <details><summary>What's saved to my account?</summary><div class="answer">
+        <p>Tasks, completed tasks, hats, goals, your Timebox schedule and blocked time, calendar connections, coach conversations and memory notes.</p>
+        <p>Some preferences live only in your browser: Loose Threads, theme, ⭐ stars, working hours, timer lengths and voice settings.</p>
+      </div></details>
+
+      <details><summary>Who powers the AI?</summary><div class="answer">
+        <p>The coaches run on Claude, made by Anthropic. Messages you send to a coach are processed to generate its replies.</p>
+      </div></details>
+
+      <details><summary>How do I export my tasks? <span class="tag">Pro</span></summary><div class="answer">
+        <p>Click <strong>Export</strong> in the top bar and choose CSV or JSON. The file includes active and completed tasks.</p>
+      </div></details>
+
+      <details><summary>How do I delete my account?</summary><div class="answer">
+        <p>Click <strong>Delete my account</strong> in the top bar, enter your password and type DELETE. This permanently removes your tasks, history, hats, goals, conversations and memory notes. It can't be undone.</p>
+        <p class="note">Events already sent to Google Calendar or Outlook stay in your calendar, and Loose Threads stay in that browser until you clear them. If you're on a paid plan, please also cancel your subscription — or email us and we'll do it.</p>
+      </div></details>
+
+      <p style="margin-top:14px;font-size:15px;color:var(--text-mid)">More detail is in our <a class="inline" href="/privacy.html">Privacy Policy</a>.</p>
+    </section>
+
+    <!-- ── Plans ── -->
+    <section class="topic" id="plans">
+      <h2>💳 Plans</h2>
+
+      <details><summary>What's free, and what do Pro and Premium add?</summary><div class="answer">
+        <ul>
+          <li><strong>Free:</strong> up to 10 active tasks, hats, goals, Timebox and the AI coach.</li>
+          <li><strong>Pro:</strong> unlimited tasks, the focus timer, export and more Loose Threads.</li>
+          <li><strong>Premium:</strong> everything in Pro plus task notes, Today's Wins, analytics, calendar sync and full history.</li>
+        </ul>
+        <p>See <strong>Plans</strong> in the app for current prices. Every plan has a 14-day money-back guarantee.</p>
+      </div></details>
+
+      <details><summary>What happens when I hit the free task limit?</summary><div class="answer">
+        <p>Nothing is lost — you just can't add more until you finish or delete some, or upgrade. Finishing tasks frees up space.</p>
+      </div></details>
+    </section>
+
+    <!-- ── Troubleshooting ── -->
+    <section class="topic" id="troubleshooting">
+      <h2>🛠️ Something not working?</h2>
+
+      <details><summary>My tasks look out of date on another device</summary><div class="answer">
+        <p>Refresh the page. You'll see “Syncing your tasks…” while it catches up. Loose Threads and a few settings live in each browser, so those won't match.</p>
+      </div></details>
+
+      <details><summary>The coach says the AI isn't available</summary><div class="answer">
+        <p>Try again in a minute — there's a short limit on how many messages can be sent quickly. If it keeps happening, email us.</p>
+      </div></details>
+
+      <details><summary>Calendar connect fails</summary><div class="answer">
+        <p>Make sure pop-ups and third-party sign-in aren't blocked, then try <strong>Connect</strong> again. If you disconnect, existing events stay in your calendar.</p>
+      </div></details>
+
+      <details><summary>Voice doesn't work</summary><div class="answer">
+        <p>Read-aloud uses your device's built-in voices and 🎤 needs a browser that supports speech recognition (Chrome, Edge or Safari work best). Check the browser has microphone permission.</p>
+      </div></details>
+
+      <details><summary>Still stuck?</summary><div class="answer">
+        <p>Email <a href="mailto:hello@happen.app">hello@happen.app</a> and tell us what you tried — we'll help.</p>
+      </div></details>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <div class="container">
+    <div class="footer-bottom">
+      <p class="footer-copy">© <span id="year"></span> happen. All rights reserved.</p>
+      <div class="footer-links-row">
+        <a href="/help.html">Help</a>
+        <a href="/about.html">About</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/terms.html">Terms</a>
+        <a href="/">Home</a>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script>
+  document.getElementById('year').textContent = new Date().getFullYear();
+
+  // Search: show only questions that match, open them, and hide empty topics.
+  (function () {
+    var input = document.getElementById('q');
+    var empty = document.getElementById('empty');
+    var items = Array.prototype.slice.call(document.querySelectorAll('section.topic details'));
+    var topics = Array.prototype.slice.call(document.querySelectorAll('section.topic'));
+    var extras = Array.prototype.slice.call(document.querySelectorAll('section.topic > p:not(.lede)'));
+    var chips = document.querySelector('.chips');
+    var startBox = document.querySelector('.start-box');
+    var text = items.map(function (d) { return d.textContent.toLowerCase(); });
+
+    function run() {
+      var q = input.value.trim().toLowerCase();
+      var words = q.split(/\s+/).filter(Boolean);
+      var any = false;
+      items.forEach(function (d, i) {
+        var hit = words.every(function (w) { return text[i].indexOf(w) !== -1; });
+        d.classList.toggle('hidden', !!q && !hit);
+        if (q) d.open = hit;
+        if (hit) any = true;
+      });
+      topics.forEach(function (t) {
+        var visible = t.querySelector('details:not(.hidden)');
+        t.classList.toggle('hidden', !!q && !visible);
+      });
+      extras.forEach(function (p) { p.classList.toggle('hidden', !!q); });
+      chips.classList.toggle('hidden', !!q);
+      startBox.classList.toggle('hidden', !!q);
+      empty.style.display = q && !any ? 'block' : 'none';
+      if (!q) items.forEach(function (d) { d.open = false; });
+    }
+    input.addEventListener('input', run);
+
+    // Open a question linked by #id, or the first question of a linked topic.
+    function openFromHash() {
+      var el = location.hash && document.querySelector(location.hash);
+      if (!el) return;
+      if (el.tagName === 'DETAILS') el.open = true;
+    }
+    window.addEventListener('hashchange', openFromHash);
+    openFromHash();
+  })();
+</script>
+</body>
+</html>

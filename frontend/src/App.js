@@ -26,6 +26,7 @@ import GoalsStrip from './components/GoalsStrip';
 import LooseThreads from './components/LooseThreads';
 import AIHub from './components/AIHub';
 import AppFooter from './components/AppFooter';
+import Onboarding from './components/Onboarding';
 import CoachApp from './pages/CoachApp';
 import {
   DndContext,
@@ -946,7 +947,8 @@ function TaskApp() {
         />
       </div>
 
-      <AppFooter />
+      <AppFooter showTour />
+      <Onboarding user={user} />
 
       {showCalendarSync && (
         <CalendarSync

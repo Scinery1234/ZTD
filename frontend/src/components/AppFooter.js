@@ -14,7 +14,7 @@ const LINKS = [
   { href: '/terms.html', label: 'Terms' },
 ];
 
-export default function AppFooter() {
+export default function AppFooter({ showTour = false }) {
   return (
     <footer className="app-footer">
       <nav className="app-footer__links" aria-label="About this app">
@@ -24,6 +24,15 @@ export default function AppFooter() {
             <a href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>
           </React.Fragment>
         ))}
+        {showTour && (
+          <>
+            <span className="app-footer__dot" aria-hidden="true">·</span>
+            <button type="button" className="app-footer__tour"
+              onClick={() => window.dispatchEvent(new Event('mh:start-tour'))}>
+              Take the tour
+            </button>
+          </>
+        )}
       </nav>
       <p className="app-footer__copy">© {new Date().getFullYear()} happen</p>
     </footer>

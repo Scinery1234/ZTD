@@ -174,6 +174,16 @@ class NaturalVoiceTests(unittest.TestCase):
         self.assertFalse(s['available'])
         self.assertTrue(s['configured'])
 
+    def test_health_and_status_say_what_is_missing(self):
+        with mock.patch.dict(os.environ, {'ELEVENLABS_VOICE_ID': ''}):
+            h = self.client.get('/api/health').get_json()['natural_voice']
+            st = self.client.get('/api/voice/status', headers=self.auth).get_json()
+        self.assertTrue(h['api_key_set'])
+        self.assertFalse(h['voice_id_set'])
+        self.assertFalse(h['ready'])
+        self.assertNotIn('test-key', str(h))
+        self.assertEqual(st['missing'], ['ELEVENLABS_VOICE_ID'])
+
     def test_account_deletion_removes_usage(self):
         self.premium()
         self.speak('Hello')

@@ -1800,7 +1800,15 @@ def health():
     except Exception:
         ai_info = {'sdk_installed': sdk_installed,
                    'api_key_set': bool(os.getenv('ANTHROPIC_API_KEY'))}
-    return jsonify({'status': 'ok', 'ai': ai_info, 'email': _email_diagnostics()})
+    voice_info = {
+        'api_key_set': bool(natural_voice.api_key()),
+        'voice_id_set': bool(natural_voice.voice_id()),
+        'model': natural_voice.model_id(),
+        'monthly_char_limit': natural_voice.monthly_limit(),
+        'ready': natural_voice.configured(),
+    }
+    return jsonify({'status': 'ok', 'ai': ai_info, 'email': _email_diagnostics(),
+                    'natural_voice': voice_info})
 
 
 @app.route('/api/admin/test-email', methods=['POST'])
@@ -2305,6 +2313,8 @@ def _voice_status(user):
         'used': used,
         'limit': limit,
         'model': natural_voice.model_id(),
+        'missing': [name for name, ok in (('ELEVENLABS_API_KEY', natural_voice.api_key()),
+                                          ('ELEVENLABS_VOICE_ID', natural_voice.voice_id())) if not ok],
     }
 
 

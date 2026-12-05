@@ -404,6 +404,17 @@ function VoiceMenu({ voice }) {
             ><span className="aih-switch__knob" /></button>
           </label>
 
+          {voice.naturalStatus && voice.naturalStatus.premium && !voice.naturalStatus.configured && (
+            <div className="aih-voice__row aih-voice__natural aih-voice__natural--locked">
+              <span>Natural voice</span>
+              <span className="aih-voice__hint">
+                Not set up on the server yet
+                {Array.isArray(voice.naturalStatus.missing) && voice.naturalStatus.missing.length
+                  ? ` (missing ${voice.naturalStatus.missing.join(' and ')}).`
+                  : '.'}
+              </span>
+            </div>
+          )}
           {voice.naturalStatus && voice.naturalStatus.configured && (
             voice.naturalStatus.premium ? (
               <div className="aih-voice__row aih-voice__natural">

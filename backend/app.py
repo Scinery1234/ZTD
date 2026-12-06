@@ -1895,6 +1895,7 @@ def health():
         'api_key_set': bool(natural_voice.api_key()),
         'voice_id_set': bool(natural_voice.voices()),
         'voices': [v['name'] for v in natural_voice.voices()],
+        **natural_voice.voices_diagnostics(),
         'last_error': natural_voice.last_error['code'] or natural_voice.last_error['message'],
         'last_error_hint': natural_voice.last_error['hint'],
         'last_error_at': natural_voice.last_error['at'],

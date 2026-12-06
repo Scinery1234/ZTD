@@ -53,6 +53,30 @@ def voices() -> list:
     return out
 
 
+def voices_diagnostics() -> dict:
+    """For /api/health: where the voice list came from and what couldn't be
+    read — names only, never anything secret."""
+    raw = os.getenv("ELEVENLABS_VOICES")
+    entries = [e.strip() for e in re.split(r"[,\n;]+", raw or "") if e.strip()]
+    parsed = [v for v in voices()] if raw else []
+    skipped = []
+    for e in entries:
+        tail = e.strip().strip('"\'')
+        if not re.search(r"[A-Za-z0-9]{10,}$", tail):
+            skipped.append(tail[:40])
+    single = bool((os.getenv("ELEVENLABS_VOICE_ID") or "").strip())
+    from_list = bool(raw and any(v["name"] != "Default" or raw for v in parsed) and
+                     len(entries) > len(skipped))
+    return {
+        "voices_setting_found": raw is not None,
+        "voices_entries_read": len(entries) - len(skipped) if raw else 0,
+        "voices_entries_skipped": skipped[:5],
+        "voice_id_setting_found": single,
+        "voice_source": ("ELEVENLABS_VOICES" if from_list
+                         else "ELEVENLABS_VOICE_ID" if single else None),
+    }
+
+
 def voice_id(choice: str | None = None) -> str:
     """The voice to use: `choice` if it's one of ours, else the default."""
     vs = voices()

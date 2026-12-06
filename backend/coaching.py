@@ -971,18 +971,6 @@ class CoachingService:
             # snapshot is built once per turn, so a task saved earlier in the
             # tool loop is still absent from it and can tempt a second save.
             item_hat_id = self._valid_hat(user.id, item.get("hat_id"), default_hat_id)
-            key = (desc.lower(), item_hat_id)
-            if key in self._run_created:
-                skipped_duplicate += 1
-                continue
-            recent = (self.Task.query
-                      .filter_by(user_id=user.id, description=desc)
-                      .filter(self.Task.created_at >= datetime.utcnow() - _ai_chat.DUP_WINDOW)
-                      .first())
-            if recent is not None:
-                self._run_created.add(key)
-                skipped_duplicate += 1
-                continue
 
             # Natural-language scheduling: clean name + a real calendar slot.
             sched_time = scheduling.parse_hhmm(item.get("scheduled_time"))
@@ -1003,6 +991,26 @@ class CoachingService:
                         })
                         continue
 
+            # Duplicate guard, run once the slot is known. The same name on a
+            # different day, time or hat is a different task (a weekly
+            # "Coding" block, say); only a true repeat — this turn, or the same
+            # thing created moments ago by a double-submit — is skipped.
+            due_val = _parse_due(item.get("due"), self._now)
+            key = (desc.lower(), item_hat_id, sched_date, sched_time, due_val)
+            if key in self._run_created:
+                skipped_duplicate += 1
+                continue
+            recent = (self.Task.query
+                      .filter_by(user_id=user.id, description=desc, hat_id=item_hat_id,
+                                 scheduled_date=sched_date, scheduled_time=sched_time,
+                                 due=due_val)
+                      .filter(self.Task.created_at >= datetime.utcnow() - _ai_chat.DUP_WINDOW)
+                      .first())
+            if recent is not None:
+                self._run_created.add(key)
+                skipped_duplicate += 1
+                continue
+
             # Link to a goal milestone when the guide is working a goal plan.
             milestone_id = None
             if item.get("milestone_id") and self.GoalMilestone is not None:
@@ -1019,7 +1027,7 @@ class CoachingService:
                 category="",
                 priority=(item.get("priority") or "").strip(),
                 recurring="",
-                due=_parse_due(item.get("due"), self._now),
+                due=due_val,
                 position=max_pos + 1,
                 scheduled_time=sched_time,
                 scheduled_date=sched_date,

@@ -315,6 +315,66 @@ class CoachTaskEditTests(unittest.TestCase):
         s.run(self.user, 'guide', 'x', [], hat_id=self.hat.id)
         self.assertEqual(Task.query.filter_by(description='X').first().hat_id, self.hat.id)
 
+    def test_weekly_blocks_with_the_same_name_all_save(self):
+        """The reported bug: five "Coding" blocks on different days were refused
+        as duplicates of the first. Now only a true repeat is skipped."""
+        hats = {}
+        for name in ('MadeHappen', 'AICareerCoach', 'Divinatey'):
+            h = Hat(user_id=self.user.id, name=name); db.session.add(h); db.session.commit()
+            hats[name] = h.id
+        blocks = [
+            {'description': 'Coding', 'scheduled_time': '18:00', 'scheduled_date': '2026-12-07', 'duration': 240, 'hat_id': hats['MadeHappen']},
+            {'description': 'Coding', 'scheduled_time': '18:00', 'scheduled_date': '2026-12-08', 'duration': 240, 'hat_id': hats['MadeHappen']},
+            {'description': 'Coding', 'scheduled_time': '18:00', 'scheduled_date': '2026-12-09', 'duration': 240, 'hat_id': hats['MadeHappen']},
+            {'description': 'Coding', 'scheduled_time': '09:00', 'scheduled_date': '2026-12-11', 'duration': 120, 'hat_id': hats['AICareerCoach']},
+            {'description': 'Coding', 'scheduled_time': '13:00', 'scheduled_date': '2026-12-11', 'duration': 120, 'hat_id': hats['Divinatey']},
+            # an exact repeat of the first, in the same turn -> skipped
+            {'description': 'Coding', 'scheduled_time': '18:00', 'scheduled_date': '2026-12-07', 'duration': 240, 'hat_id': hats['MadeHappen']},
+        ]
+        s = self.svc([tool_response(tool_block('save_tasks', {'tasks': blocks})), final_response('Done.')])
+        s.run(self.user, 'guide', 'plan my coding week', [], hat_id=self.hat.id)
+        coding = Task.query.filter_by(user_id=self.user.id, description='Coding').all()
+        self.assertEqual(len(coding), 5)
+        self.assertEqual(sorted((t.scheduled_date, t.hat_id) for t in coding)[0], ('2026-12-07', hats['MadeHappen']))
+        self.assertEqual({t.hat_id for t in coding if t.scheduled_date == '2026-12-11'},
+                         {hats['AICareerCoach'], hats['Divinatey']})
+
+        # A second turn moments later re-sending the same blocks (a double
+        # submit) creates nothing new.
+        s2 = self.svc([tool_response(tool_block('save_tasks', {'tasks': blocks[:5]})), final_response('Done.')])
+        s2.run(self.user, 'guide', 'again', [], hat_id=self.hat.id)
+        self.assertEqual(Task.query.filter_by(user_id=self.user.id, description='Coding').count(), 5)
+
+    def test_coach_can_move_a_task_to_another_hat(self):
+        studies = self._studies()           # Book dentist is in Studies
+        mh = Hat(user_id=self.user.id, name='MadeHappen'); db.session.add(mh); db.session.commit()
+        s = self.svc([final_response('Hi.')])
+        s.run(self.user, 'guide', 'hi', [], hat_id=self.hat.id)
+        upd = next(t for t in s.client.messages.calls[0]['tools'] if t['name'] == 'update_tasks')
+        self.assertIn('hat_id', upd['input_schema']['properties']['updates']['items']['properties'])
+        s = self.svc([
+            tool_response(tool_block('update_tasks', {'updates': [{'id': self.task.id, 'hat_id': mh.id}]})),
+            final_response('Moved.'),
+        ])
+        s.run(self.user, 'guide', 'move it to MadeHappen', [], hat_id=self.hat.id)
+        self.assertEqual(db.session.get(Task, self.task.id).hat_id, mh.id)
+
+    def test_assistant_can_add_into_a_named_hat_and_same_name_on_other_days(self):
+        studies = self._studies()
+        a = TaskChatService(db, Task, Hat, ChatUndo, check_task_limit)
+        add = next(t for t in __import__('backend.ai_chat', fromlist=['TOOLS']).TOOLS if t['name'] == 'add_tasks')
+        self.assertIn('hat_id', add['input_schema']['properties']['tasks']['items']['properties'])
+        a._run_created = set()
+        res = a._add_tasks(self.user, self.hat.id, {'tasks': [
+            {'description': 'Lecture', 'category': '', 'priority': '', 'recurring': '', 'due': '',
+             'scheduled_time': '10:00', 'scheduled_date': '2026-12-07', 'hat_id': studies.id},
+            {'description': 'Lecture', 'category': '', 'priority': '', 'recurring': '', 'due': '',
+             'scheduled_time': '10:00', 'scheduled_date': '2026-12-09', 'hat_id': studies.id},
+        ]}, [], [])
+        lectures = Task.query.filter_by(user_id=self.user.id, description='Lecture').all()
+        self.assertEqual(len(lectures), 2, res)
+        self.assertTrue(all(t.hat_id == studies.id for t in lectures))
+
     def test_assistant_snapshot_shows_each_tasks_hat(self):
         self._studies()
         a = TaskChatService(db, Task, Hat, ChatUndo, check_task_limit)

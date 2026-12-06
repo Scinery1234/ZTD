@@ -597,6 +597,12 @@ _SAVE_TASKS_TOOL = {
                             "type": "boolean",
                             "description": "Set true ONLY after the user confirms overlapping an existing scheduled task.",
                         },
+                        "hat_id": {
+                            "type": "integer",
+                            "description": ("Which hat (workspace) the task belongs in — an id "
+                                            "from the user's hats list. Leave out to use the "
+                                            "hat they're currently in."),
+                        },
                         "milestone_id": {
                             "type": "integer",
                             "description": ("Goal milestone this task works toward "
@@ -711,6 +717,7 @@ class CoachingService:
         hats = (self.Hat.query.filter_by(user_id=user.id)
                 .order_by(self.Hat.position, self.Hat.id).all())
         default_hat_id = self._resolve_default_hat(user.id, hat_id, hats)
+        self._default_hat_id = default_hat_id
 
         system = self._system_prompt(user, coach, coach_id)
         messages = self._build_messages(history, message)
@@ -802,9 +809,12 @@ class CoachingService:
                  .limit(MAX_TASKS_IN_CONTEXT).all())
         if not tasks:
             return "  (no tasks yet)"
+        hat_names = {h.id: h.name for h in self.Hat.query.filter_by(user_id=user_id).all()}
         lines = []
         for t in tasks:
             bits = [f"[#{t.id}] {t.description or ''}"]
+            if t.hat_id and t.hat_id in hat_names:
+                bits.append(f"hat: {hat_names[t.hat_id]}")
             if t.priority:
                 bits.append(f"priority: {t.priority}")
             if t.due:
@@ -816,6 +826,36 @@ class CoachingService:
                 bits.append(f"scheduled: {when}")
             lines.append("  - " + " · ".join(bits))
         return "\n".join(lines)
+
+    def _hats_block(self, user_id):
+        """The user's hats ("workspaces": Work, Home, Studies…), so a coach can
+        recognise them when the user names one, file new tasks into the right
+        one, and move tasks between them."""
+        hats = (self.Hat.query.filter_by(user_id=user_id)
+                .order_by(self.Hat.position, self.Hat.id).all())
+        if not hats:
+            return ""
+        lines = "\n".join(f"  - id {h.id}: {h.name}" for h in hats)
+        current = getattr(self, "_default_hat_id", None)
+        cur = next((h.name for h in hats if h.id == current), None)
+        return (
+            "\n\nHATS: the user's hats (workspaces for areas of life) are:\n"
+            f"{lines}\n"
+            + (f"They're currently in the \"{cur}\" hat. " if cur else "")
+            + "Each task below shows its hat. When the user names a hat (\"my "
+            "Studies tasks\"), use the matching one, ignoring case. Save new tasks "
+            "into the hat they mean with save_tasks' hat_id; move a task by "
+            "setting hat_id with update_tasks."
+        )
+
+    def _valid_hat(self, user_id, hat_id, default_hat_id):
+        try:
+            hid = int(hat_id) if hat_id not in (None, "") else None
+        except (TypeError, ValueError):
+            hid = None
+        if hid and self.Hat.query.filter_by(id=hid, user_id=user_id).first():
+            return hid
+        return default_hat_id
 
     def _system_prompt(self, user, coach, coach_id=""):
         clock = scheduling.clock_line(self._now, self._tz)
@@ -832,6 +872,7 @@ class CoachingService:
         return (
             f"{coach['system']}"
             f"{_TASK_AWARENESS}"
+            f"{self._hats_block(user.id)}"
             f"{goals_block}"
             f"{scheduling.SCHEDULING_GUIDANCE}"
             f"\n\n{clock}"
@@ -929,7 +970,8 @@ class CoachingService:
             # Same duplicate guard as the task assistant: the coach's task
             # snapshot is built once per turn, so a task saved earlier in the
             # tool loop is still absent from it and can tempt a second save.
-            key = (desc.lower(), default_hat_id)
+            item_hat_id = self._valid_hat(user.id, item.get("hat_id"), default_hat_id)
+            key = (desc.lower(), item_hat_id)
             if key in self._run_created:
                 skipped_duplicate += 1
                 continue
@@ -972,7 +1014,7 @@ class CoachingService:
                        .filter_by(user_id=user.id).scalar() or 0)
             task = self.Task(
                 user_id=user.id,
-                hat_id=default_hat_id,
+                hat_id=item_hat_id,
                 description=desc,
                 category="",
                 priority=(item.get("priority") or "").strip(),

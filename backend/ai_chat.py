@@ -242,6 +242,10 @@ TOOLS = [
                                 "type": "integer",
                                 "description": "Length in minutes (default 30).",
                             },
+                            "hat_id": {
+                                "type": "integer",
+                                "description": "Which hat (workspace) the task goes in — an id from the user's hats list. Leave out for the default hat.",
+                            },
                             "allow_clash": {
                                 "type": "boolean",
                                 "description": "Set true ONLY after the user confirms overlapping an existing scheduled task.",
@@ -295,6 +299,10 @@ TOOLS = [
                             "duration": {
                                 "type": "integer",
                                 "description": "Length in minutes.",
+                            },
+                            "hat_id": {
+                                "type": "integer",
+                                "description": "Move the task to this hat — an id from the user's hats list.",
                             },
                             "allow_clash": {
                                 "type": "boolean",
@@ -744,18 +752,6 @@ class TaskChatService:
             # double-submitted request), while still allowing a genuine re-add
             # of the same title later on.
             hid = self._valid_hat_id(user.id, item.get("hat_id"), default_hat_id)
-            key = (desc.lower(), hid)
-            if key in self._run_created:
-                skipped_duplicate += 1
-                continue
-            recent = (self.Task.query
-                      .filter_by(user_id=user.id, description=desc)
-                      .filter(self.Task.created_at >= datetime.utcnow() - DUP_WINDOW)
-                      .first())
-            if recent is not None:
-                self._run_created.add(key)
-                skipped_duplicate += 1
-                continue
 
             # Natural-language scheduling: clean name + a real calendar slot.
             sched_time = scheduling.parse_hhmm(item.get("scheduled_time"))
@@ -776,6 +772,26 @@ class TaskChatService:
                         })
                         continue
 
+            # Duplicate guard, run once the slot is known. The same name on a
+            # different day, time or hat is a different task (a weekly
+            # "Coding" block, say); only a true repeat — this turn, or the same
+            # thing created moments ago by a double-submit — is skipped.
+            due_val = _parse_due(item.get("due"), self._now)
+            key = (desc.lower(), hid, sched_date, sched_time, due_val)
+            if key in self._run_created:
+                skipped_duplicate += 1
+                continue
+            recent = (self.Task.query
+                      .filter_by(user_id=user.id, description=desc, hat_id=hid,
+                                 scheduled_date=sched_date, scheduled_time=sched_time,
+                                 due=due_val)
+                      .filter(self.Task.created_at >= datetime.utcnow() - DUP_WINDOW)
+                      .first())
+            if recent is not None:
+                self._run_created.add(key)
+                skipped_duplicate += 1
+                continue
+
             max_pos = (self.db.session.query(self.db.func.max(self.Task.position))
                        .filter_by(user_id=user.id).scalar() or 0)
             task = self.Task(
@@ -785,7 +801,7 @@ class TaskChatService:
                 category=(item.get("category") or "").strip(),
                 priority=(item.get("priority") or "").strip(),
                 recurring=(item.get("recurring") or "").strip(),
-                due=_parse_due(item.get("due"), self._now),
+                due=due_val,
                 position=max_pos + 1,
                 scheduled_time=sched_time,
                 scheduled_date=sched_date,

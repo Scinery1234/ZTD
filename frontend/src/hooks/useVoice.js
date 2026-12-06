@@ -96,6 +96,19 @@ function streamIntoAudio(response, audio) {
   });
 }
 
+/* Speed for an <audio> element. Both the current and the default rate: the
+   browser copies defaultPlaybackRate over playbackRate whenever a source
+   loads, which silently put every natural-voice clip back to 1×. Keep the
+   pitch natural when sped up (iOS still uses the webkit-prefixed name). */
+function applyRate(audio, rate) {
+  const r = Math.min(2, Math.max(0.5, Number(rate) || 1));
+  try { audio.defaultPlaybackRate = r; } catch { /* ignore */ }
+  try { audio.playbackRate = r; } catch { /* ignore */ }
+  try { audio.preservesPitch = true; } catch { /* ignore */ }
+  try { audio.webkitPreservesPitch = true; } catch { /* ignore */ }
+  try { audio.mozPreservesPitch = true; } catch { /* ignore */ }
+}
+
 function readBool(key, fallback) {
   try {
     const v = localStorage.getItem(key);
@@ -119,6 +132,7 @@ export function useVoice() {
     } catch { return 1; }
   });
   const [speaking, setSpeaking] = useState(false);
+  const rateRef = useRef(rate);   // latest speed, for audio that loads later
   const [natural, setNaturalState] = useState(() => readBool(NATURAL_KEY, true));
   const [naturalStatus, setNaturalStatus] = useState(null); // from /voice/status
   const [naturalVoice, setNaturalVoiceState] = useState(() => {
@@ -220,8 +234,13 @@ export function useVoice() {
     setSpeaking(true);   // show Stop straight away, even while the audio loads
     const makeAudio = () => {
       const audio = new Audio();
-      audio.playbackRate = rate;
-      try { audio.preservesPitch = true; } catch { /* ignore */ }
+      applyRate(audio, rate);
+      // Loading a source resets playbackRate to defaultPlaybackRate (and iOS
+      // Safari does it again when playback starts), so set it again then.
+      const reapply = () => applyRate(audio, rateRef.current);
+      audio.addEventListener('loadedmetadata', reapply);
+      audio.addEventListener('canplay', reapply);
+      audio.addEventListener('play', reapply);
       audio.onended = () => { if (audioRef.current === audio) { audioRef.current = null; setSpeaking(false); } };
       audio.onerror = () => { if (audioRef.current === audio) { audioRef.current = null; speakDevice(body); } };
       return audio;
@@ -285,7 +304,10 @@ export function useVoice() {
   }, [naturalOn, rate, speakDevice, activeNaturalVoice]);
 
   // Speed changes apply to a clip that's already playing.
-  useEffect(() => { if (audioRef.current) audioRef.current.playbackRate = rate; }, [rate]);
+  useEffect(() => {
+    rateRef.current = rate;
+    if (audioRef.current) applyRate(audioRef.current, rate);
+  }, [rate]);
 
   const toggleEnabled = useCallback(() => {
     setEnabled((prev) => {

@@ -549,9 +549,12 @@ class TaskChatService:
         tasks = tasks[:limit]
         if not tasks:
             return "  (no tasks yet)"
+        hat_names = {h.id: h.name for h in self.Hat.query.filter_by(user_id=user_id).all()}
         lines = []
         for t in tasks:
             bits = [f"[#{t.id}] {t.description or ''}"]
+            if t.hat_id and t.hat_id in hat_names:
+                bits.append(f"hat: {hat_names[t.hat_id]}")
             if t.category:
                 bits.append(f"@{t.category}")
             if t.priority:

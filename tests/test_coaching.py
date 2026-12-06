@@ -269,6 +269,57 @@ class CoachTaskEditTests(unittest.TestCase):
         self.assertTrue({'save_tasks', 'list_tasks',
                          'update_tasks', 'delete_tasks'} <= names)
 
+    # ---- hats ("Chat can't see the Hat named Studies") ----
+    def _studies(self):
+        h = Hat(user_id=self.user.id, name='Studies', position=2)
+        db.session.add(h)
+        db.session.commit()
+        self.task.hat_id = h.id
+        db.session.commit()
+        return h
+
+    def test_coach_sees_every_hat_and_each_tasks_hat(self):
+        studies = self._studies()
+        for coach_id in ('guide', 'exec', 'cbt'):
+            s = self.svc([final_response('Hi.')])
+            s.run(self.user, coach_id, 'what is in my studies hat?', [], hat_id=self.hat.id)
+            system = s.client.messages.calls[0]['system']
+            self.assertIn(f'id {studies.id}: Studies', system, coach_id)
+            self.assertIn('Book dentist · hat: Studies', system, coach_id)
+            self.assertIn('currently in the "Main Hat" hat', system, coach_id)
+
+    def test_coach_saves_into_the_named_hat(self):
+        studies = self._studies()
+        s = self.svc([
+            tool_response(tool_block('save_tasks', {'tasks': [
+                {'description': 'Revise chapter 3', 'hat_id': studies.id},
+                {'description': 'Water plants'},
+                {'description': 'Sneaky', 'hat_id': 99999},
+            ]})),
+            final_response('Done.'),
+        ])
+        s.run(self.user, 'guide', 'add revise chapter 3 to Studies', [], hat_id=self.hat.id)
+        by_desc = {t.description: t.hat_id for t in Task.query.filter_by(user_id=self.user.id).all()}
+        self.assertEqual(by_desc['Revise chapter 3'], studies.id)
+        self.assertEqual(by_desc['Water plants'], self.hat.id)      # current hat
+        self.assertEqual(by_desc['Sneaky'], self.hat.id)            # unknown hat -> current
+
+    def test_coach_cannot_file_into_someone_elses_hat(self):
+        other = User(email='other@example.com', name='O', password_hash='x', tier='pro')
+        db.session.add(other); db.session.commit()
+        theirs = Hat(user_id=other.id, name='Theirs'); db.session.add(theirs); db.session.commit()
+        s = self.svc([
+            tool_response(tool_block('save_tasks', {'tasks': [{'description': 'X', 'hat_id': theirs.id}]})),
+            final_response('ok'),
+        ])
+        s.run(self.user, 'guide', 'x', [], hat_id=self.hat.id)
+        self.assertEqual(Task.query.filter_by(description='X').first().hat_id, self.hat.id)
+
+    def test_assistant_snapshot_shows_each_tasks_hat(self):
+        self._studies()
+        a = TaskChatService(db, Task, Hat, ChatUndo, check_task_limit)
+        self.assertIn('Book dentist · hat: Studies', a._task_snapshot(self.user.id))
+
     def test_coach_can_update_a_task(self):
         s = self.svc([
             tool_response(tool_block('update_tasks', {

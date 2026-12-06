@@ -133,6 +133,31 @@ const ASSISTANT_WELCOME =
   'Hi! I can add, delete, and bulk-edit your tasks. Try “add buy milk and call the dentist tomorrow”, “make everything in Work urgent”, or “delete my shopping tasks”.';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
+// ── Message times ──
+// The server saves UTC without a zone marker ("2026-12-06T02:14:05"), so
+// read bare times as UTC; new messages carry a full ISO time.
+function parseTs(ts) {
+  if (!ts) return null;
+  const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? ts : `${ts}Z`;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+function dayLabel(d, now = new Date()) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const that = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.round((today - that) / 86400000);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days > 1 && days < 7) return d.toLocaleDateString([], { weekday: 'long' });
+  return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short',
+    ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+}
+const timeLabel = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fullLabel = (d) => d.toLocaleString([], { weekday: 'long', day: 'numeric', month: 'long',
+  year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const nowIso = () => new Date().toISOString();
+
 function renderBold(text) {
   return (text || '').split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
     part.startsWith('**') && part.endsWith('**')
@@ -636,7 +661,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
     voice.stop(); // barge-in: silence any in-progress speech when the user sends
 
     const history = toHistory(messages);
-    setMessages((prev) => [...prev, { role: 'user', content: text }]);
+    setMessages((prev) => [...prev, { role: 'user', content: text, ts: nowIso() }]);
     setInput('');
     setBusy(true);
     try {
@@ -645,6 +670,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
         if (res.crisis) onCrisis();
         setMessages((prev) => [...prev, {
           role: 'assistant',
+          ts: nowIso(),
           content: res.reply,
           tasksAdded: res.tasks_added || [],
           taskActions: res.task_actions || [],
@@ -663,6 +689,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
         const res = await api.chat(text, hatId, history, { incognito });
         setMessages((prev) => [...prev, {
           role: 'assistant',
+          ts: nowIso(),
           content: res.reply,
           actions: res.actions || [],
           undo_token: res.undo_available ? res.undo_token : null,
@@ -674,7 +701,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
       const msg = err.data?.unavailable
         ? 'The AI isn’t configured on this server yet.'
         : `Sorry, something went wrong: ${err.message}`;
-      setMessages((prev) => [...prev, { role: 'assistant', content: msg, error: true }]);
+      setMessages((prev) => [...prev, { role: 'assistant', content: msg, error: true, ts: nowIso() }]);
     } finally {
       setBusy(false);
       sendingRef.current = false;
@@ -687,11 +714,11 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
       const res = await api.chatUndo(token);
       setMessages((prev) => prev.map((m, i) =>
         i === index ? { ...m, undoing: false, undone: true, undo_token: null } : m));
-      setMessages((prev) => [...prev, { role: 'assistant', content: res.message || 'Undone.' }]);
+      setMessages((prev) => [...prev, { role: 'assistant', content: res.message || 'Undone.', ts: nowIso() }]);
       onTasksChanged?.();
     } catch (err) {
       setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, undoing: false } : m)));
-      setMessages((prev) => [...prev, { role: 'assistant', content: `Couldn’t undo: ${err.message}`, error: true }]);
+      setMessages((prev) => [...prev, { role: 'assistant', content: `Couldn’t undo: ${err.message}`, error: true, ts: nowIso() }]);
     }
   }, [onTasksChanged]);
 
@@ -768,11 +795,27 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
               <div className="aih-bubble aih-bubble--typing"><span></span><span></span><span></span></div>
             </div>
           )}
-          {(messages || []).map((m, i) => (
-            <div key={i} className={`aih-msg aih-msg--${m.role}${m.error ? ' aih-msg--error' : ''}`}>
+          {(messages || []).map((m, i, all) => {
+            const when = parseTs(m.ts);
+            // A divider whenever the day changes, so an old conversation
+            // never reads as if it happened today.
+            let prevWhen = null;
+            for (let j = i - 1; j >= 0 && !prevWhen; j--) prevWhen = parseTs(all[j].ts);
+            const newDay = when && (!prevWhen || dayKey(prevWhen) !== dayKey(when));
+            return (
+            <React.Fragment key={i}>
+            {newDay && (
+              <div className="aih-day" role="separator"><span>{dayLabel(when)}</span></div>
+            )}
+            <div className={`aih-msg aih-msg--${m.role}${m.error ? ' aih-msg--error' : ''}`}>
               <div className="aih-bubble">
                 {m.role === 'assistant' ? renderBold(m.content) : m.content}
               </div>
+              {when && (
+                <time className="aih-time" dateTime={when.toISOString()} title={fullLabel(when)}>
+                  {timeLabel(when)}
+                </time>
+              )}
               {Array.isArray(m.tasksAdded) && m.tasksAdded.length > 0 && (
                 <div className="aih-added">
                   <span className="aih-added__label">
@@ -841,7 +884,9 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
               )}
               {m.undone && <span className="aih-undone">Undone</span>}
             </div>
-          ))}
+            </React.Fragment>
+            );
+          })}
           {busy && (
             <div className="aih-msg aih-msg--assistant">
               <div className="aih-bubble aih-bubble--typing"><span></span><span></span><span></span></div>

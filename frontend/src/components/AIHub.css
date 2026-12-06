@@ -996,3 +996,8 @@
 .aih-voice__select--natural { width: 100%; margin-top: 4px; }
 .aih-voice__hint--warn { color: #fcd34d; opacity: 1; }
 [data-theme="light"] .aih-voice__hint--warn { color: #92400e; }
+
+/* Message times and day dividers */
+.aih-time { font-size: 11px; opacity: 0.55; margin-top: 3px; padding: 0 4px; font-variant-numeric: tabular-nums; }
+.aih-day { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; font-size: 11.5px; font-weight: 600; opacity: 0.6; }
+.aih-day::before, .aih-day::after { content: ''; flex: 1; height: 1px; background: currentColor; opacity: 0.25; }

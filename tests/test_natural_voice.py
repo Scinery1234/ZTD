@@ -211,6 +211,21 @@ class NaturalVoiceTests(unittest.TestCase):
         self.assertEqual(h['last_error'], 'paid_plan_required')
         self.assertIn('paid', h['last_error_hint'])
 
+    def test_health_says_where_voices_came_from(self):
+        with mock.patch.dict(os.environ, {'ELEVENLABS_VOICE_ID': 'voice123abc'}):
+            os.environ.pop('ELEVENLABS_VOICES', None)
+            h = self.client.get('/api/health').get_json()['natural_voice']
+            self.assertFalse(h['voices_setting_found'])
+            self.assertEqual(h['voice_source'], 'ELEVENLABS_VOICE_ID')
+            self.assertEqual(h['voices'], ['Default'])
+            with mock.patch.dict(os.environ, {'ELEVENLABS_VOICES': 'Emma (Australian female): 56bWURjYFHyYyVf490Dp, Broken entry'}):
+                h = self.client.get('/api/health').get_json()['natural_voice']
+            self.assertTrue(h['voices_setting_found'])
+            self.assertEqual(h['voice_source'], 'ELEVENLABS_VOICES')
+            self.assertEqual(h['voices_entries_read'], 1)
+            self.assertEqual(h['voices_entries_skipped'], ['Broken entry'])
+            self.assertEqual(h['voices'], ['Emma (Australian female)'])
+
     def test_account_deletion_removes_usage(self):
         self.premium()
         self.speak('Hello')

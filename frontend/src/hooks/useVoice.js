@@ -50,6 +50,52 @@ function speakable(text) {
     .trim();
 }
 
+// Can this browser play MP3 while it's still downloading (Media Source)?
+// Chrome, Edge and Firefox can; where not, we wait for the whole clip.
+function canStreamMp3() {
+  try {
+    return typeof window !== 'undefined' && !!window.MediaSource
+      && window.MediaSource.isTypeSupported('audio/mpeg')
+      && typeof ReadableStream !== 'undefined';
+  } catch { return false; }
+}
+
+/* Feed a fetch Response into a MediaSource so playback starts with the first
+   bytes. Resolves with the full clip as a Blob (for free replays) once done. */
+function streamIntoAudio(response, audio) {
+  return new Promise((resolve, reject) => {
+    const ms = new window.MediaSource();
+    const msUrl = URL.createObjectURL(ms);
+    audio.src = msUrl;
+    ms.addEventListener('sourceopen', async () => {
+      const chunks = [];
+      try {
+        const sb = ms.addSourceBuffer('audio/mpeg');
+        const appendChunk = (chunk) => new Promise((ok, fail) => {
+          sb.addEventListener('updateend', ok, { once: true });
+          sb.addEventListener('error', fail, { once: true });
+          sb.appendBuffer(chunk);
+        });
+        const reader = response.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength) {
+            chunks.push(value);
+            await appendChunk(value);
+          }
+        }
+        if (ms.readyState === 'open') ms.endOfStream();
+        resolve(new Blob(chunks, { type: 'audio/mpeg' }));
+      } catch (err) {
+        reject(err);
+      } finally {
+        setTimeout(() => { try { URL.revokeObjectURL(msUrl); } catch { /* ignore */ } }, 60000);
+      }
+    }, { once: true });
+  });
+}
+
 function readBool(key, fallback) {
   try {
     const v = localStorage.getItem(key);
@@ -172,45 +218,70 @@ export function useVoice() {
     if (!naturalOn) { speakDevice(body); return; }
 
     setSpeaking(true);   // show Stop straight away, even while the audio loads
-    const play = (url) => {
-      if (token !== playToken.current) return;
-      const audio = new Audio(url);
+    const makeAudio = () => {
+      const audio = new Audio();
       audio.playbackRate = rate;
       try { audio.preservesPitch = true; } catch { /* ignore */ }
       audio.onended = () => { if (audioRef.current === audio) { audioRef.current = null; setSpeaking(false); } };
       audio.onerror = () => { if (audioRef.current === audio) { audioRef.current = null; speakDevice(body); } };
+      return audio;
+    };
+    const start = (audio) => {
+      if (token !== playToken.current) return;
       audioRef.current = audio;
       // A browser can refuse to play sound that didn't follow a tap; read it
       // with the device voice instead of staying silent.
       const p = audio.play();
       if (p && p.catch) p.catch(() => { if (audioRef.current === audio) { audioRef.current = null; speakDevice(body); } });
     };
-
-    const cacheKey = `${activeNaturalVoice}|${body}`;
-    const cached = clipCache.get(cacheKey);
-    if (cached) { play(cached); return; }
-    api.voiceSpeak(body, activeNaturalVoice).then((res) => {
-      if (token !== playToken.current) return;           // stopped meanwhile
-      if (res.blob) {
-        const url = URL.createObjectURL(res.blob);
-        cacheClip(cacheKey, url);
-        setNaturalError(null);
-        setNaturalStatus((s) => (s ? { ...s, used: (s.used || 0) + body.length } : s));
-        play(url);
-        return;
-      }
+    const refused = (res) => {
       if (res.allowance_used_up || res.status === 403 || res.status === 503) {
         setNaturalStatus((s) => (s ? { ...s, available: false, used: res.used ?? s.used } : s));
       } else {
         setNaturalError(res.hint || res.error || 'The natural voice couldn’t play just now.');
       }
       speakDevice(body);
-    }).catch(() => {
+    };
+    const counted = () => {
+      setNaturalError(null);
+      setNaturalStatus((s) => (s ? { ...s, used: (s.used || 0) + body.length } : s));
+    };
+    const unreachable = () => {
       if (token === playToken.current) {
         setNaturalError('Couldn’t reach the server for the natural voice.');
         speakDevice(body);
       }
-    });
+    };
+
+    const cacheKey = `${activeNaturalVoice}|${body}`;
+    const cached = clipCache.get(cacheKey);
+    if (cached) { const a = makeAudio(); a.src = cached; start(a); return; }
+
+    if (canStreamMp3()) {
+      // Play from the first bytes; keep the finished clip for free replays.
+      api.voiceSpeakStream(body, activeNaturalVoice).then((res) => {
+        if (token !== playToken.current) { try { res.response?.body?.cancel(); } catch { /* ignore */ } return; }
+        if (!res.response) { refused(res); return; }
+        counted();
+        const audio = makeAudio();
+        streamIntoAudio(res.response, audio)
+          .then((blob) => cacheClip(cacheKey, URL.createObjectURL(blob)))
+          .catch(() => { if (audioRef.current === audio && audio.paused) { audioRef.current = null; speakDevice(body); } });
+        start(audio);
+      }).catch(unreachable);
+      return;
+    }
+
+    api.voiceSpeak(body, activeNaturalVoice).then((res) => {
+      if (token !== playToken.current) return;           // stopped meanwhile
+      if (!res.blob) { refused(res); return; }
+      const url = URL.createObjectURL(res.blob);
+      cacheClip(cacheKey, url);
+      counted();
+      const audio = makeAudio();
+      audio.src = url;
+      start(audio);
+    }).catch(unreachable);
   }, [naturalOn, rate, speakDevice, activeNaturalVoice]);
 
   // Speed changes apply to a clip that's already playing.

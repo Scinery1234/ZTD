@@ -206,6 +206,17 @@ export const api = {
 
   // Natural voice (ElevenLabs, premium)
   voiceStatus: () => apiFetch('/voice/status'),
+  // Like voiceSpeak, but hands back the open response so audio can start
+  // playing while the rest is still arriving: { response } or { fallback, ... }.
+  voiceSpeakStream: async (text, voice, signal) => {
+    const res = await fetch(`${API_URL}/voice/speak`, {
+      method: 'POST', headers: authHeaders(), body: JSON.stringify({ text, ...(voice ? { voice } : {}) }), signal,
+    });
+    if (res.ok && (res.headers.get('content-type') || '').includes('audio')) return { response: res };
+    let data = {};
+    try { data = await res.json(); } catch { /* not JSON */ }
+    return { fallback: true, status: res.status, ...data };
+  },
   // Resolves to { blob } with the audio, or { fallback: true, ... } when the
   // app should use the device voice instead. Never throws for an HTTP refusal.
   voiceSpeak: async (text, voice, signal) => {

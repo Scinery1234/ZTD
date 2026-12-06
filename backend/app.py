@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify, send_from_directory, Response, redirect
+from flask import Flask, request, jsonify, send_from_directory, Response, redirect, stream_with_context
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from flask_limiter import Limiter
@@ -2489,8 +2489,11 @@ def voice_speak():
         finally:
             upstream.close()
 
-    return Response(generate(), mimetype='audio/mpeg',
-                    headers={'Cache-Control': 'no-store'})
+    # No buffering anywhere on the way: the app starts playing from the first
+    # chunk, so holding them back would bring the delay straight back.
+    return Response(stream_with_context(generate()), mimetype='audio/mpeg',
+                    headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'},
+                    direct_passthrough=True)
 
 
 # === Timebox pool dismissals (synced across devices) ===

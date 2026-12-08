@@ -1010,6 +1010,32 @@
 }
 .aih-voice__buy:hover { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 
+/* Natural voice: free trial + add-on tiers */
+.aih-voice__title { font-weight: 600; }
+.aih-voice__trial {
+  align-self: stretch; margin-top: 6px;
+  font: inherit; font-size: 13px; font-weight: 700;
+  padding: 9px 12px; border-radius: 10px; cursor: pointer; border: none;
+  background: linear-gradient(135deg, #f97316, #d97706); color: #fff;
+}
+.aih-voice__trial:disabled { opacity: 0.55; cursor: default; }
+.aih-voice__offers { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.aih-voice__plan {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 8px;
+  font: inherit; font-size: 12px; text-align: left;
+  padding: 7px 10px; border-radius: 9px; cursor: pointer; color: inherit;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.aih-voice__plan:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.aih-voice__plan:disabled, .aih-voice__buy:disabled { opacity: 0.55; cursor: default; }
+.aih-voice__plan-name { font-weight: 700; white-space: nowrap; }
+.aih-voice__plan-detail { opacity: 0.75; white-space: nowrap; }
+.aih-voice__link {
+  align-self: flex-start; margin-top: 4px; padding: 0; border: none; background: none;
+  font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; color: inherit; opacity: 0.75;
+}
+
 /* ── Daily routines (Plan my day / Evening reflection) ─────────────────── */
 .aih-routines {
   display: flex;

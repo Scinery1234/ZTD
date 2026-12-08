@@ -37,7 +37,9 @@ export function startRoutine(kind, task) {
   window.dispatchEvent(new CustomEvent('mh-open-ai-hub', { detail }));
 }
 
-// Which routine fits the time of day: morning until mid-afternoon, then evening.
+// Which routine fits the time of day: "Plan my day" from 4am until 3pm,
+// "Evening reflection" from 3pm through the night.
 export function routineForNow(date = new Date()) {
-  return date.getHours() < 15 ? 'morning' : 'evening';
+  const h = date.getHours();
+  return h >= 4 && h < 15 ? 'morning' : 'evening';
 }

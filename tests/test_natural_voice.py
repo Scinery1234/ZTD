@@ -293,10 +293,8 @@ class NaturalVoiceTests(unittest.TestCase):
             self.assertEqual(voice_minutes.topup_seconds(VoiceTopup, self.user.id), 3600)
             self.assertEqual(db.session.get(User, self.user.id).tier, 'premium')   # tier untouched
 
-    def test_topup_needs_premium_and_setup(self):
-        res = self.client.post('/api/voice/topup/checkout', headers=self.auth)
-        self.assertEqual(res.status_code, 403)
-        self.premium()
+    def test_topup_open_to_everyone_but_needs_setup(self):
+        # Anyone can buy minutes now; without a Stripe price it's "not set up".
         res = self.client.post('/api/voice/topup/checkout', headers=self.auth)
         self.assertEqual(res.status_code, 503)
 
@@ -322,3 +320,121 @@ class NaturalVoiceTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class VoiceTrialAndAddonTests(unittest.TestCase):
+    """Free trial (7 days, up to 30 min) and monthly add-ons for anyone."""
+    setUp = NaturalVoiceTests.setUp
+    tearDown = NaturalVoiceTests.tearDown
+    speak = NaturalVoiceTests.speak
+
+    def verify(self):
+        self.user.email_verified = True
+        db.session.commit()
+
+    def status(self):
+        return self.client.get('/api/voice/status', headers=self.auth).get_json()
+
+    def test_free_user_is_offered_a_trial(self):
+        st = self.status()
+        self.assertFalse(st['entitled'])
+        self.assertTrue(st['trial']['can_start'])
+        self.assertEqual(st['trial']['minutes'], 30)
+        self.assertEqual(st['trial']['days'], 7)
+
+    def test_trial_needs_verified_email_and_runs_once(self):
+        res = self.client.post('/api/voice/trial', headers=self.auth)
+        self.assertEqual(res.status_code, 403)
+        self.verify()
+        res = self.client.post('/api/voice/trial', headers=self.auth)
+        self.assertEqual(res.status_code, 200)
+        st = res.get_json()
+        self.assertTrue(st['available'])
+        self.assertTrue(st['trial']['active'])
+        self.assertFalse(st['trial']['can_start'])
+        self.assertEqual(self.client.post('/api/voice/trial', headers=self.auth).status_code, 409)
+        res, fake = self.speak('Hello there')
+        self.assertEqual(res.status_code, 200)
+
+    def test_trial_ends_after_its_minutes_or_days(self):
+        from datetime import datetime, timedelta
+        self.verify()
+        self.client.post('/api/voice/trial', headers=self.auth)
+        voice_minutes.record(db, VoiceMinutes, VoiceTopup, self.user.id, 'studio', 30 * 60, 9000,
+                             plan=appmod._voice_plan(self.user))
+        st = self.status()
+        self.assertFalse(st['available'])
+        self.assertFalse(st['trial']['active'])
+        res, fake = self.speak('Hi')
+        self.assertIn(res.status_code, (402, 403))
+        self.assertEqual(fake.calls, [])
+        # And a fresh trial that's 8 days old has nothing left either.
+        row = appmod.VoicePlan.query.filter_by(user_id=self.user.id).first()
+        row.trial_started_at = datetime.utcnow() - timedelta(days=8)
+        VoiceMinutes.query.filter_by(kind='b_trial').delete()
+        db.session.commit()
+        self.assertFalse(self.status()['trial']['active'])
+
+    def test_minutes_used_in_order_trial_weekly_addon_topup(self):
+        from datetime import datetime
+        plan = {'premium': True, 'addon': 'light', 'trial_started': datetime.utcnow()}
+        uid = self.user.id
+        voice_minutes.add_topup(db, VoiceTopup, VoiceTopupPurchase, uid, 10, 'cs_x')
+        rec = lambda sec: voice_minutes.record(db, VoiceMinutes, VoiceTopup, uid, 'studio', sec, 0, plan=plan)
+        rec(30 * 60 + 60)        # trial (30) then 1 min of Premium's week
+        st = voice_minutes.studio_remaining(VoiceMinutes, VoiceTopup, uid, plan=plan)
+        self.assertEqual(st['trial']['left_minutes'], 0)
+        self.assertEqual(st['weekly_left_minutes'], 59)
+        self.assertEqual(st['addon']['left_minutes'], 120)
+        rec(59 * 60 + 120 * 60 + 5 * 60)   # rest of week, all of add-on, 5 min of top-up
+        st = voice_minutes.studio_remaining(VoiceMinutes, VoiceTopup, uid, plan=plan)
+        self.assertEqual(st['weekly_left_minutes'], 0)
+        self.assertEqual(st['addon']['left_minutes'], 0)
+        self.assertEqual(st['topup_minutes'], 5)
+
+    def test_addon_checkout_webhook_and_cancel_never_touch_the_plan(self):
+        env = {'STRIPE_VOICE_DAILY_PRICE_ID': 'price_daily', 'STRIPE_VOICE_LIGHT_PRICE_ID': 'price_light'}
+        with mock.patch.dict(os.environ, env), mock.patch.object(appmod.stripe, 'api_key', 'sk_test'):
+            u = db.session.get(User, self.user.id); u.stripe_customer_id = 'cus_1'; db.session.commit()
+            fake = mock.Mock(url='https://checkout.stripe.com/c/v')
+            with mock.patch.object(appmod.stripe.checkout.Session, 'create', return_value=fake) as create:
+                res = self.client.post('/api/voice/addon/checkout', json={'tier': 'daily'}, headers=self.auth)
+            self.assertEqual(res.get_json()['url'], 'https://checkout.stripe.com/c/v')
+            kw = create.call_args.kwargs
+            self.assertEqual(kw['mode'], 'subscription')
+            self.assertEqual(kw['line_items'][0]['price'], 'price_daily')
+            self.assertEqual(kw['subscription_data']['metadata']['kind'], 'voice_addon')
+
+            def hook(event):
+                with mock.patch.object(appmod.stripe.Webhook, 'construct_event', return_value=event):
+                    return self.client.post('/api/stripe/webhook', data=b'{}', headers={'Stripe-Signature': 'x'})
+            meta = {'user_id': str(self.user.id), 'kind': 'voice_addon', 'voice_tier': 'daily'}
+            hook({'type': 'checkout.session.completed', 'data': {'object': {
+                'id': 'cs_1', 'subscription': 'sub_voice', 'metadata': meta}}})
+            u = db.session.get(User, self.user.id)
+            self.assertEqual(u.tier, 'free')                 # plan untouched
+            self.assertIsNone(u.stripe_subscription_id)
+            st = self.status()
+            self.assertTrue(st['available'])
+            self.assertEqual(st['addon']['name'], 'Voice Daily')
+            self.assertEqual(st['addon']['left_minutes'], 540)
+            # A second add-on is refused: change it in billing instead.
+            res = self.client.post('/api/voice/addon/checkout', json={'tier': 'light'}, headers=self.auth)
+            self.assertEqual(res.status_code, 409)
+            # Switched to Light in the billing portal.
+            hook({'type': 'customer.subscription.updated', 'data': {'object': {
+                'id': 'sub_voice', 'status': 'active', 'metadata': meta,
+                'items': {'data': [{'price': {'id': 'price_light'}}]}}}})
+            self.assertEqual(self.status()['addon']['tier'], 'light')
+            # Premium user cancelling the voice add-on stays Premium.
+            u.tier = 'premium'; u.stripe_subscription_id = 'sub_plan'; db.session.commit()
+            hook({'type': 'customer.subscription.deleted', 'data': {'object': {
+                'id': 'sub_voice', 'status': 'canceled', 'metadata': meta}}})
+            u = db.session.get(User, self.user.id)
+            self.assertEqual(u.tier, 'premium')
+            self.assertEqual(u.stripe_subscription_id, 'sub_plan')
+            self.assertIsNone(self.status()['addon'])
+
+    def test_unknown_addon_refused(self):
+        res = self.client.post('/api/voice/addon/checkout', json={'tier': 'mega'}, headers=self.auth)
+        self.assertEqual(res.status_code, 400)

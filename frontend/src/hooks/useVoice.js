@@ -178,16 +178,38 @@ export function useVoice() {
       const params = new URLSearchParams(window.location.search);
       const t = params.get('voice_topup');
       if (!t) return;
-      setTopupNotice(t === 'success' ? 'Thanks — your extra minutes are being added.' : '');
+      setTopupNotice(t === 'success' ? 'Thanks — your extra minutes are being added.'
+        : t === 'addon' ? 'Thanks — your voice add-on is being switched on.' : '');
       params.delete('voice_topup');
       const q = params.toString();
       window.history.replaceState(null, '', window.location.pathname + (q ? `?${q}` : '') + window.location.hash);
-      if (t === 'success') setTimeout(refreshNaturalStatus, 2500);   // after Stripe's webhook lands
+      if (t === 'success' || t === 'addon') setTimeout(refreshNaturalStatus, 2500);   // after Stripe's webhook lands
     } catch { /* ignore */ }
   }, [refreshNaturalStatus]);
 
   const buyMinutes = useCallback(async () => {
     const res = await api.voiceTopupCheckout();
+    if (res && res.url) window.location.href = res.url;
+  }, []);
+
+  // Free trial of the natural voice: starts it and switches it on.
+  const startTrial = useCallback(async () => {
+    const st = await api.voiceTrialStart();
+    setNaturalStatus(st);
+    setNaturalState(true);
+    persist(NATURAL_KEY, '1');
+    setEnabled(true);              // a trial you can't hear isn't much of a trial
+    persist(ENABLED_KEY, '1');
+    return st;
+  }, []);
+
+  const buyAddon = useCallback(async (tier) => {
+    const res = await api.voiceAddonCheckout(tier);
+    if (res && res.url) window.location.href = res.url;
+  }, []);
+
+  const manageBilling = useCallback(async () => {
+    const res = await api.billingPortal();
     if (res && res.url) window.location.href = res.url;
   }, []);
 
@@ -405,6 +427,9 @@ export function useVoice() {
     naturalError,
     refreshNaturalStatus,
     buyMinutes,
+    startTrial,
+    buyAddon,
+    manageBilling,
     topupNotice,
     speak,
     speakIfEnabled,

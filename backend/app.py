@@ -446,6 +446,17 @@ class VoiceTopupPurchase(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class VoicePlan(db.Model):
+    """Natural-voice extras that aren't the main plan: the one-off free trial
+    and the monthly voice add-on (its own Stripe subscription)."""
+    __tablename__ = 'voice_plan'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, unique=True)
+    trial_started_at = db.Column(db.DateTime, nullable=True)
+    addon_tier = db.Column(db.String(20), nullable=True)
+    addon_subscription_id = db.Column(db.String(100), nullable=True, index=True)
+
+
 class RoutineReminder(db.Model):
     """Optional morning / evening reminder emails, at the user's chosen local
     times. last_morning / last_evening hold the local date of the last send,
@@ -1183,7 +1194,7 @@ def delete_account():
     # child rows never outlive their parent.
     for model in (GoalMilestone, Goal, CoachMemory, TimeboxDismissed,
                   ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarConnection,
-                  VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder):
+                  VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder, VoicePlan):
         model.query.filter_by(user_id=user_id).delete(synchronize_session=False)
 
     db.session.delete(user)
@@ -1860,6 +1871,10 @@ def stripe_webhook():
 
     event_type = event['type']
 
+    # Voice add-ons are their own subscriptions: never let one change the plan.
+    if _voice_addon_webhook(event_type, event['data']['object']):
+        return jsonify({'received': True})
+
     if event_type == 'checkout.session.completed' and \
             (event['data']['object'].get('metadata') or {}).get('kind') == 'voice_topup':
         session = event['data']['object']
@@ -2480,14 +2495,47 @@ except ImportError:  # imported as backend.app (tests)
     from backend import voice_minutes
 
 
+def _voice_plan_row(user_id, create=False):
+    row = VoicePlan.query.filter_by(user_id=user_id).first()
+    if row is None and create:
+        row = VoicePlan(user_id=user_id)
+        db.session.add(row)
+    return row
+
+
+def _voice_plan(user):
+    """What pays for this person's natural-voice minutes."""
+    row = _voice_plan_row(user.id)
+    return {
+        'premium': user.tier == 'premium',
+        'addon': row.addon_tier if row and row.addon_tier in voice_minutes.ADDONS else None,
+        'trial_started': row.trial_started_at if row else None,
+    }
+
+
 def _voice_status(user):
     premium = bool(user and user.tier == 'premium')
-    studio = voice_minutes.studio_remaining(VoiceMinutes, VoiceTopup, user.id) if user else None
-    left = studio['left_seconds'] if studio else 0
+    plan = _voice_plan(user)
+    studio = voice_minutes.studio_remaining(VoiceMinutes, VoiceTopup, user.id, plan=plan)
+    left = studio['left_seconds']
+    trial = studio['trial']
     return {
         'premium': premium,
         'configured': natural_voice.configured(),
-        'available': (premium and natural_voice.configured()
+        # Can use it at all: Premium, an add-on, a trial or bought minutes.
+        'entitled': studio['has_source'],
+        'trial': {
+            'can_start': not trial['started'] and natural_voice.configured(),
+            'active': trial['active'],
+            'minutes': trial['minutes'],
+            'days': trial['days'],
+            'left_minutes': trial['left_minutes'],
+            'ends_at': trial['ends_at'],
+            'needs_verified_email': not user.email_verified,
+        },
+        'addon': studio['addon'],
+        'addons': voice_minutes.addons_offer() if stripe.api_key else [],
+        'available': (studio['has_source'] and natural_voice.configured()
                       and left >= voice_minutes.MIN_SECONDS_TO_OFFER
                       and not natural_voice.account_paused()),
         'paused': natural_voice.account_paused(),
@@ -2524,8 +2572,11 @@ def voice_speak():
     user = db.session.get(User, int(get_jwt_identity()))
     if not user:
         return jsonify({'error': 'User not found'}), 404
-    if user.tier != 'premium':
-        return jsonify({'error': 'Natural voice is a Premium feature', 'fallback': True}), 403
+    plan = _voice_plan(user)
+    studio = voice_minutes.studio_remaining(VoiceMinutes, VoiceTopup, user.id, plan=plan)
+    if not studio['has_source']:
+        return jsonify({'error': 'Natural voice needs a trial, a voice add-on or Premium',
+                        'fallback': True}), 403
     if not natural_voice.configured():
         return jsonify({'error': 'Natural voice is not set up on this server', 'fallback': True}), 503
 
@@ -2541,10 +2592,9 @@ def voice_speak():
         return jsonify({'error': 'Natural voice is paused right now',
                         'fallback': True, 'reason': natural_voice.last_error['code'],
                         'hint': natural_voice.last_error['hint'], 'paused': True}), 503
-    studio = voice_minutes.studio_remaining(VoiceMinutes, VoiceTopup, user.id)
     if studio['left_seconds'] < max(voice_minutes.MIN_SECONDS_TO_OFFER,
                                     voice_minutes.estimate_seconds(len(text)) * 0.5):
-        return jsonify({'error': "You've used this week's studio voice minutes",
+        return jsonify({'error': "You've used your natural voice minutes",
                         'fallback': True, 'allowance_used_up': True, 'studio': studio}), 402
 
     try:
@@ -2585,7 +2635,7 @@ def voice_speak():
             upstream.close()
             try:
                 voice_minutes.record(db, VoiceMinutes, VoiceTopup, user_id, 'studio',
-                                     voice_minutes.seconds_for_bytes(sent), chars)
+                                     voice_minutes.seconds_for_bytes(sent), chars, plan=plan)
             except Exception:
                 app.logger.exception('Could not record voice minutes')
 
@@ -2603,8 +2653,6 @@ def voice_topup_checkout():
     user = db.session.get(User, int(get_jwt_identity()))
     if not user:
         return jsonify({'error': 'User not found'}), 404
-    if user.tier != 'premium':
-        return jsonify({'error': 'Voice top-ups are for Premium members'}), 403
     price_id = voice_minutes.topup_price_id()
     if not stripe.api_key or not price_id:
         return jsonify({'error': 'Voice top-ups are not set up yet'}), 503
@@ -2627,6 +2675,104 @@ def voice_topup_checkout():
     except stripe.error.StripeError as e:
         app.logger.error('[voice-topup] %s', e)
         return jsonify({'error': "Couldn't start checkout just now. Please try again."}), 502
+
+
+@app.route('/api/voice/trial', methods=['POST'])
+@jwt_required()
+@limiter.limit('5 per minute')
+def voice_trial_start():
+    """Start the one-off natural voice trial (VOICE_TRIAL_DAYS days, up to
+    VOICE_TRIAL_MINUTES minutes). Needs a verified email, so one person
+    can't collect trials with throwaway accounts."""
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    if not natural_voice.configured():
+        return jsonify({'error': 'Natural voice is not set up on this server yet'}), 503
+    if not user.email_verified:
+        return jsonify({'error': 'Verify your email first, then start the free trial.',
+                        'needs_verified_email': True}), 403
+    row = _voice_plan_row(user.id, create=True)
+    if row.trial_started_at:
+        return jsonify({'error': 'Your free trial has already been used.',
+                        'status': _voice_status(user)}), 409
+    row.trial_started_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify(_voice_status(user))
+
+
+@app.route('/api/voice/addon/checkout', methods=['POST'])
+@jwt_required()
+def voice_addon_checkout():
+    """Stripe checkout for a monthly voice add-on (Light / Regular / Daily).
+    It's a separate subscription from the main plan."""
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    tier = (request.json or {}).get('tier')
+    if tier not in voice_minutes.ADDONS:
+        return jsonify({'error': 'Unknown voice add-on'}), 400
+    price_id = voice_minutes.addon_price_id(tier)
+    if not stripe.api_key or not price_id:
+        return jsonify({'error': 'Voice add-ons are not set up yet'}), 503
+    row = _voice_plan_row(user.id)
+    if row and row.addon_subscription_id and row.addon_tier:
+        return jsonify({'error': 'You already have a voice add-on. Change or cancel it in Manage billing.',
+                        'manage_billing': True}), 409
+    try:
+        if not user.stripe_customer_id:
+            customer = stripe.Customer.create(email=user.email, name=user.name)
+            user.stripe_customer_id = customer.id
+            db.session.commit()
+        base = _frontend_url()
+        meta = {'user_id': str(user.id), 'kind': 'voice_addon', 'voice_tier': tier}
+        session = stripe.checkout.Session.create(
+            customer=user.stripe_customer_id,
+            mode='subscription',
+            line_items=[{'price': price_id, 'quantity': 1}],
+            success_url=f"{base}/app?voice_topup=addon",
+            cancel_url=f"{base}/app?voice_topup=cancelled",
+            metadata=meta,
+            subscription_data={'metadata': meta},
+        )
+        return jsonify({'url': session.url})
+    except stripe.error.StripeError as e:
+        app.logger.error('[voice-addon] %s', e)
+        return jsonify({'error': "Couldn't start checkout just now. Please try again."}), 502
+
+
+def _voice_addon_webhook(event_type, obj):
+    """Handle Stripe events for voice add-ons. Returns True if it was one."""
+    meta = obj.get('metadata') or {}
+    if event_type == 'checkout.session.completed':
+        if meta.get('kind') != 'voice_addon':
+            return False
+        tier = meta.get('voice_tier')
+        if meta.get('user_id') and tier in voice_minutes.ADDONS:
+            row = _voice_plan_row(int(meta['user_id']), create=True)
+            row.addon_tier = tier
+            row.addon_subscription_id = obj.get('subscription')
+            db.session.commit()
+        return True
+    if event_type.startswith('customer.subscription.'):
+        row = VoicePlan.query.filter_by(addon_subscription_id=obj.get('id')).first()
+        if row is None:
+            return meta.get('kind') == 'voice_addon'
+        status = obj.get('status')
+        if event_type in ('customer.subscription.deleted', 'customer.subscription.paused') \
+                or status in ('canceled', 'unpaid', 'incomplete_expired', 'paused'):
+            row.addon_tier = None
+            row.addon_subscription_id = None
+        else:
+            # Switched tier in the billing portal: follow the new price.
+            try:
+                price = obj['items']['data'][0]['price']['id']
+            except (KeyError, IndexError, TypeError):
+                price = None
+            row.addon_tier = voice_minutes.addon_for_price(price) or row.addon_tier
+        db.session.commit()
+        return True
+    return False
 
 
 @app.route('/api/admin/voice-report', methods=['GET', 'POST'])

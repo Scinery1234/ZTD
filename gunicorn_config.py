@@ -59,5 +59,13 @@ def post_worker_init(_worker) -> None:
             else:
                 print(f"[PREMIUM_USERS] {email} already premium", file=sys.stderr, flush=True)
 
+    # Morning / evening reminder emails (one checker per worker; sends are
+    # claimed in the database so no email goes out twice).
+    try:
+        from backend.app import start_reminder_loop
+        start_reminder_loop()
+    except Exception as exc:  # reminders must never stop the app booting
+        print(f"[reminders] not started: {exc}", file=sys.stderr, flush=True)
+
     logger.info("Database tables ensured (db.create_all).")
     print("[gunicorn_config] post_worker_init complete", file=sys.stderr, flush=True)

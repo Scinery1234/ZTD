@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { api } from '../api';
 import { useKeyboardViewport } from '../hooks/useKeyboardViewport';
 import { useVoice } from '../hooks/useVoice';
+import { ROUTINES, routineForNow, startRoutine } from '../routines';
 import './AIHub.css';
 
 /*
@@ -552,7 +553,7 @@ function VoiceMenu({ voice }) {
 
 // ── Conversation (shared by guide + assistant + coaches) ─────────────────────
 function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, onSelectModule, onOpenModule, onOpenMemory, onCollapse,
-  incognito = false, onToggleIncognito, draft = '', onDraftUsed }) {
+  incognito = false, onToggleIncognito, draft = null, onDraftUsed }) {
   const voice = useVoice();
   const isCoach = tool.kind === 'coach';
   const seed = isCoach
@@ -568,6 +569,10 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
   const [justAdded, setJustAdded] = useState(new Set());
   const listRef = useRef(null);
   const inputRef = useRef(null);
+  // A daily routine started here ("Plan my day", …). Sent with each turn so
+  // the coach keeps to that routine's brief; it lapses after an hour.
+  const routineRef = useRef(null);
+  const [pendingSend, setPendingSend] = useState(null);
 
   const detectStepIn = useCallback((text) => {
     if (!tool.marker) return null;
@@ -617,6 +622,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
     }
     setMessages(seed);
     setStep(1);
+    routineRef.current = null;
     inputRef.current?.focus();
   }, [tool.id, incognito]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -628,9 +634,14 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
   // A message handed over from elsewhere in the app (e.g. "Turn into a plan"
   // on a Loose Thread). It's put in the box, not sent, so you can edit it.
   useEffect(() => {
-    if (!draft) return;
-    setInput(draft);
+    if (!draft || !draft.text) return;
     if (onDraftUsed) onDraftUsed();
+    if (draft.routine) routineRef.current = { kind: draft.routine, at: Date.now() };
+    if (draft.send) {
+      setPendingSend(draft.text);
+      return;
+    }
+    setInput(draft.text);
     setTimeout(() => {
       const el = inputRef.current;
       if (el) { el.focus(); el.setSelectionRange?.(el.value.length, el.value.length); }
@@ -668,8 +679,9 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
     prevIds.current = cur;
   }, [tasks]);
 
-  const send = useCallback(async () => {
-    const text = input.trim();
+  const send = useCallback(async (override) => {
+    const typed = typeof override !== 'string';
+    const text = (typed ? input : override).trim();
     // `busy` only flips after a re-render, so a ref latch is what actually
     // guarantees one send == one request (double Enter, Enter + tap, …).
     if (!text || busy || sendingRef.current || !messages) return;
@@ -679,11 +691,13 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
 
     const history = toHistory(messages);
     setMessages((prev) => [...prev, { role: 'user', content: text, ts: nowIso() }]);
-    setInput('');
+    if (typed) setInput('');
     setBusy(true);
+    const r = routineRef.current;
+    const routine = r && Date.now() - r.at < 60 * 60 * 1000 ? r.kind : undefined;
     try {
       if (isCoach) {
-        const res = await api.coach(tool.id, text, hatId, history, { incognito, voice: voice.enabled });
+        const res = await api.coach(tool.id, text, hatId, history, { incognito, voice: voice.enabled, routine });
         if (res.crisis) onCrisis();
         setMessages((prev) => [...prev, {
           role: 'assistant',
@@ -724,6 +738,15 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
       sendingRef.current = false;
     }
   }, [input, busy, messages, isCoach, tool.id, hatId, onTasksChanged, onCrisis, detectStepIn, voice, incognito]);
+
+  // Routine messages are sent as soon as the saved chat has loaded.
+  useEffect(() => {
+    if (pendingSend && messages !== null && !busy) {
+      const text = pendingSend;
+      setPendingSend(null);
+      send(text);
+    }
+  }, [pendingSend, messages, busy, send]);
 
   const undo = useCallback(async (index, token) => {
     setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, undoing: true } : m)));
@@ -949,10 +972,33 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
           rows={1}
           disabled={busy || messages === null}
         />
-        <button onClick={send} disabled={busy || !input.trim() || messages === null} aria-label="Send">➤</button>
+        <button onClick={() => send()} disabled={busy || !input.trim() || messages === null} aria-label="Send">➤</button>
       </div>
 
+      {onSelectModule && <RoutineBar disabled={busy || messages === null} />}
       {onSelectModule && <ModuleStrip onSelect={onSelectModule} />}
+    </div>
+  );
+}
+
+// Daily routine shortcuts under the main coach. The one that fits the time
+// of day comes first and is highlighted.
+function RoutineBar({ disabled }) {
+  const now = routineForNow();
+  const order = now === 'morning' ? ['morning', 'evening'] : ['evening', 'morning'];
+  return (
+    <div className="aih-routines" role="group" aria-label="Daily routines">
+      {order.map((k) => (
+        <button
+          key={k}
+          className={`aih-routine${k === now ? ' aih-routine--now' : ''}`}
+          onClick={() => startRoutine(k)}
+          disabled={disabled}
+          title={ROUTINES[k].hint}
+        >
+          <span aria-hidden="true">{ROUTINES[k].icon}</span> {ROUTINES[k].label}
+        </button>
+      ))}
     </div>
   );
 }
@@ -1005,8 +1051,8 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
   // you out of incognito. Not persisted: a reload starts a normal session.
   const [incognito, setIncognito] = useState(false);
   const toggleIncognito = useCallback(() => setIncognito((v) => !v), []);
-  const [draft, setDraft] = useState('');
-  const clearDraft = useCallback(() => setDraft(''), []);
+  const [draft, setDraft] = useState(null); // { text, send, routine } or null
+  const clearDraft = useCallback(() => setDraft(null), []);
 
   // Size the hub to the visible viewport so the iOS keyboard doesn't hide
   // the composer or the latest messages.
@@ -1028,10 +1074,17 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
       if (!isDock && !standalone) setOpen(true);
       // Optional: { detail: { draft } } opens the main coach with a message
       // ready to send.
+      // { coach, send, routine } opens that coach instead and sends at once
+      // (the daily routines: Plan my day, Evening reflection, I'm stuck).
       const d = e && e.detail;
       if (d && typeof d.draft === 'string' && d.draft.trim()) {
-        setActive(null);
-        setDraft(d.draft.trim().slice(0, 3500));
+        const target = d.coach && d.coach !== 'guide' ? TOOLS.find((t) => t.id === d.coach) : null;
+        setActive(target || null);
+        setDraft({
+          text: d.draft.trim().slice(0, 3500),
+          send: d.send === true,
+          routine: typeof d.routine === 'string' ? d.routine : null,
+        });
       }
     };
     window.addEventListener('mh-open-ai-hub', onSummon);
@@ -1093,6 +1146,8 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
           onCollapse={isDock ? () => toggleDockCollapsed(true) : undefined}
           incognito={incognito}
           onToggleIncognito={toggleIncognito}
+          draft={draft}
+          onDraftUsed={clearDraft}
         />
       ) : (
         <Conversation

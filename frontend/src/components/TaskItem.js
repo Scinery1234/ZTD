@@ -4,6 +4,7 @@ import { useSortable, SortableContext, verticalListSortingStrategy, arrayMove } 
 import { CSS } from '@dnd-kit/utilities';
 import { asSubtaskList } from '../utils/arrays';
 import { useAuth } from '../context/AuthContext';
+import { startRoutine } from '../routines';
 import './TaskItem.css';
 
 // Sensor that won't start dragging when the user clicks an input or button
@@ -639,6 +640,12 @@ const TaskItem = ({
                 title="Focus with Pomodoro"
               >🍅</button>
             )}
+            <button
+              className="btn-stuck"
+              onClick={(e) => { e.stopPropagation(); startRoutine('stuck', task); }}
+              title="I'm stuck: talk it through with the Action Coach"
+              aria-label={`I'm stuck on "${task.description}"`}
+            >⚡<span className="btn-stuck__label">Stuck</span></button>
             <button
               className="btn-subtask"
               onClick={(e) => { e.stopPropagation(); setAddingSubtask(true); }}

@@ -166,6 +166,44 @@ _VOICE_MODE = (
     "label is needed (\"**Step N – Title**\"), keep it, but keep what follows brief."
 )
 
+# Daily routines, started from the "Plan my day", "Evening reflection" and
+# "I'm stuck" buttons. Each adds a short brief on top of the coach's own style.
+ROUTINES = {
+    "morning": (
+        "\n\nMORNING PLAN: the user has started their morning planning. Help "
+        "them shape a realistic day, not an ambitious one. First ask ONE short "
+        "question: how is their energy today, and is anything fixed (appointments, "
+        "school runs)? Then, from their tasks and scheduled slots above, suggest "
+        "at most three things that matter most today, with gaps and a break "
+        "between them, and the easiest one first if energy is low. Offer to put "
+        "them on today's calendar (update their tasks with a scheduled_date and "
+        "scheduled_time) and do it once they say yes. Leave everything else for "
+        "another day without guilt. Finish with the very first small step."
+    ),
+    "evening": (
+        "\n\nEVENING REFLECTION: the user is winding down for the night. Run a "
+        "short CBT reflection of about four exchanges, one question at a time: "
+        "1) one thing that went OK today, however small; 2) one thing that "
+        "weighed on them, and the thought that came with it; 3) a kinder, more "
+        "balanced way to see that thought; 4) one tiny first step for tomorrow "
+        "(offer to save it as a task). Keep it gentle and brief, and don't "
+        "start problem-solving the whole day. Close warmly so they can rest."
+    ),
+    "stuck": (
+        "\n\nI'M STUCK: the user tapped \"I'm stuck\" on a task they are "
+        "avoiding. Don't lecture or list techniques. Ask ONE question about what "
+        "makes it hard right now (boring, unclear, too big, scary, or no "
+        "energy), then offer one first step small enough to do in two minutes. "
+        "If it's too big, offer to break it into subtasks."
+    ),
+}
+
+
+def routine_block(routine):
+    """The extra brief for a daily routine, or "" for none/unknown."""
+    return ROUTINES.get(routine or "", "")
+
+
 # Where to point someone whose feelings come up mid-conversation. Everyday
 # low feelings and harsh self-talk -> the CBT Coach; anything persistent or
 # impairing -> a GP or psychologist as well; crisis -> _SAFETY. Given to every
@@ -705,7 +743,7 @@ class CoachingService:
 
     # ---- public entry point ----
     def run(self, user, coach_id, message, history, hat_id=None, tz_name=None,
-            incognito=False, voice=False):
+            incognito=False, voice=False, routine=None):
         """Execute one coaching turn. Returns a JSON-serializable dict.
 
         `tz_name` is the browser's IANA timezone; it sets what "now" means for
@@ -718,6 +756,7 @@ class CoachingService:
         # skips saving the conversation).
         self._incognito = bool(incognito)
         self._voice = bool(voice)
+        self._routine = routine if routine in ROUTINES else None
         self._editor._now, self._editor._tz = self._now, self._tz
         coach = COACHES.get(coach_id)
         if coach is None:
@@ -893,6 +932,7 @@ class CoachingService:
             f"{memory}"
             f"{threads}"
             f"{_STRENGTHS_STYLE}"
+            f"{routine_block(getattr(self, '_routine', None))}"
             f"{_VOICE_MODE if getattr(self, '_voice', False) else ''}"
             f"{'' if coach_id == 'cbt' else _CBT_REFERRAL}"
             f"{_SAFETY}"

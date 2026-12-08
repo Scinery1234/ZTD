@@ -176,3 +176,48 @@ def welcome_html(name: str, app_url: str, frontend_url: str) -> str:
       </p>
     """
     return _BASE.format(subject=WELCOME_SUBJECT, body=body, frontend_url=frontend_url)
+
+
+# ── Daily routine reminders ───────────────────────────────────────────────────
+
+def routine_subject(kind: str) -> str:
+    return ("Ready to plan your day?" if kind == "morning"
+            else "Time to wind down")
+
+
+def routine_html(kind: str, name: str, open_url: str, unsubscribe_url: str,
+                 frontend_url: str, today_count: int = 0) -> str:
+    first = name.split()[0] if name else "there"
+    if kind == "morning":
+        title = f"Good morning, {first} ☀️"
+        if today_count:
+            lead = (f"You have {today_count} thing{'s' if today_count != 1 else ''} "
+                    "on for today. Five minutes with your coach can turn that into "
+                    "a plan that fits the energy you actually have.")
+        else:
+            lead = ("Five minutes with your coach can turn today into a plan that "
+                    "fits the energy you actually have.")
+        label = "Plan my day →"
+    else:
+        title = f"Evening, {first} 🌙"
+        lead = ("A short reflection before bed: one thing that went OK, one thing "
+                "that weighed on you, and a kinder way to see it. About five minutes.")
+        label = "Start my evening reflection →"
+    body = f"""
+      <h1 style="margin:0 0 10px;font-size:24px;font-weight:800;color:#ffffff;letter-spacing:-0.4px;">
+        {title}
+      </h1>
+      <p style="margin:0;font-size:15px;color:rgba(255,255,255,0.6);line-height:1.65;">
+        {lead}
+      </p>
+      {_btn(open_url, label)}
+      <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.3);text-align:center;line-height:1.6;">
+        No pressure. Skipping a day is fine.
+      </p>
+      {_divider()}
+      <p style="margin:0;font-size:12px;color:rgba(255,255,255,0.28);text-align:center;line-height:1.6;">
+        You asked for this reminder in happen. Change the time in Account, or
+        <a href="{unsubscribe_url}" style="color:rgba(249,115,22,0.6);">turn reminders off</a>.
+      </p>
+    """
+    return _BASE.format(subject=routine_subject(kind), body=body, frontend_url=frontend_url)

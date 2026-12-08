@@ -29,6 +29,7 @@ import AppFooter from './components/AppFooter';
 import Onboarding from './components/Onboarding';
 import AccountPage from './pages/AccountPage';
 import CoachApp from './pages/CoachApp';
+import { startRoutine } from './routines';
 import {
   DndContext,
   closestCenter,
@@ -376,6 +377,19 @@ function TaskApp() {
       window.history.replaceState({}, '', '/');
     }
   }, [refreshSubscription]);
+
+  // Reminder emails link to ?routine=morning|evening: open that routine
+  // once the coach has mounted.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const kind = params.get('routine');
+    if (kind !== 'morning' && kind !== 'evening') return undefined;
+    params.delete('routine');
+    const qs = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+    const timer = setTimeout(() => startRoutine(kind), 700);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Calendar OAuth return — detected via #calendar-connected hash
   useEffect(() => {

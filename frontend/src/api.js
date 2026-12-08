@@ -311,8 +311,16 @@ export const api = {
         // Only sent when on, so an old server never sees an unknown field.
         ...(opts.incognito ? { incognito: true } : {}),
         ...(opts.voice ? { voice: true } : {}),
+        ...(opts.routine ? { routine: opts.routine } : {}),
       }),
     }),
+
+  // Daily routine reminder emails (morning plan / evening wind-down)
+  getRoutine: () => apiFetch('/routine'),
+  saveRoutine: (fields) => apiFetch('/routine', {
+    method: 'PUT',
+    body: JSON.stringify({ ...fields, timezone: userTimezone() }),
+  }),
 
   // Timebox pool dismissals — synced across devices
   getDismissed: (date) => apiFetch(`/timebox/dismissed/${date}`),

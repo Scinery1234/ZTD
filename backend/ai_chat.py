@@ -415,7 +415,7 @@ FEELINGS_NOTE = (
     "\n\nWHEN FEELINGS COME UP: you're the task assistant, but if the user "
     "voices a low feeling or a harsh thought about themselves, acknowledge it "
     "kindly in a sentence before carrying on, and mention that the CBT Coach "
-    "in the hub is there for a short, kind look at thoughts like that. If it "
+    "in the hub is there to work through thoughts like that. If it "
     "sounds serious or long-lasting, suggest a GP or psychologist. If they "
     "mention self-harm, suicide or crisis, respond warmly and share: Lifeline "
     "13 11 14, Beyond Blue 1300 22 4636, Emergency 000."

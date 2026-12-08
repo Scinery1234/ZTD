@@ -52,9 +52,9 @@ const TOOLS = [
     icon: '🌿',
     accent: '#4a7c59',
     name: 'CBT Coach',
-    tagline: 'Short, kind 6-step session',
-    desc: 'When a feeling or a harsh thought is weighing on you: name it, find a kinder way to see it, and pick one small next step.',
-    steps: ['What’s Happening', 'Feelings', 'The Thought', 'A Kinder View', 'One Small Step', 'Something Kind'],
+    tagline: 'Structured 10-step session',
+    desc: 'Work through what’s troubling you with a guided CBT process — and turn insights into real tasks.',
+    steps: ['What’s Bothering You', 'Emotions & Behaviors', 'Beliefs', 'Challenge Beliefs', 'New Actions', 'Today’s Actions', 'Weekly Goals', 'Review Goals', 'Gratitude', 'Self-Love'],
     marker: 'Step',
   },
   {

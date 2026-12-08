@@ -504,17 +504,20 @@ class CoachTaskEditTests(unittest.TestCase):
         out = s.run(self.user, 'action', 'hi', [])
         self.assertEqual(out['module_suggestions'], [])
 
-    def test_cbt_coach_has_no_referral_block_and_kind_rules(self):
+    def test_cbt_coach_is_ten_steps_without_readiness_checks(self):
         s = self.svc([final_response('Hi.')])
         s.run(self.user, 'cbt', 'hello', [])
         system = s.client.messages.calls[0]['system']
         self.assertNotIn('WHEN FEELINGS COME UP', system)
-        self.assertIn('NEVER LEAD THEM INTO NEGATIVE SELF-TALK', system)
-        self.assertIn("Don't ask whether they're ready", system)
-        for n, title in enumerate(['What\'s Happening', 'Feelings', 'The Thought',
-                                   'A Kinder View', 'One Small Step', 'Something Kind'], 1):
+        self.assertIn("Never ask whether they're ready", system)
+        for n, title in enumerate(["What's Bothering You", 'Emotions & Behaviors',
+                                   'Beliefs Behind Emotions', 'Challenge Your Beliefs',
+                                   'New Actions & Emotions', 'Immediate Actions for Today',
+                                   'Weekly Goals', 'Review Goals', 'Gratitude Practice',
+                                   'Self-Love & Reflection'], 1):
             self.assertIn(f'{n} – {title}', system)
-        self.assertNotIn('10-step', system)
+        self.assertIn("Don't ask them to come up with a 'kinder' thing", system)
+        self.assertNotIn('Kinder View', system)
 
     def test_recommend_module_surfaces_card(self):
         s = self.svc([

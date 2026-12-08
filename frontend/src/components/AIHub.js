@@ -393,6 +393,146 @@ function ModuleStrip({ onSelect }) {
   );
 }
 
+// ── Natural voice: on/off, minutes left, free trial and add-ons ──────────────
+// Text coaching never needs any of this: natural voice is an optional extra.
+// Anyone can try it free once, then add a monthly voice tier or buy minutes.
+function NaturalVoiceSection({ voice }) {
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const st = voice.naturalStatus;
+  if (!st) return null;
+
+  const run = (key, fn) => async () => {
+    setBusy(key); setErr('');
+    try { await fn(); } catch (e) { setErr(e.message || 'Something went wrong.'); }
+    finally { setBusy(''); }
+  };
+  const mins = (m) => `${Math.floor(m || 0)} min`;
+  const dateLabel = (iso) => {
+    const d = iso ? new Date(iso) : null;
+    return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) : '';
+  };
+
+  if (!st.configured) {
+    if (!st.premium) return null;
+    return (
+      <div className="aih-voice__row aih-voice__natural aih-voice__natural--locked">
+        <span>Natural voice</span>
+        <span className="aih-voice__hint">
+          Not set up on the server yet
+          {Array.isArray(st.missing) && st.missing.length ? ` (missing ${st.missing.join(' and ')}).` : '.'}
+        </span>
+      </div>
+    );
+  }
+
+  const trial = st.trial || {};
+  const addons = (st.addons || []).filter((a) => a.available);
+  const topup = st.topup && st.topup.available ? st.topup : null;
+
+  // Ways to get (more) voice time, shown when there's none or it's run out.
+  const offers = (heading) => (addons.length > 0 || topup) && (
+    <div className="aih-voice__offers">
+      {heading && <span className="aih-voice__hint">{heading}</span>}
+      {!st.addon && addons.map((a) => (
+        <button key={a.tier} type="button" className="aih-voice__plan" disabled={!!busy}
+          onClick={run(a.tier, () => voice.buyAddon(a.tier))}>
+          <span className="aih-voice__plan-name">{a.name}</span>
+          <span className="aih-voice__plan-detail">{a.hours} h/month · {a.price_label}</span>
+        </button>
+      ))}
+      {topup && (
+        <button type="button" className="aih-voice__buy" disabled={!!busy}
+          onClick={run('topup', () => voice.buyMinutes())}>
+          Or buy {topup.minutes} minutes once{topup.price_label ? ` — ${topup.price_label}` : ''}
+        </button>
+      )}
+    </div>
+  );
+
+  // Not entitled yet: the free trial sits right where you'd switch it on.
+  if (!st.entitled) {
+    return (
+      <div className="aih-voice__row aih-voice__natural">
+        <span className="aih-voice__title">Natural voice</span>
+        <span className="aih-voice__hint">A warmer, more lifelike coach voice. Optional — text coaching works without it.</span>
+        {trial.can_start ? (
+          <>
+            <button type="button" className="aih-voice__trial" disabled={!!busy || trial.needs_verified_email}
+              onClick={run('trial', () => voice.startTrial())}>
+              {busy === 'trial' ? 'Starting…' : `▶ Try it free — ${trial.days} days, up to ${trial.minutes} min`}
+            </button>
+            {trial.needs_verified_email && (
+              <span className="aih-voice__hint">Verify your email first to start the free trial.</span>
+            )}
+          </>
+        ) : offers('Your free trial has ended. Keep the natural voice with:')}
+        {err && <span className="aih-voice__hint aih-voice__hint--warn" role="alert">{err}</span>}
+      </div>
+    );
+  }
+
+  const studio = st.studio || {};
+  const parts = [];
+  if (studio.trial && studio.trial.active) {
+    parts.push(`Free trial: ${mins(studio.trial.left_minutes)} left${studio.trial.ends_at ? `, ends ${dateLabel(studio.trial.ends_at)}` : ''}`);
+  }
+  if (st.premium) parts.push(`${mins(studio.weekly_left_minutes)} left this week`);
+  if (st.addon) parts.push(`${st.addon.name}: ${mins(st.addon.left_minutes)} left this month`);
+  if (studio.topup_minutes >= 1) parts.push(`${mins(studio.topup_minutes)} extra`);
+
+  let hint;
+  if (st.paused) {
+    hint = `Natural voice is paused${st.last_error_hint ? ` — ${st.last_error_hint}` : ''} Using your voice below for now.`;
+  } else if (st.available) {
+    hint = parts.join(' · ');
+  } else {
+    hint = 'Your natural voice minutes are used up — your voice below reads replies for now.';
+  }
+  const showOffers = !st.paused && (!st.available || (studio.trial && studio.trial.active));
+
+  return (
+    <div className="aih-voice__row aih-voice__natural">
+      <label className="aih-voice__toggle">
+        <span>Natural voice</span>
+        <button
+          className={`aih-switch${voice.natural ? ' aih-switch--on' : ''}`}
+          onClick={() => voice.setNatural(!voice.natural)}
+          role="switch"
+          aria-checked={voice.natural}
+          aria-label="Use the natural voice"
+        ><span className="aih-switch__knob" /></button>
+      </label>
+      <span className="aih-voice__hint">{hint}</span>
+      {voice.topupNotice && <span className="aih-voice__hint" role="status">{voice.topupNotice}</span>}
+      {voice.natural && voice.naturalVoices.length > 1 && (
+        <select
+          className="aih-voice__select aih-voice__select--natural"
+          value={voice.naturalVoice}
+          onChange={(e) => voice.setNaturalVoice(e.target.value)}
+          aria-label="Natural voice"
+        >
+          {voice.naturalVoices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+        </select>
+      )}
+      {voice.natural && voice.naturalError && (
+        <span className="aih-voice__hint aih-voice__hint--warn" role="status">
+          Used your device voice instead: {voice.naturalError}
+        </span>
+      )}
+      {showOffers && offers(studio.trial && studio.trial.active ? 'Like it? Keep it after the trial:' : 'Get more voice time:')}
+      {!showOffers && !st.premium && !st.addon && topup && offers(null)}
+      {st.addon && (
+        <button type="button" className="aih-voice__link" disabled={!!busy}
+          onClick={run('billing', () => voice.manageBilling())}>
+          Change or cancel {st.addon.name}
+        </button>
+      )}
+      {err && <span className="aih-voice__hint aih-voice__hint--warn" role="alert">{err}</span>}
+    </div>
+  );
+}
+
 // ── Voice menu: toggle spoken replies + pick a voice ─────────────────────────
 function VoiceMenu({ voice }) {
   const [open, setOpen] = useState(false);
@@ -430,75 +570,7 @@ function VoiceMenu({ voice }) {
             ><span className="aih-switch__knob" /></button>
           </label>
 
-          {voice.naturalStatus && voice.naturalStatus.premium && !voice.naturalStatus.configured && (
-            <div className="aih-voice__row aih-voice__natural aih-voice__natural--locked">
-              <span>Natural voice</span>
-              <span className="aih-voice__hint">
-                Not set up on the server yet
-                {Array.isArray(voice.naturalStatus.missing) && voice.naturalStatus.missing.length
-                  ? ` (missing ${voice.naturalStatus.missing.join(' and ')}).`
-                  : '.'}
-              </span>
-            </div>
-          )}
-          {voice.naturalStatus && voice.naturalStatus.configured && (
-            voice.naturalStatus.premium ? (
-              <div className="aih-voice__row aih-voice__natural">
-                <label className="aih-voice__toggle">
-                  <span>Natural voice</span>
-                  <button
-                    className={`aih-switch${voice.natural ? ' aih-switch--on' : ''}`}
-                    onClick={() => voice.setNatural(!voice.natural)}
-                    role="switch"
-                    aria-checked={voice.natural}
-                    aria-label="Use the natural voice"
-                  ><span className="aih-switch__knob" /></button>
-                </label>
-                <span className="aih-voice__hint">
-                  {(() => {
-                    const st = voice.naturalStatus;
-                    const studio = st.studio || {};
-                    const mins = (m) => `${Math.floor(m || 0)} min`;
-                    if (st.paused) {
-                      return `Natural voice is paused${st.last_error_hint ? ` — ${st.last_error_hint}` : ''} Using your voice below for now.`;
-                    }
-                    if (st.available) {
-                      return `${mins(studio.weekly_left_minutes)} left this week`
-                        + (studio.topup_minutes >= 1 ? ` · ${mins(studio.topup_minutes)} extra` : '');
-                    }
-                    return 'This week’s natural voice minutes are used up — your voice below reads replies until Monday.';
-                  })()}
-                </span>
-                {voice.topupNotice && <span className="aih-voice__hint" role="status">{voice.topupNotice}</span>}
-                {voice.naturalStatus.topup && voice.naturalStatus.topup.available && (
-                  <button type="button" className="aih-voice__buy" onClick={() => voice.buyMinutes().catch(() => {})}>
-                    Buy {voice.naturalStatus.topup.minutes} more minutes
-                    {voice.naturalStatus.topup.price_label ? ` — ${voice.naturalStatus.topup.price_label}` : ''}
-                  </button>
-                )}
-                {voice.natural && voice.naturalVoices.length > 1 && (
-                  <select
-                    className="aih-voice__select aih-voice__select--natural"
-                    value={voice.naturalVoice}
-                    onChange={(e) => voice.setNaturalVoice(e.target.value)}
-                    aria-label="Natural voice"
-                  >
-                    {voice.naturalVoices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-                  </select>
-                )}
-                {voice.natural && voice.naturalError && (
-                  <span className="aih-voice__hint aih-voice__hint--warn" role="status">
-                    Used your device voice instead: {voice.naturalError}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <div className="aih-voice__row aih-voice__natural aih-voice__natural--locked">
-                <span>Natural voice</span>
-                <span className="aih-voice__hint">A more lifelike voice, included with Premium.</span>
-              </div>
-            )
-          )}
+          <NaturalVoiceSection voice={voice} />
 
           {/* Device voices are always here: they're what reads replies when the
               natural voice is off, used up for the month, or unavailable. */}
@@ -981,24 +1053,21 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
   );
 }
 
-// Daily routine shortcuts under the main coach. The one that fits the time
-// of day comes first and is highlighted.
+// The daily routine that fits the time of day, under the main coach: only
+// one shows, and it switches over by itself as the day goes on.
 function RoutineBar({ disabled }) {
-  const now = routineForNow();
-  const order = now === 'morning' ? ['morning', 'evening'] : ['evening', 'morning'];
+  const [kind, setKind] = useState(() => routineForNow());
+  useEffect(() => {
+    const t = setInterval(() => setKind(routineForNow()), 60 * 1000);
+    return () => clearInterval(t);
+  }, []);
+  const r = ROUTINES[kind];
   return (
-    <div className="aih-routines" role="group" aria-label="Daily routines">
-      {order.map((k) => (
-        <button
-          key={k}
-          className={`aih-routine${k === now ? ' aih-routine--now' : ''}`}
-          onClick={() => startRoutine(k)}
-          disabled={disabled}
-          title={ROUTINES[k].hint}
-        >
-          <span aria-hidden="true">{ROUTINES[k].icon}</span> {ROUTINES[k].label}
-        </button>
-      ))}
+    <div className="aih-routines" role="group" aria-label="Daily routine">
+      <button className="aih-routine aih-routine--now" onClick={() => startRoutine(kind)}
+        disabled={disabled} title={r.hint}>
+        <span aria-hidden="true">{r.icon}</span> {r.label}
+      </button>
     </div>
   );
 }

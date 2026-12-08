@@ -207,6 +207,8 @@ export const api = {
   // Natural voice (ElevenLabs, premium)
   voiceStatus: () => apiFetch('/voice/status'),
   voiceTopupCheckout: () => apiFetch('/voice/topup/checkout', { method: 'POST' }),
+  voiceTrialStart: () => apiFetch('/voice/trial', { method: 'POST' }),
+  voiceAddonCheckout: (tier) => apiFetch('/voice/addon/checkout', { method: 'POST', body: JSON.stringify({ tier }) }),
   // Like voiceSpeak, but hands back the open response so audio can start
   // playing while the rest is still arriving: { response } or { fallback, ... }.
   voiceSpeakStream: async (text, voice, signal) => {

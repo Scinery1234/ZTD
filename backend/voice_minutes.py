@@ -2,9 +2,14 @@
 Voice minutes: what each person can use, measured in real audio time.
 
 Two kinds of voice:
-  - "studio"   = ElevenLabs. Premium includes STUDIO_MINUTES_PER_WEEK
-                 (default 60, resets Monday 00:00 UTC). Bought top-up minutes
-                 are used after that and never expire.
+  - "studio"   = ElevenLabs. Minutes come from, in this order:
+                   1. the free trial: VOICE_TRIAL_MINUTES (default 30) within
+                      VOICE_TRIAL_DAYS (default 7) of starting it, once;
+                   2. Premium's STUDIO_MINUTES_PER_WEEK (default 60, resets
+                      Monday 00:00 UTC);
+                   3. a monthly voice add-on (Light / Regular / Daily), reset
+                      on the 1st of each month (UTC);
+                   4. bought top-up minutes, which never expire.
   - "standard" = a cheaper provider, when one is added. STANDARD_MINUTES_PER_DAY
                  (default 120) is already tracked so the limit is ready.
                  Until then "standard" is the device's own voice: free, no limit.
@@ -51,6 +56,51 @@ def topup_price_label() -> str:
     return (os.getenv("VOICE_TOPUP_PRICE_LABEL") or "").strip()
 
 
+def trial_minutes() -> int:
+    return _int_env("VOICE_TRIAL_MINUTES", 30)
+
+
+def trial_days() -> int:
+    return _int_env("VOICE_TRIAL_DAYS", 7)
+
+
+# Monthly voice add-ons, priced by use. Each needs a recurring Stripe price,
+# set in its own environment variable.
+ADDONS = {
+    "light":   {"name": "Voice Light",   "minutes": 120, "price_label": "$15/month",
+                "price_env": "STRIPE_VOICE_LIGHT_PRICE_ID"},
+    "regular": {"name": "Voice Regular", "minutes": 300, "price_label": "$35/month",
+                "price_env": "STRIPE_VOICE_REGULAR_PRICE_ID"},
+    "daily":   {"name": "Voice Daily",   "minutes": 540, "price_label": "$59/month",
+                "price_env": "STRIPE_VOICE_DAILY_PRICE_ID"},
+}
+
+
+def addon_price_id(tier: str) -> str:
+    a = ADDONS.get(tier)
+    return (os.getenv(a["price_env"]) or "").strip() if a else ""
+
+
+def addon_for_price(price_id: str):
+    for tier in ADDONS:
+        if price_id and addon_price_id(tier) == price_id:
+            return tier
+    return None
+
+
+def addon_minutes(tier: str) -> int:
+    a = ADDONS.get(tier)
+    if not a:
+        return 0
+    return _int_env(f"VOICE_{tier.upper()}_MINUTES", a["minutes"])
+
+
+def addons_offer() -> list:
+    return [{"tier": t, "name": a["name"], "minutes": addon_minutes(t),
+             "hours": round(addon_minutes(t) / 60, 1), "price_label": a["price_label"],
+             "available": bool(addon_price_id(t))} for t, a in ADDONS.items()]
+
+
 # ── Periods ──
 def week_key(now: datetime | None = None) -> str:
     y, w, _ = (now or datetime.utcnow()).isocalendar()
@@ -65,6 +115,16 @@ def next_week_start(now: datetime | None = None) -> datetime:
     now = now or datetime.utcnow()
     monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     return monday + timedelta(days=7)
+
+
+def month_key(now: datetime | None = None) -> str:
+    return (now or datetime.utcnow()).strftime("%Y-%m")
+
+
+def next_month_start(now: datetime | None = None) -> datetime:
+    now = now or datetime.utcnow()
+    first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return (first + timedelta(days=32)).replace(day=1)
 
 
 def period_key(kind: str, now: datetime | None = None) -> str:
@@ -91,17 +151,73 @@ def topup_seconds(VoiceTopup, user_id: int) -> float:
     return float(row.seconds or 0) if row else 0.0
 
 
-def studio_remaining(VoiceMinutes, VoiceTopup, user_id: int, now=None) -> dict:
-    allowance = studio_minutes_per_week() * 60
+def _counter(VoiceMinutes, user_id, kind, period) -> float:
+    row = VoiceMinutes.query.filter_by(user_id=user_id, kind=kind, period=period).first()
+    return float(row.seconds or 0) if row else 0.0
+
+
+def _plan(plan):
+    """Who pays for this person's minutes. Without a plan (older callers and
+    tests) it means Premium with nothing else."""
+    p = {"premium": True, "addon": None, "trial_started": None}
+    if plan:
+        p.update(plan)
+    return p
+
+
+def trial_info(trial_started, VoiceMinutes=None, user_id=None, now=None) -> dict:
+    now = now or datetime.utcnow()
+    total = trial_minutes() * 60
+    if not trial_started:
+        return {"started": False, "active": False, "minutes": trial_minutes(),
+                "days": trial_days(), "left_seconds": 0.0, "ends_at": None}
+    ends = trial_started + timedelta(days=trial_days())
+    used = _counter(VoiceMinutes, user_id, "b_trial", "all") if VoiceMinutes else 0.0
+    active = now < ends and used < total
+    return {"started": True, "active": active, "minutes": trial_minutes(),
+            "days": trial_days(), "left_seconds": max(0.0, total - used) if now < ends else 0.0,
+            "ends_at": ends.isoformat() + "Z"}
+
+
+def buckets(VoiceMinutes, VoiceTopup, user_id, plan=None, now=None) -> list:
+    """[(name, kind, period, seconds_left)] in the order minutes are used.
+    Top-ups have no counter: their balance goes down instead."""
+    p = _plan(plan)
+    out = []
+    if p["trial_started"]:
+        t = trial_info(p["trial_started"], VoiceMinutes, user_id, now)
+        if t["left_seconds"] > 0:
+            out.append(("trial", "b_trial", "all", t["left_seconds"]))
+    if p["premium"]:
+        left = studio_minutes_per_week() * 60 - _counter(VoiceMinutes, user_id, "b_week", week_key(now))
+        out.append(("weekly", "b_week", week_key(now), max(0.0, left)))
+    if p["addon"] in ADDONS:
+        left = addon_minutes(p["addon"]) * 60 - _counter(VoiceMinutes, user_id, "b_addon", month_key(now))
+        out.append(("addon", "b_addon", month_key(now), max(0.0, left)))
+    out.append(("topup", None, None, topup_seconds(VoiceTopup, user_id)))
+    return out
+
+
+def studio_remaining(VoiceMinutes, VoiceTopup, user_id: int, now=None, plan=None) -> dict:
+    p = _plan(plan)
+    bl = {name: left for name, _k, _p, left in buckets(VoiceMinutes, VoiceTopup, user_id, p, now)}
     used = used_seconds(VoiceMinutes, user_id, "studio", now)
-    weekly_left = max(0.0, allowance - used)
-    bought = topup_seconds(VoiceTopup, user_id)
+    trial = trial_info(p["trial_started"], VoiceMinutes, user_id, now)
+    addon = None
+    if p["addon"] in ADDONS:
+        addon = {"tier": p["addon"], "name": ADDONS[p["addon"]]["name"],
+                 "minutes": addon_minutes(p["addon"]),
+                 "left_minutes": round(bl.get("addon", 0) / 60, 1),
+                 "resets_at": next_month_start(now).isoformat() + "Z"}
     return {
-        "weekly_minutes": studio_minutes_per_week(),
+        "weekly_minutes": studio_minutes_per_week() if p["premium"] else 0,
         "used_minutes": round(used / 60, 1),
-        "weekly_left_minutes": round(weekly_left / 60, 1),
-        "topup_minutes": round(bought / 60, 1),
-        "left_seconds": weekly_left + bought,
+        "weekly_left_minutes": round(bl.get("weekly", 0) / 60, 1),
+        "topup_minutes": round(bl.get("topup", 0) / 60, 1),
+        "trial": {**trial, "left_minutes": round(trial["left_seconds"] / 60, 1)},
+        "addon": addon,
+        "left_seconds": sum(bl.values()),
+        "has_source": bool(p["premium"] or addon or trial["active"] or bl.get("topup", 0) > 0),
         "resets_at": next_week_start(now).isoformat() + "Z",
     }
 
@@ -119,21 +235,29 @@ def _row(db, Model, **keys):
 
 
 def record(db, VoiceMinutes, VoiceTopup, user_id: int, kind: str,
-           seconds: float, chars: int, now: datetime | None = None) -> None:
-    """Add what was just played. For studio voices, anything past the weekly
-    allowance comes out of bought top-up minutes."""
+           seconds: float, chars: int, now: datetime | None = None, plan=None) -> None:
+    """Add what was just played. For studio voices the time is taken from the
+    trial, then Premium's weekly minutes, then the add-on, then top-ups."""
     def apply():
         row = _row(db, VoiceMinutes, user_id=user_id, kind=kind, period=period_key(kind, now))
-        before = float(row.seconds or 0)
-        row.seconds = before + float(seconds)
+        row.seconds = float(row.seconds or 0) + float(seconds)
         row.characters = int(row.characters or 0) + int(chars)
         if kind == "studio":
-            allowance = studio_minutes_per_week() * 60
-            over = max(0.0, row.seconds - max(allowance, before))
-            if over > 0:
-                top = VoiceTopup.query.filter_by(user_id=user_id).first()
-                if top is not None:
-                    top.seconds = max(0.0, float(top.seconds or 0) - over)
+            remaining = float(seconds)
+            for name, bkind, period, left in buckets(VoiceMinutes, VoiceTopup, user_id, plan, now):
+                if remaining <= 0:
+                    break
+                take = min(left, remaining)
+                if take <= 0:
+                    continue
+                remaining -= take
+                if name == "topup":
+                    top = VoiceTopup.query.filter_by(user_id=user_id).first()
+                    if top is not None:
+                        top.seconds = max(0.0, float(top.seconds or 0) - take)
+                else:
+                    c = _row(db, VoiceMinutes, user_id=user_id, kind=bkind, period=period)
+                    c.seconds = float(c.seconds or 0) + take
         db.session.commit()
     try:
         apply()

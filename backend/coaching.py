@@ -919,6 +919,7 @@ class CoachingService:
             f"{goals_block}"
             f"{scheduling.SCHEDULING_GUIDANCE}"
             f"\n\n{clock}"
+            f"{scheduling.HISTORY_TIME_NOTE}"
             f"\nThe user's current happen tasks (⏰/scheduled = a planned "
             f"slot on their calendar):\n{snapshot}"
             f"{memory}"
@@ -937,8 +938,10 @@ class CoachingService:
                 role = turn.get("role")
                 content = turn.get("content")
                 if role in ("user", "assistant") and isinstance(content, str) and content.strip():
-                    messages.append({"role": role, "content": content[:MAX_MESSAGE_CHARS]})
-        messages.append({"role": "user", "content": message[:MAX_MESSAGE_CHARS]})
+                    messages.append({"role": role, "content": content[:MAX_MESSAGE_CHARS],
+                                     "ts": turn.get("ts")})
+        messages = scheduling.stamp_history(messages, message[:MAX_MESSAGE_CHARS],
+                                            self._now, self._tz)
         # The API requires the first message to be from the user.
         while messages and messages[0]["role"] != "user":
             messages = messages[1:]

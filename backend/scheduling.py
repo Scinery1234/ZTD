@@ -47,6 +47,110 @@ def local_now(tz_name=None):
     return datetime.utcnow(), None
 
 
+# Common sense about the hour. The model was given the time but still
+# treated 1:32am as part of a working day.
+TIME_SENSE = (
+    "Use common sense about the hour. Late at night (roughly 10pm to 5am) they "
+    "are most likely winding down, in bed, or can't sleep — not mid-workday: "
+    "don't ask how their work day is going or plan work for right now; ask how "
+    "they're doing, and if it fits, gently say the rest can wait until tomorrow. "
+    "Just after midnight, 'today' in their words often still means the day that "
+    "just ended — check if it matters."
+)
+
+
+def part_of_day(hour):
+    """'late at night', 'early morning', ... for an hour on the user's clock."""
+    if hour < 5:
+        return "late at night"
+    if hour < 9:
+        return "early morning"
+    if hour < 12:
+        return "morning"
+    if hour < 17:
+        return "afternoon"
+    if hour < 22:
+        return "evening"
+    return "late at night"
+
+
+# A gap this long between two messages in one conversation is a new sitting.
+SITTING_GAP = timedelta(hours=2)
+
+HISTORY_TIME_NOTE = (
+    "\nTIMING OF THIS CONVERSATION: the app puts a note like [sent yesterday "
+    "at 16:10] at the start of a user message when time has passed since the "
+    "one before. The user didn't type it; never write one yourself. When hours "
+    "or days have passed, this is a new sitting: don't carry on as if it's the "
+    "same moment, day, task or mood as before — notice the gap and the time "
+    "now, and check in briefly before picking up where you left off."
+)
+
+
+def _local_from_iso(ts, tz_name):
+    """A stored/browser ISO timestamp as a naive datetime on the user's clock."""
+    if not isinstance(ts, str) or not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:            # stored stamps are UTC without a zone
+        if pytz is None:
+            return dt
+        dt = pytz.utc.localize(dt)
+    if pytz is not None and tz_name:
+        try:
+            return dt.astimezone(pytz.timezone(tz_name)).replace(tzinfo=None)
+        except Exception:
+            pass
+    return dt.astimezone(pytz.utc).replace(tzinfo=None) if pytz else dt.replace(tzinfo=None)
+
+
+def _when(local_dt, now_local):
+    days = (now_local.date() - local_dt.date()).days
+    hm = local_dt.strftime("%H:%M")
+    if days <= 0:
+        return f"today at {hm}"
+    if days == 1:
+        return f"yesterday at {hm}"
+    return f"{local_dt.strftime('%a')} {local_dt.day} {local_dt.strftime('%b')} at {hm}"
+
+
+def _gap(delta):
+    hours = delta.total_seconds() / 3600
+    if hours < 24:
+        return f"{round(hours)} hours"
+    days = round(hours / 24)
+    return f"{days} day{'s' if days != 1 else ''}"
+
+
+def stamp_history(turns, message, now_local, tz_name):
+    """The conversation as API messages, with a [sent ...] note on any user
+    message that starts a new sitting (a new day, or SITTING_GAP since the one
+    before). Without it a chat from yesterday afternoon and a message at
+    1:32am read as one continuous session.
+
+    `turns` are {role, content, ts?} dicts already trimmed and validated; the
+    new `message` is being sent now.
+    """
+    out, prev = [], None
+    for t in turns:
+        content = t["content"]
+        when = _local_from_iso(t.get("ts"), tz_name)
+        if (t["role"] == "user" and when is not None and prev is not None
+                and (when - prev >= SITTING_GAP or when.date() != prev.date())):
+            content = f"[sent {_when(when, now_local)}] {content}"
+        if when is not None:
+            prev = when
+        out.append({"role": t["role"], "content": content})
+    if prev is not None and (now_local - prev >= SITTING_GAP or now_local.date() != prev.date()):
+        message = (f"[sent {_when(now_local, now_local)}, {_gap(now_local - prev)} "
+                   f"after the previous message] {message}")
+    out.append({"role": "user", "content": message})
+    return out
+
+
 def clock_line(now, tz_name=None):
     """The sentence that tells the model when "now" is.
 
@@ -62,7 +166,8 @@ def clock_line(now, tz_name=None):
         return (f"The current date and time for the user is {stamp} ({where}). "
                 "You always know this — never say you can't tell the date or time. "
                 "Resolve 'today', 'tonight', 'tomorrow', 'this afternoon' and "
-                "weekday names from it.")
+                "weekday names from it.\n"
+                f"It is {part_of_day(now.hour)} for them. {TIME_SENSE}")
     return (f"The current date and time is {stamp} UTC. The user's timezone is not "
             "known, so their local time may differ by up to a day: if the exact "
             "date or time matters for what they asked, ask what their local time is.")

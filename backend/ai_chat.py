@@ -598,7 +598,7 @@ class TaskChatService:
             "between hats/categories, reprioritise, combine, delete, and manage "
             "subtasks (checklists) — one task or many at once — through the "
             "provided tools.\n\n"
-            f"{clock}\n"
+            f"{clock}{scheduling.HISTORY_TIME_NOTE}\n"
             "The user's workspaces ('hats') are:\n"
             f"{hat_lines}\n"
             f"New tasks default to hat id {default_hat_id} unless the user clearly "
@@ -658,8 +658,10 @@ class TaskChatService:
                 role = turn.get("role")
                 content = turn.get("content")
                 if role in ("user", "assistant") and isinstance(content, str) and content.strip():
-                    messages.append({"role": role, "content": content[:MAX_MESSAGE_CHARS]})
-        messages.append({"role": "user", "content": message[:MAX_MESSAGE_CHARS]})
+                    messages.append({"role": role, "content": content[:MAX_MESSAGE_CHARS],
+                                     "ts": turn.get("ts")})
+        messages = scheduling.stamp_history(messages, message[:MAX_MESSAGE_CHARS],
+                                            self._now, self._tz)
         # The API requires the first message to be from the user.
         if messages[0]["role"] != "user":
             messages = messages[1:]

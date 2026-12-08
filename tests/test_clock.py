@@ -294,3 +294,50 @@ class RouteTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TimeSenseTests(unittest.TestCase):
+    def test_late_night_is_named_and_not_a_workday(self):
+        line = scheduling.clock_line(datetime(2026, 12, 8, 1, 32), 'Australia/Sydney')
+        self.assertIn('It is late at night for them', line)
+        self.assertIn("don't ask how their work day is going", line)
+
+    def test_afternoon(self):
+        line = scheduling.clock_line(datetime(2026, 12, 8, 14, 0), 'Australia/Sydney')
+        self.assertIn('It is afternoon for them', line)
+
+    def test_new_sitting_after_a_gap_is_marked(self):
+        # Yesterday 16:10 Sydney is 05:10 UTC; now is 01:32 the next day.
+        turns = [
+            {'role': 'user', 'content': 'Plan my afternoon', 'ts': '2026-12-07T05:10:00Z'},
+            {'role': 'assistant', 'content': 'Sure.', 'ts': '2026-12-07T05:10:30Z'},
+        ]
+        out = scheduling.stamp_history(turns, 'Can’t sleep', datetime(2026, 12, 8, 1, 32),
+                                       'Australia/Sydney')
+        self.assertEqual(out[0]['content'], 'Plan my afternoon')
+        self.assertEqual(out[1]['content'], 'Sure.')
+        self.assertEqual(out[2]['content'],
+                         '[sent today at 01:32, 9 hours after the previous message] Can’t sleep')
+        self.assertNotIn('ts', out[0])
+
+    def test_back_to_back_messages_are_not_marked(self):
+        turns = [{'role': 'user', 'content': 'hi', 'ts': '2026-12-07T14:30:00Z'}]
+        out = scheduling.stamp_history(turns, 'next', datetime(2026, 12, 8, 1, 32),
+                                       'Australia/Sydney')
+        self.assertEqual(out[-1]['content'], 'next')
+
+    def test_older_user_message_in_history_is_marked(self):
+        turns = [
+            {'role': 'user', 'content': 'a', 'ts': '2026-12-05T01:00:00Z'},
+            {'role': 'assistant', 'content': 'b', 'ts': '2026-12-05T01:00:10Z'},
+            {'role': 'user', 'content': 'c', 'ts': '2026-12-07T05:10:00Z'},
+        ]
+        out = scheduling.stamp_history(turns, 'd', datetime(2026, 12, 7, 16, 11),
+                                       'Australia/Sydney')
+        self.assertEqual(out[2]['content'], '[sent today at 16:10] c')
+        self.assertEqual(out[3]['content'], 'd')
+
+    def test_missing_timestamps_are_left_alone(self):
+        turns = [{'role': 'user', 'content': 'a'}, {'role': 'assistant', 'content': 'b'}]
+        out = scheduling.stamp_history(turns, 'c', datetime(2026, 12, 8, 1, 32), None)
+        self.assertEqual([m['content'] for m in out], ['a', 'b', 'c'])

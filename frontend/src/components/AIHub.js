@@ -170,7 +170,7 @@ function renderBold(text) {
 function toHistory(messages) {
   return messages
     .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
-    .map((m) => ({ role: m.role, content: m.content }));
+    .map((m) => ({ role: m.role, content: m.content, ...(m.ts ? { ts: m.ts } : {}) }));
 }
 
 function isConsentValid() {

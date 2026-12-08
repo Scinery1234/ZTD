@@ -1009,3 +1009,47 @@
   background: color-mix(in srgb, var(--accent) 18%, transparent); color: inherit;
 }
 .aih-voice__buy:hover { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+
+/* ── Daily routines (Plan my day / Evening reflection) ─────────────────── */
+.aih-routines {
+  display: flex;
+  gap: 8px;
+  padding: 8px 14px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.aih-routine {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.aih-routine:hover:not(:disabled) { color: #fff; border-color: rgba(249, 115, 22, 0.5); }
+.aih-routine--now {
+  border-color: rgba(249, 115, 22, 0.55);
+  background: rgba(249, 115, 22, 0.14);
+  color: #fff;
+}
+.aih-routine:disabled { opacity: 0.5; cursor: default; }
+.aih-routines + .aih-modules { border-top: none; }
+[data-theme="light"] .aih-routines { border-top-color: rgba(0, 0, 0, 0.07); }
+[data-theme="light"] .aih-routine {
+  background: rgba(0, 0, 0, 0.03);
+  border-color: rgba(0, 0, 0, 0.12);
+  color: rgba(28, 18, 9, 0.75);
+}
+[data-theme="light"] .aih-routine--now {
+  background: rgba(249, 115, 22, 0.12);
+  border-color: rgba(249, 115, 22, 0.5);
+  color: #1c1209;
+}
+[data-theme="light"] .aih-routine:hover:not(:disabled) { color: #1c1209; }

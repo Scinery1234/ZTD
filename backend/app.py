@@ -22,6 +22,7 @@ from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
 from dotenv import load_dotenv
 try:
     from emails import verify_html, VERIFY_SUBJECT, welcome_html, WELCOME_SUBJECT
+    from emails import routine_html, routine_subject
 except ImportError:
     # When run as `python -m flask --app backend.app`, backend/ isn't on sys.path
     import importlib.util as _ilu, os as _os
@@ -31,6 +32,7 @@ except ImportError:
     _mod = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_mod)
     verify_html = _mod.verify_html; VERIFY_SUBJECT = _mod.VERIFY_SUBJECT
     welcome_html = _mod.welcome_html; WELCOME_SUBJECT = _mod.WELCOME_SUBJECT
+    routine_html = _mod.routine_html; routine_subject = _mod.routine_subject
 
 load_dotenv()
 
@@ -442,6 +444,32 @@ class VoiceTopupPurchase(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     minutes = db.Column(db.Integer, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class RoutineReminder(db.Model):
+    """Optional morning / evening reminder emails, at the user's chosen local
+    times. last_morning / last_evening hold the local date of the last send,
+    so each one goes out at most once a day even with several workers."""
+    __tablename__ = 'routine_reminder'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, unique=True)
+    morning_on = db.Column(db.Boolean, default=False, nullable=False)
+    morning_time = db.Column(db.String(5), default='08:00')
+    evening_on = db.Column(db.Boolean, default=False, nullable=False)
+    evening_time = db.Column(db.String(5), default='20:30')
+    tz = db.Column(db.String(64), nullable=True)
+    last_morning = db.Column(db.String(10), nullable=True)
+    last_evening = db.Column(db.String(10), nullable=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'morning_on': bool(self.morning_on),
+            'morning_time': self.morning_time or '08:00',
+            'evening_on': bool(self.evening_on),
+            'evening_time': self.evening_time or '20:30',
+            'timezone': self.tz,
+        }
 
 
 class TimeBlock(db.Model):
@@ -1155,7 +1183,7 @@ def delete_account():
     # child rows never outlive their parent.
     for model in (GoalMilestone, Goal, CoachMemory, TimeboxDismissed,
                   ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarConnection,
-                  VoiceUsage, VoiceMinutes, VoiceTopup):
+                  VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder):
         model.query.filter_by(user_id=user_id).delete(synchronize_session=False)
 
     db.session.delete(user)
@@ -2419,7 +2447,8 @@ def ai_coach():
         incognito = data.get('incognito') is True
         result = service.run(user, coach_id, message, history, hat_id,
                              tz_name=data.get('timezone'), incognito=incognito,
-                             voice=data.get('voice') is True)
+                             voice=data.get('voice') is True,
+                             routine=data.get('routine') if isinstance(data.get('routine'), str) else None)
         # Incognito turns aren't saved, so they never resume and never appear
         # in another coach's view of the user's conversations.
         if not incognito:
@@ -3073,6 +3102,194 @@ def migrate_db():
                     conn.commit()
             except Exception:
                 pass  # column already exists
+
+
+# === Daily routine reminders ===
+
+try:
+    import routines
+except ImportError:  # imported as backend.app (tests, wsgi)
+    from backend import routines
+
+_UNSUB_SALT = 'routine-unsubscribe'
+
+
+def _routine_unsub_token(user_id):
+    return URLSafeTimedSerializer(app.config['JWT_SECRET_KEY']).dumps(
+        {'u': user_id}, salt=_UNSUB_SALT)
+
+
+def _routine_settings(user_id, create=False):
+    row = RoutineReminder.query.filter_by(user_id=user_id).first()
+    if row is None and create:
+        row = RoutineReminder(user_id=user_id)
+        db.session.add(row)
+    return row
+
+
+@app.route('/api/routine', methods=['GET'])
+@jwt_required()
+def get_routine():
+    user_id = int(get_jwt_identity())
+    user = User.query.get(user_id)
+    row = _routine_settings(user_id)
+    # An unsaved row reports the defaults: both off, 08:00 and 20:30.
+    data = (row or RoutineReminder()).to_dict()
+    data['email_verified'] = bool(user and user.email_verified)
+    data['email_configured'] = bool(os.getenv('RESEND_API_KEY', '').strip())
+    return jsonify(data)
+
+
+@app.route('/api/routine', methods=['PUT'])
+@jwt_required()
+def put_routine():
+    user_id = int(get_jwt_identity())
+    user = User.query.get(user_id)
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    data = request.json or {}
+    row = _routine_settings(user_id, create=True)
+    for kind in routines.KINDS:
+        if f'{kind}_on' in data:
+            row.__setattr__(f'{kind}_on', data[f'{kind}_on'] is True)
+        if f'{kind}_time' in data:
+            t = routines.valid_time(data[f'{kind}_time'])
+            if not t:
+                return jsonify({'error': 'Times must look like 08:00 (24-hour).'}), 400
+            if t != getattr(row, f'{kind}_time'):
+                # A new time today should still fire today.
+                setattr(row, f'last_{kind}', None)
+            setattr(row, f'{kind}_time', t)
+    tz = routines.valid_tz(data.get('timezone'))
+    if tz:
+        row.tz = tz
+    row.updated_at = datetime.utcnow()
+    db.session.commit()
+    out = row.to_dict()
+    out['email_verified'] = bool(user.email_verified)
+    out['email_configured'] = bool(os.getenv('RESEND_API_KEY', '').strip())
+    return jsonify(out)
+
+
+@app.route('/api/routine/unsubscribe', methods=['GET', 'POST'])
+def routine_unsubscribe():
+    """One-click "turn reminders off" from the email footer. No login: the
+    signed token is the proof, and the only thing it can do is switch off."""
+    token = request.args.get('token') or ''
+    try:
+        data = URLSafeTimedSerializer(app.config['JWT_SECRET_KEY']).loads(
+            token, salt=_UNSUB_SALT, max_age=60 * 60 * 24 * 365)
+        user_id = int(data['u'])
+    except Exception:
+        return Response('<p style="font-family:sans-serif">This link is not valid. '
+                        'You can turn reminders off in happen under Account.</p>',
+                        status=400, mimetype='text/html')
+    row = _routine_settings(user_id)
+    if row:
+        row.morning_on = False
+        row.evening_on = False
+        db.session.commit()
+    return Response(
+        '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:420px;margin:15vh auto;'
+        'padding:0 16px;text-align:center"><h1 style="font-size:22px">Reminders are off</h1>'
+        '<p style="color:#555">You won’t get morning or evening reminder emails from happen. '
+        'You can turn them back on any time under Account.</p>'
+        f'<p><a href="{_frontend_url()}/app" style="color:#f97316">Open happen</a></p></div>',
+        mimetype='text/html')
+
+
+def _reminder_backend_url():
+    """This API's public address when there's no request to read it from (the
+    reminder loop). Railway sets RAILWAY_PUBLIC_DOMAIN automatically."""
+    if os.getenv('BACKEND_URL'):
+        return os.getenv('BACKEND_URL').rstrip('/')
+    base = _request_base_url()
+    if base:
+        return base
+    dom = os.getenv('RAILWAY_PUBLIC_DOMAIN', '').strip()
+    return f'https://{dom}' if dom else _frontend_url()
+
+
+def _today_count(user_id, local_date):
+    return Task.query.filter(
+        Task.user_id == user_id,
+        db.or_(Task.scheduled_date == local_date, Task.due == local_date,
+               Task.priority == 'today', Task.priority == 'urgent'),
+    ).count()
+
+
+def send_due_reminders(now_utc=None):
+    """Send every reminder that is due. Safe to run from several workers at
+    once: each send is claimed by a conditional UPDATE first, so only one
+    worker wins. Returns the number of emails attempted."""
+    if not os.getenv('RESEND_API_KEY', '').strip():
+        return 0
+    sent = 0
+    rows = RoutineReminder.query.filter(
+        db.or_(RoutineReminder.morning_on.is_(True), RoutineReminder.evening_on.is_(True))).all()
+    for row in rows:
+        for kind, local_date in routines.due_kinds(row, now_utc):
+            col = getattr(RoutineReminder, f'last_{kind}')
+            claimed = (RoutineReminder.query
+                       .filter(RoutineReminder.id == row.id,
+                               db.or_(col.is_(None), col != local_date))
+                       .update({col: local_date}, synchronize_session=False))
+            db.session.commit()
+            if claimed != 1:
+                continue
+            user = User.query.get(row.user_id)
+            if not user or not user.email_verified:
+                continue
+            front = _frontend_url()
+            unsub = f"{_reminder_backend_url()}/api/routine/unsubscribe?token={_routine_unsub_token(user.id)}"
+            html = routine_html(kind, user.name, f'{front}/app?routine={kind}', unsub, front,
+                                _today_count(user.id, local_date) if kind == 'morning' else 0)
+            _send_email(user.email, routine_subject(kind), html)
+            sent += 1
+    return sent
+
+
+@app.route('/api/admin/send-reminders', methods=['POST'])
+def admin_send_reminders():
+    """Run the reminder check now (for an external cron, or to test).
+    Requires ADMIN_SECRET_KEY as ?key=..."""
+    admin_key = os.getenv('ADMIN_SECRET_KEY')
+    if not admin_key or request.args.get('key') != admin_key:
+        return jsonify({'error': 'Forbidden'}), 403
+    return jsonify({'sent': send_due_reminders()})
+
+
+_reminder_thread = None
+
+
+def start_reminder_loop(interval_seconds=300):
+    """Check for due reminders every few minutes in a background thread.
+    Called once per gunicorn worker; the claim in send_due_reminders keeps
+    two workers from sending the same email. ROUTINE_REMINDERS=off disables."""
+    global _reminder_thread
+    if _reminder_thread is not None or os.getenv('ROUTINE_REMINDERS', '').lower() == 'off':
+        return
+    import threading
+    import time
+
+    def loop():
+        time.sleep(30)
+        while True:
+            try:
+                with app.app_context():
+                    send_due_reminders()
+            except Exception as exc:          # never let the loop die
+                app.logger.error('[reminders] check failed: %s', exc)
+                try:
+                    with app.app_context():
+                        db.session.rollback()
+                except Exception:
+                    pass
+            time.sleep(interval_seconds)
+
+    _reminder_thread = threading.Thread(target=loop, name='routine-reminders', daemon=True)
+    _reminder_thread.start()
 
 
 _FRONTEND_BUILD = os.path.join(BASE_DIR, '..', 'frontend', 'build')

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { isNative } from '../native';
@@ -198,6 +198,79 @@ function PasswordForm() {
   );
 }
 
+// Optional morning / evening reminder emails, at times the user picks.
+function RemindersForm() {
+  const [r, setR] = useState(null);
+  const [saved, setSaved] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    api.getRoutine()
+      .then((d) => { if (alive) { setR(d); setSaved(d); } })
+      .catch(() => { if (alive) setStatus({ ok: false, text: 'Couldn’t load your reminder settings.' }); });
+    return () => { alive = false; };
+  }, []);
+
+  if (!r) return <Status state={status} />;
+  const changed = ['morning_on', 'morning_time', 'evening_on', 'evening_time'].some((k) => r[k] !== saved[k]);
+  const set = (k, v) => { setR((cur) => ({ ...cur, [k]: v })); setStatus(null); };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setStatus(null);
+    try {
+      const d = await api.saveRoutine({
+        morning_on: r.morning_on, morning_time: r.morning_time,
+        evening_on: r.evening_on, evening_time: r.evening_time,
+      });
+      setR(d); setSaved(d);
+      setStatus({ ok: true, text: (d.morning_on || d.evening_on) ? 'Reminders saved.' : 'Reminders are off.' });
+    } catch (err) {
+      setStatus({ ok: false, text: err.message || 'Couldn’t save.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const row = (kind, label, help) => (
+    <div className="acct-remind">
+      <label className="acct-check">
+        <input type="checkbox" checked={!!r[`${kind}_on`]} onChange={(e) => set(`${kind}_on`, e.target.checked)} />
+        <span><strong>{label}</strong><span className="acct-hint acct-hint--block">{help}</span></span>
+      </label>
+      <input
+        type="time"
+        className="acct-input acct-input--time"
+        value={r[`${kind}_time`]}
+        onChange={(e) => set(`${kind}_time`, e.target.value)}
+        disabled={!r[`${kind}_on`]}
+        aria-label={`${label} time`}
+        required
+      />
+    </div>
+  );
+
+  return (
+    <form className="acct-form" onSubmit={submit}>
+      {row('morning', '☀️ Morning: plan my day', 'A nudge to make a realistic plan for today.')}
+      {row('evening', '🌙 Evening: wind down', 'A nudge for a short CBT reflection before bed.')}
+      {!r.email_verified && (r.morning_on || r.evening_on) && (
+        <p className="acct-status acct-status--err">Verify your email first. Reminders only go to a verified address.</p>
+      )}
+      <div className="acct-row">
+        <button className="acct-btn" disabled={!changed || busy}>{busy ? 'Saving…' : 'Save reminders'}</button>
+      </div>
+      <p className="acct-hint acct-hint--block">
+        Sent by email in your own time zone. Every email has a link to turn them off.
+      </p>
+      <Status state={status} />
+    </form>
+  );
+}
+
 const TIER_NAMES = { free: 'Free', pro: 'Pro', premium: 'Premium' };
 
 export default function AccountPage({ onBack, onShowPricing }) {
@@ -224,6 +297,10 @@ export default function AccountPage({ onBack, onShowPricing }) {
 
         <Section title="Password">
           <PasswordForm />
+        </Section>
+
+        <Section title="Daily reminders">
+          <RemindersForm />
         </Section>
 
         {!isNative() && (

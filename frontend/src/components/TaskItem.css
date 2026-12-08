@@ -784,6 +784,29 @@
   background: rgba(249, 115, 22, 0.12);
 }
 
+/* "I'm stuck" — opens the Action Coach about this task */
+.btn-stuck {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: none;
+  border: none;
+  font-size: 13px;
+  cursor: pointer;
+  opacity: 0.55;
+  padding: 3px 6px;
+  border-radius: 5px;
+  color: inherit;
+  transition: opacity 0.15s, background 0.15s;
+  line-height: 1;
+}
+.btn-stuck__label { font-size: 11px; font-weight: 600; }
+.btn-stuck:hover { opacity: 1; background: rgba(217, 119, 6, 0.14); }
+@media (max-width: 640px) {
+  .btn-stuck { opacity: 0.9; }
+  .btn-stuck__label { display: none; }
+}
+
 /* ---- Light mode ---- */
 [data-theme="light"] .task-item {
   background: rgba(255, 255, 255, 0.82);

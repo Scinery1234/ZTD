@@ -26,6 +26,9 @@ const NATURAL_VOICE_KEY = 'mh_ai_natural_voice';   // chosen ElevenLabs voice id
 // Audio already fetched this session, by text, so replaying a reply costs
 // nothing. Small and in-memory: object URLs are freed as entries drop out.
 const CLIP_CACHE_MAX = 20;
+// Dictation stops after this long with no speech — long enough to pause and
+// think mid-sentence without being cut off.
+const LISTEN_SILENCE_MS = 8000;
 const clipCache = new Map();
 function cacheClip(text, url) {
   clipCache.set(text, url);
@@ -142,6 +145,7 @@ export function useVoice() {
   const audioRef = useRef(null);     // the <audio> playing a natural-voice clip
   const playToken = useRef(0);       // bumps on every speak/stop; stale work bails
   const [listening, setListening] = useState(false);
+  const [interim, setInterim] = useState('');   // words heard but not yet final
   const recRef = useRef(null);
 
   // Voices can load asynchronously; refresh on the voiceschanged event.
@@ -372,35 +376,91 @@ export function useVoice() {
   // Speak only when the user has voice mode on (used for live replies).
   const speakIfEnabled = useCallback((text) => { if (enabled) speak(text); }, [enabled, speak]);
 
-  const startListening = useCallback((onFinal) => {
-    if (!SpeechRec) return;
-    try {
-      const rec = new SpeechRec();
-      rec.lang = 'en-US';
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      rec.onresult = (e) => {
-        const transcript = e.results?.[0]?.[0]?.transcript || '';
-        if (transcript) onFinal(transcript);
-      };
-      rec.onend = () => setListening(false);
-      rec.onerror = () => setListening(false);
-      recRef.current = rec;
-      setListening(true);
-      rec.start();
-    } catch { setListening(false); }
-  }, []);
+  // Dictation. Browsers stop recognising at the first short pause unless
+  // asked to keep going, which cut people off mid-thought. So: run in
+  // continuous mode, restart when the browser ends a session on its own, and
+  // only stop after a real pause (LISTEN_SILENCE_MS with no speech), when the
+  // user taps stop, or when they send.
+  const listenRef = useRef(null);   // { wanted, timer, onFinal, lastFinal }
 
-  const stopListening = useCallback(() => {
+  const endListening = useCallback(() => {
+    const st = listenRef.current;
+    listenRef.current = null;
+    if (st) clearTimeout(st.timer);
     try { recRef.current?.stop(); } catch { /* ignore */ }
+    recRef.current = null;
+    setInterim('');
     setListening(false);
   }, []);
+
+  const startListening = useCallback((onFinal) => {
+    if (!SpeechRec) return;
+    const st = { wanted: true, timer: null, onFinal, lastFinal: '' };
+    listenRef.current = st;
+    const armSilence = () => {
+      clearTimeout(st.timer);
+      st.timer = setTimeout(() => { if (listenRef.current === st) endListening(); }, LISTEN_SILENCE_MS);
+    };
+    const begin = () => {
+      if (listenRef.current !== st) return;
+      let rec;
+      try {
+        rec = new SpeechRec();
+        rec.lang = navigator.language || 'en-US';
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+      } catch { endListening(); return; }
+      rec.onresult = (e) => {
+        let live = '';
+        for (let i = e.resultIndex; i < e.results.length; i += 1) {
+          const r = e.results[i];
+          const text = (r?.[0]?.transcript || '').trim();
+          if (!text) continue;
+          if (r.isFinal) {
+            // Some Android builds repeat everything said so far in each
+            // final result; keep only what's new.
+            const fresh = st.lastFinal && text.startsWith(st.lastFinal)
+              ? text.slice(st.lastFinal.length).trim() : text;
+            st.lastFinal = text;
+            if (fresh) st.onFinal(fresh);
+          } else {
+            live += `${text} `;
+          }
+        }
+        setInterim(live.trim());
+        armSilence();
+      };
+      rec.onerror = (e) => {
+        // Permission refused or no mic: don't keep retrying.
+        if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(e?.error)) endListening();
+      };
+      rec.onend = () => {
+        // The browser ended this session (its own silence limit, a time cap,
+        // or after an error). Carry on unless we've stopped on purpose.
+        if (listenRef.current === st) {
+          st.lastFinal = '';
+          setInterim('');
+          setTimeout(begin, 150);
+        }
+      };
+      recRef.current = rec;
+      try { rec.start(); } catch { endListening(); }
+    };
+    setListening(true);
+    armSilence();
+    begin();
+  }, [endListening]);
+
+  const stopListening = endListening;
 
   // Silence speech and dictation when the component using this unmounts.
   useEffect(() => () => {
     playToken.current += 1;
     stopAudio();
     if (synth) synth.cancel();
+    if (listenRef.current) clearTimeout(listenRef.current.timer);
+    listenRef.current = null;
     try { recRef.current?.abort?.(); } catch { /* ignore */ }
   }, []);
 
@@ -434,6 +494,7 @@ export function useVoice() {
     speak,
     speakIfEnabled,
     listening,
+    interim,
     startListening,
     stopListening,
   };

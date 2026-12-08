@@ -760,6 +760,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
     sendingRef.current = true;
     if (isCoach && detectCrisis(text)) onCrisis();
     voice.stop(); // barge-in: silence any in-progress speech when the user sends
+    if (voice.listening) voice.stopListening();
 
     const history = toHistory(messages);
     setMessages((prev) => [...prev, { role: 'user', content: text, ts: nowIso() }]);
@@ -1039,7 +1040,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={onKeyDown}
           placeholder={voice.listening
-            ? 'Listening…'
+            ? (voice.interim ? `${voice.interim}…` : 'Listening… pause for a few seconds or tap ⏺ when you’re done')
             : (isCoach ? 'Type your response…' : 'Ask me to add, edit, or delete tasks…')}
           rows={1}
           disabled={busy || messages === null}

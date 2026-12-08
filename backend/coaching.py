@@ -301,7 +301,9 @@ _CBT_SYSTEM = (
     "differently?\n"
     "6 – Immediate Actions for Today: one or two concrete things for today. "
     "Offer to save them as tasks and call save_tasks once they agree.\n"
-    "7 – Weekly Goals: a goal or two for the week. Offer to save them too.\n"
+    "7 – Weekly Goals: a goal or two for the week. Offer to save each one as "
+    "a goal in happen (set_goal, target date a week from today, weekly "
+    "check-in) — or as tasks if they'd rather.\n"
     "8 – Review Goals: a quick check that the actions and goals are realistic.\n"
     "9 – Gratitude Practice: one thing they're grateful for.\n"
     "10 – Self-Love & Reflection: ask 'What do you love about yourself?' in "
@@ -786,9 +788,8 @@ class CoachingService:
             tools = tools + [_RECOMMEND_MODULE_TOOL]
         elif coach_id != "cbt":
             tools = tools + [_RECOMMEND_CBT_TOOL]
-        if coach_id == "guide":
-            if self.Goal is not None:
-                tools = tools + goals_mod.GOAL_TOOLS
+        if self.Goal is not None:
+            tools = tools + goals_mod.GOAL_TOOLS
         if self.CoachMemory is not None and not self._incognito:
             tools = tools + MEMORY_TOOLS
 
@@ -917,8 +918,10 @@ class CoachingService:
         if self._incognito:
             memory += INCOGNITO_NOTE
         goals_block = ""
-        if coach_id == "guide" and self.Goal is not None:
-            goals_block = goals_mod.goals_prompt_block(self.Goal, self.Hat, user.id)
+        if self.Goal is not None:
+            goals_block = goals_mod.goals_prompt_block(
+                self.Goal, self.Hat, user.id,
+                None if coach_id == "guide" else goals_mod.GOAL_ACCESS)
         threads = (thread_context_block(self.ChatThread, user.id, coach_id, self._tz)
                    if self.ChatThread is not None else "")
         return (
@@ -960,7 +963,7 @@ class CoachingService:
                   undo_ops, actions, coach_id="", modules=None,
                   goal_actions=None):
         try:
-            if self.Goal is not None and coach_id == "guide":
+            if self.Goal is not None:
                 handled = goals_mod.handle_goal_tool(
                     self.db, self.Goal, self.Hat, user, name, args,
                     goal_actions if goal_actions is not None else [],

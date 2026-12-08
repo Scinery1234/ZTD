@@ -796,10 +796,11 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
           ts: nowIso(),
           content: res.reply,
           actions: res.actions || [],
+          goalActions: res.goal_actions || [],
           undo_token: res.undo_available ? res.undo_token : null,
         }]);
         voice.speakIfEnabled(res.reply);
-        if ((res.actions || []).length > 0) onTasksChanged?.();
+        if ((res.actions || []).length > 0 || (res.goal_actions || []).length > 0) onTasksChanged?.();
       }
     } catch (err) {
       const msg = err.data?.unavailable

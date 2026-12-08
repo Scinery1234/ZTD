@@ -45,6 +45,15 @@ except ImportError:  # loaded standalone (no backend/ on sys.path)
     handle_memory_tool = _mod.handle_memory_tool
 
 try:
+    import goals as goals_mod
+except ImportError:  # loaded standalone (no backend/ on sys.path)
+    import importlib.util as _ilu_g
+    _spec_g = _ilu_g.spec_from_file_location(
+        'goals', os.path.join(os.path.dirname(__file__), 'goals.py'))
+    goals_mod = _ilu_g.module_from_spec(_spec_g)
+    _spec_g.loader.exec_module(goals_mod)
+
+try:
     import scheduling
 except ImportError:  # loaded standalone (no backend/ on sys.path)
     import importlib.util as _ilu2
@@ -425,7 +434,7 @@ class TaskChatService:
     """Runs the chat loop and executes task mutations for one request."""
 
     def __init__(self, db, Task, Hat, ChatUndo, check_task_limit, CoachMemory=None,
-                 ChatThread=None):
+                 ChatThread=None, Goal=None, GoalMilestone=None):
         self.db = db
         self.Task = Task
         self.Hat = Hat
@@ -433,6 +442,8 @@ class TaskChatService:
         self.check_task_limit = check_task_limit
         self.CoachMemory = CoachMemory   # persistent cross-conversation memory
         self.ChatThread = ChatThread     # cross-conversation awareness
+        self.Goal = Goal                 # goals: set/update from chat too
+        self.GoalMilestone = GoalMilestone
         self.client = anthropic.Anthropic(api_key=api_key()) if anthropic is not None else None
         # (description, hat_id) pairs created during the current run — guards
         # against the model re-issuing an identical add later in the tool loop.
@@ -465,8 +476,11 @@ class TaskChatService:
         actions = []       # human-facing summary of what changed (for the UI)
 
         reply_text = ""
+        goal_actions = []  # goal changes this turn (for the UI receipt)
         tools = (TOOLS + MEMORY_TOOLS
                  if self.CoachMemory is not None and not self._incognito else TOOLS)
+        if self.Goal is not None:
+            tools = tools + goals_mod.GOAL_TOOLS
         for _ in range(MAX_TOOL_ITERATIONS):
             response = self.client.messages.create(
                 model=MODEL,
@@ -490,7 +504,7 @@ class TaskChatService:
             tool_results = []
             for block in tool_uses:
                 result = self._dispatch(user, default_hat_id, block.name, block.input,
-                                        undo_ops, actions)
+                                        undo_ops, actions, goal_actions)
                 tool_results.append({
                     "type": "tool_result",
                     "tool_use_id": block.id,
@@ -504,11 +518,12 @@ class TaskChatService:
             undo_token = self._save_undo(user.id, undo_ops, actions)
 
         if not reply_text:
-            reply_text = "Done." if actions else "I didn't make any changes."
+            reply_text = "Done." if (actions or goal_actions) else "I didn't make any changes."
 
         return {
             "reply": reply_text,
             "actions": actions,
+            "goal_actions": goal_actions,
             "undo_token": undo_token,
             "undo_available": undo_token is not None,
         }
@@ -592,6 +607,8 @@ class TaskChatService:
             memory += INCOGNITO_NOTE
         threads = (thread_context_block(self.ChatThread, user.id, "assistant", self._tz)
                    if self.ChatThread is not None else "")
+        goals = (goals_mod.goals_prompt_block(self.Goal, self.Hat, user.id, goals_mod.GOAL_ACCESS)
+                 if self.Goal is not None else "")
         return (
             "You are the task assistant for happen, a planner app. You are a full "
             "task manager: you can add, edit, reschedule, change due dates, move "
@@ -616,7 +633,9 @@ class TaskChatService:
             "- combine_tasks — merge related or duplicate tasks into one; the "
             "others become subtasks of the kept task and are then removed.\n"
             "- delete_tasks — remove tasks for good.\n"
-            "- list_tasks — read the current tasks (with ids and subtasks).\n\n"
+            "- list_tasks — read the current tasks (with ids and subtasks).\n"
+            "- set_goal, update_milestones, update_goal, checkin_goal — set and "
+            "manage the user's goals (see GOALS below).\n\n"
             "Guidelines:\n"
             "- When the request refers to existing tasks ('my groceries', "
             "'everything urgent'), call list_tasks first to resolve real ids, then "
@@ -646,6 +665,7 @@ class TaskChatService:
             f"{scheduling.SCHEDULING_GUIDANCE}"
             f"{memory}"
             f"{threads}"
+            f"{goals}"
             f"{FEELINGS_NOTE}"
             + ("\n\nVOICE: your replies are read aloud — keep them to one or two "
                "short sentences, no lists." if getattr(self, '_voice', False) else "")
@@ -667,8 +687,16 @@ class TaskChatService:
             messages = messages[1:]
         return messages
 
-    def _dispatch(self, user, default_hat_id, name, args, undo_ops, actions):
+    def _dispatch(self, user, default_hat_id, name, args, undo_ops, actions,
+                  goal_actions=None):
         try:
+            if self.Goal is not None:
+                handled = goals_mod.handle_goal_tool(
+                    self.db, self.Goal, self.Hat, user, name, args,
+                    goal_actions if goal_actions is not None else [],
+                    Milestone=self.GoalMilestone)
+                if handled is not None:
+                    return handled
             if name == "list_tasks":
                 return self._list_tasks(user.id, args)
             if name == "add_tasks":

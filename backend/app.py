@@ -2339,7 +2339,8 @@ def _chat_service():
     if not chat_available():
         return None
     return TaskChatService(db, Task, Hat, ChatUndo, check_task_limit,
-                           CoachMemory=CoachMemory, ChatThread=ChatThread)
+                           CoachMemory=CoachMemory, ChatThread=ChatThread,
+                           Goal=Goal, GoalMilestone=GoalMilestone)
 
 
 @app.route('/api/chat', methods=['POST'])

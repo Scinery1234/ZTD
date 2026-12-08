@@ -134,8 +134,24 @@ GOAL_GUIDANCE = (
 )
 
 
-def goals_prompt_block(Goal, Hat, user_id):
-    """Formatted view of the user's goals for the guide's system prompt."""
+# For every space except the guide: they can set and update goals too, but
+# goal-setting isn't their job, so they act when asked rather than steer to it.
+GOAL_ACCESS = (
+    "\n\nGOALS: The user's goals live in happen (Goal → milestones → tasks). "
+    "You can set one (set_goal, with milestones), add or tick milestones "
+    "(update_milestones), change, achieve or archive one (update_goal), and "
+    "record a check-in (checkin_goal). Do it when the user asks, or offer when "
+    "they name something they're working toward and act on a yes. Never tell "
+    "them you can't set goals. Don't steer a conversation that's about "
+    "something else into goal-setting; where your own rules say goal work "
+    f"doesn't fit right now, they come first. At most {MAX_ACTIVE_GOALS_PER_HAT} "
+    "active goals per hat."
+)
+
+
+def goals_prompt_block(Goal, Hat, user_id, guidance=None):
+    """Formatted view of the user's goals for a system prompt. The guide gets
+    GOAL_GUIDANCE (it leads goal work); everyone else passes GOAL_ACCESS."""
     goals = (Goal.query.filter_by(user_id=user_id)
              .filter(Goal.status == "active")
              .order_by(Goal.hat_id, Goal.id).all())
@@ -165,10 +181,10 @@ def goals_prompt_block(Goal, Hat, user_id):
                 mark = "✓" if m.done else "○"
                 lines.append(f"      {mark} [milestone #{m.id}] {m.title}")
         listing = "\n".join(lines)
-    return f"{GOAL_GUIDANCE}\n\nThe user's active goals:\n{listing}"
+    return f"{GOAL_GUIDANCE if guidance is None else guidance}\n\nThe user's active goals:\n{listing}"
 
 
-# ── Tool schemas (guide coach only) ──────────────────────────────────────────
+# ── Tool schemas (every coach and the task assistant) ──────────────────────────────────────────
 
 GOAL_TOOLS = [
     {
@@ -280,7 +296,7 @@ def _valid_hat_id(Hat, user_id, hat_id):
 
 def handle_goal_tool(db, Goal, Hat, user, name, args, goal_actions,
                      Milestone=None):
-    """Execute a goal tool for the guide. Returns a result dict, or None if
+    """Execute a goal tool. Returns a result dict, or None if
     the tool name isn't a goal tool."""
     if name not in GOAL_TOOL_NAMES:
         return None

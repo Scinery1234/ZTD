@@ -26,6 +26,7 @@ from backend.app import (  # noqa: E402
 
 limiter.enabled = False
 from backend.coaching import CoachingService  # noqa: E402
+from backend.ai_chat import TaskChatService  # noqa: E402
 from backend.goals import (  # noqa: E402
     MAX_ACTIVE_GOALS_PER_HAT, MAX_MILESTONES_PER_GOAL,
 )
@@ -289,16 +290,51 @@ class GuideGoalToolTests(GoalsBase):
         s.client = FakeClient(script)
         return s
 
-    def test_guide_gets_goal_tools_other_coaches_do_not(self):
-        s = self.svc([final_response('Hi.')])
-        s.run(self.user, 'guide', 'hello', [])
-        names = {t['name'] for t in s.client.messages.calls[0]['tools']}
-        self.assertTrue({'set_goal', 'update_goal', 'checkin_goal'} <= names)
+    def test_every_coach_gets_goal_tools(self):
+        for coach_id in ('guide', 'cbt', 'action', 'recovery'):
+            s = self.svc([final_response('Hi.')])
+            s.run(self.user, coach_id, 'hello', [])
+            names = {t['name'] for t in s.client.messages.calls[0]['tools']}
+            self.assertTrue({'set_goal', 'update_goal', 'checkin_goal',
+                             'update_milestones'} <= names, coach_id)
 
-        s2 = self.svc([final_response('Hi.')])
-        s2.run(self.user, 'cbt', 'hello', [])
-        names2 = {t['name'] for t in s2.client.messages.calls[0]['tools']}
-        self.assertFalse(names2 & {'set_goal', 'update_goal', 'checkin_goal'})
+    def test_specialist_coaches_get_light_goal_guidance(self):
+        s = self.svc([final_response('Hi.')])
+        s.run(self.user, 'cbt', 'hello', [])
+        system = s.client.messages.calls[0]['system']
+        self.assertIn("Never tell them you can't set goals", system)
+        self.assertNotIn('You are also the user\'s goal coach', system)
+        self.assertIn('set_goal, target date a week from today', system)
+
+    def test_cbt_coach_sets_a_weekly_goal(self):
+        s = self.svc([
+            tool_response(tool_block('set_goal', {
+                'title': 'Walk three times this week', 'hat_id': self.hat.id,
+                'checkin_every_days': 7})),
+            final_response('Saved as a goal.'),
+        ])
+        out = s.run(self.user, 'cbt', 'yes save it', [])
+        self.assertEqual(Goal.query.filter_by(user_id=self.user.id).one().title,
+                         'Walk three times this week')
+        self.assertEqual(out['goal_actions'],
+                         [{'action': 'goal_set', 'title': 'Walk three times this week'}])
+
+    def test_task_assistant_sets_a_goal(self):
+        s = TaskChatService(db, Task, Hat, ChatUndo, check_task_limit,
+                            Goal=Goal, GoalMilestone=GoalMilestone)
+        s.client = FakeClient([
+            tool_response(tool_block('set_goal', {
+                'title': 'Run a 5k', 'hat_id': self.hat.id,
+                'milestones': ['Run 2k', 'Run 5k']})),
+            final_response('Goal set.'),
+        ])
+        out = s.run(self.user, self.hat.id, 'set a goal to run a 5k', [])
+        system = s.client.messages.calls[0]['system']
+        self.assertIn("Never tell them you can't set goals", system)
+        self.assertIn('set_goal', {t['name'] for t in s.client.messages.calls[0]['tools']})
+        goal = Goal.query.filter_by(user_id=self.user.id).one()
+        self.assertEqual([m.title for m in goal.milestones], ['Run 2k', 'Run 5k'])
+        self.assertEqual(out['goal_actions'], [{'action': 'goal_set', 'title': 'Run a 5k'}])
 
     def test_guide_prompt_shows_goals_and_due_flag(self):
         g = Goal(user_id=self.user.id, hat_id=self.hat.id, title='Ship the app',

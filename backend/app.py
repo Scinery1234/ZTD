@@ -411,6 +411,39 @@ class VoiceUsage(db.Model):
     __table_args__ = (db.UniqueConstraint('user_id', 'month', name='uq_voice_usage_user_month'),)
 
 
+class VoiceMinutes(db.Model):
+    """Seconds of voice audio each person heard, per kind ("studio" =
+    ElevenLabs, weekly; "standard" = cheaper provider, daily), with the
+    characters behind it — the pair gives real cost per minute."""
+    __tablename__ = 'voice_minutes'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    kind = db.Column(db.String(10), nullable=False)
+    period = db.Column(db.String(10), nullable=False)      # 2026-W50 or 2026-12-08
+    seconds = db.Column(db.Float, default=0, nullable=False)
+    characters = db.Column(db.Integer, default=0, nullable=False)
+    __table_args__ = (db.UniqueConstraint('user_id', 'kind', 'period', name='uq_voice_minutes'),)
+
+
+class VoiceTopup(db.Model):
+    """Bought studio-voice time that hasn't been used yet. Never expires."""
+    __tablename__ = 'voice_topup'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, unique=True)
+    seconds = db.Column(db.Float, default=0, nullable=False)
+
+
+class VoiceTopupPurchase(db.Model):
+    """One row per paid top-up, keyed by the Stripe checkout id, so a resent
+    webhook can't credit the same payment twice."""
+    __tablename__ = 'voice_topup_purchase'
+    id = db.Column(db.Integer, primary_key=True)
+    ref = db.Column(db.String(120), nullable=False, unique=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    minutes = db.Column(db.Integer, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 class TimeBlock(db.Model):
     """Named time that isn't a task — a school run, a standup, a gym slot.
 
@@ -1122,7 +1155,7 @@ def delete_account():
     # child rows never outlive their parent.
     for model in (GoalMilestone, Goal, CoachMemory, TimeboxDismissed,
                   ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarConnection,
-                  VoiceUsage):
+                  VoiceUsage, VoiceMinutes, VoiceTopup):
         model.query.filter_by(user_id=user_id).delete(synchronize_session=False)
 
     db.session.delete(user)
@@ -1799,7 +1832,18 @@ def stripe_webhook():
 
     event_type = event['type']
 
-    if event_type == 'checkout.session.completed':
+    if event_type == 'checkout.session.completed' and \
+            (event['data']['object'].get('metadata') or {}).get('kind') == 'voice_topup':
+        session = event['data']['object']
+        meta = session.get('metadata') or {}
+        if session.get('payment_status') == 'paid' and meta.get('user_id'):
+            try:
+                minutes = int(meta.get('minutes') or voice_minutes.topup_minutes())
+            except ValueError:
+                minutes = voice_minutes.topup_minutes()
+            voice_minutes.add_topup(db, VoiceTopup, VoiceTopupPurchase,
+                                    int(meta['user_id']), minutes, session['id'])
+    elif event_type == 'checkout.session.completed':
         session = event['data']['object']
         user_id = session['metadata'].get('user_id')
         tier = session['metadata'].get('tier')
@@ -1900,7 +1944,9 @@ def health():
         'last_error_hint': natural_voice.last_error['hint'],
         'last_error_at': natural_voice.last_error['at'],
         'model': natural_voice.model_id(),
-        'monthly_char_limit': natural_voice.monthly_limit(),
+        'studio_minutes_per_week': voice_minutes.studio_minutes_per_week(),
+        'standard_minutes_per_day': voice_minutes.standard_minutes_per_day(),
+        'topup_ready': bool(voice_minutes.topup_price_id()) and bool(stripe.api_key),
         'ready': natural_voice.configured(),
     }
     return jsonify({'status': 'ok', 'ai': ai_info, 'email': _email_diagnostics(),
@@ -2278,7 +2324,8 @@ def ai_chat():
         # Strictly True, not truthy: the string "false" must not turn it on.
         incognito = data.get('incognito') is True
         result = service.run(user, hat_id, message, history,
-                             tz_name=data.get('timezone'), incognito=incognito)
+                             tz_name=data.get('timezone'), incognito=incognito,
+                             voice=data.get('voice') is True)
         # Incognito turns aren't saved, so they never resume and never appear
         # in another coach's view of the user's conversations.
         if not incognito:
@@ -2371,7 +2418,8 @@ def ai_coach():
         # Strictly True, not truthy: the string "false" must not turn it on.
         incognito = data.get('incognito') is True
         result = service.run(user, coach_id, message, history, hat_id,
-                             tz_name=data.get('timezone'), incognito=incognito)
+                             tz_name=data.get('timezone'), incognito=incognito,
+                             voice=data.get('voice') is True)
         # Incognito turns aren't saved, so they never resume and never appear
         # in another coach's view of the user's conversations.
         if not incognito:
@@ -2397,24 +2445,30 @@ def ai_coach():
 
 try:
     import natural_voice
+    import voice_minutes
 except ImportError:  # imported as backend.app (tests)
     from backend import natural_voice
+    from backend import voice_minutes
 
 
 def _voice_status(user):
     premium = bool(user and user.tier == 'premium')
-    limit = natural_voice.monthly_limit()
-    used = natural_voice.used_this_month(VoiceUsage, user.id) if user else 0
+    studio = voice_minutes.studio_remaining(VoiceMinutes, VoiceTopup, user.id) if user else None
+    left = studio['left_seconds'] if studio else 0
     return {
         'premium': premium,
         'configured': natural_voice.configured(),
         'available': (premium and natural_voice.configured()
-                      and limit - used >= natural_voice.MIN_REMAINING
+                      and left >= voice_minutes.MIN_SECONDS_TO_OFFER
                       and not natural_voice.account_paused()),
         'paused': natural_voice.account_paused(),
-        'allowance_used_up': limit - used < natural_voice.MIN_REMAINING,
-        'used': used,
-        'limit': limit,
+        'allowance_used_up': left < voice_minutes.MIN_SECONDS_TO_OFFER,
+        'studio': studio,
+        'topup': {
+            'available': bool(voice_minutes.topup_price_id()) and bool(stripe.api_key),
+            'minutes': voice_minutes.topup_minutes(),
+            'price_label': voice_minutes.topup_price_label(),
+        },
         'model': natural_voice.model_id(),
         'missing': [name for name, ok in (('ELEVENLABS_API_KEY', natural_voice.api_key()),
                                           ('ELEVENLABS_VOICES', natural_voice.voices())) if not ok],
@@ -2458,12 +2512,11 @@ def voice_speak():
         return jsonify({'error': 'Natural voice is paused right now',
                         'fallback': True, 'reason': natural_voice.last_error['code'],
                         'hint': natural_voice.last_error['hint'], 'paused': True}), 503
-    used = natural_voice.used_this_month(VoiceUsage, user.id)
-    limit = natural_voice.monthly_limit()
-    if used + len(text) > limit:
-        return jsonify({'error': "You've used this month's natural voice allowance",
-                        'fallback': True, 'used': used, 'limit': limit,
-                        'allowance_used_up': True}), 402
+    studio = voice_minutes.studio_remaining(VoiceMinutes, VoiceTopup, user.id)
+    if studio['left_seconds'] < max(voice_minutes.MIN_SECONDS_TO_OFFER,
+                                    voice_minutes.estimate_seconds(len(text)) * 0.5):
+        return jsonify({'error': "You've used this week's studio voice minutes",
+                        'fallback': True, 'allowance_used_up': True, 'studio': studio}), 402
 
     try:
         upstream = natural_voice.synthesize(text, voice=chosen_voice)
@@ -2487,22 +2540,83 @@ def voice_speak():
                         'reason': err['code'], 'hint': err['hint'],
                         'paused': err['code'] in natural_voice.ACCOUNT_WIDE}), 502
 
-    # Audio is on its way: count it now, then stream it straight through.
+    # Characters are what ElevenLabs bills, so record them now; minutes are
+    # what the person heard, so record those once the audio has gone out.
     natural_voice.add_usage(db, VoiceUsage, user.id, len(text))
+    user_id, chars = user.id, len(text)
 
     def generate():
+        sent = 0
         try:
             for chunk in upstream.iter_content(chunk_size=8192):
                 if chunk:
+                    sent += len(chunk)
                     yield chunk
         finally:
             upstream.close()
+            try:
+                voice_minutes.record(db, VoiceMinutes, VoiceTopup, user_id, 'studio',
+                                     voice_minutes.seconds_for_bytes(sent), chars)
+            except Exception:
+                app.logger.exception('Could not record voice minutes')
 
     # No buffering anywhere on the way: the app starts playing from the first
     # chunk, so holding them back would bring the delay straight back.
     return Response(stream_with_context(generate()), mimetype='audio/mpeg',
                     headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'},
                     direct_passthrough=True)
+
+
+@app.route('/api/voice/topup/checkout', methods=['POST'])
+@jwt_required()
+def voice_topup_checkout():
+    """Stripe checkout for a pack of extra studio-voice minutes."""
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    if user.tier != 'premium':
+        return jsonify({'error': 'Voice top-ups are for Premium members'}), 403
+    price_id = voice_minutes.topup_price_id()
+    if not stripe.api_key or not price_id:
+        return jsonify({'error': 'Voice top-ups are not set up yet'}), 503
+    try:
+        if not user.stripe_customer_id:
+            customer = stripe.Customer.create(email=user.email, name=user.name)
+            user.stripe_customer_id = customer.id
+            db.session.commit()
+        base = _frontend_url()
+        minutes = voice_minutes.topup_minutes()
+        session = stripe.checkout.Session.create(
+            customer=user.stripe_customer_id,
+            mode='payment',
+            line_items=[{'price': price_id, 'quantity': 1}],
+            success_url=f"{base}/app?voice_topup=success",
+            cancel_url=f"{base}/app?voice_topup=cancelled",
+            metadata={'user_id': str(user.id), 'kind': 'voice_topup', 'minutes': str(minutes)},
+        )
+        return jsonify({'url': session.url})
+    except stripe.error.StripeError as e:
+        app.logger.error('[voice-topup] %s', e)
+        return jsonify({'error': "Couldn't start checkout just now. Please try again."}), 502
+
+
+@app.route('/api/admin/voice-report', methods=['GET', 'POST'])
+@limiter.limit('20 per minute')
+def admin_voice_report():
+    """What the studio voice really costs: minutes heard, characters billed,
+    estimated ElevenLabs credits, and credits per hour of audio. Needs
+    ADMIN_SECRET_KEY (as ?key=... or JSON admin_key)."""
+    admin_key = os.getenv('ADMIN_SECRET_KEY')
+    if not admin_key:
+        return jsonify({'error': 'Admin access not configured'}), 403
+    given = request.args.get('key') or (request.get_json(silent=True) or {}).get('admin_key')
+    if given != admin_key:
+        return jsonify({'error': 'Invalid admin key'}), 403
+    try:
+        days = max(1, min(365, int(request.args.get('days') or 30)))
+    except ValueError:
+        days = 30
+    return jsonify(voice_minutes.report(VoiceMinutes, natural_voice.model_id(), days=days))
 
 
 # === Timebox pool dismissals (synced across devices) ===

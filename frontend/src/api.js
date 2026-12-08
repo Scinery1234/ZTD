@@ -206,6 +206,7 @@ export const api = {
 
   // Natural voice (ElevenLabs, premium)
   voiceStatus: () => apiFetch('/voice/status'),
+  voiceTopupCheckout: () => apiFetch('/voice/topup/checkout', { method: 'POST' }),
   // Like voiceSpeak, but hands back the open response so audio can start
   // playing while the rest is still arriving: { response } or { fallback, ... }.
   voiceSpeakStream: async (text, voice, signal) => {
@@ -287,6 +288,7 @@ export const api = {
         timezone: userTimezone(),
         // Only sent when on, so an old server never sees an unknown field.
         ...(opts.incognito ? { incognito: true } : {}),
+        ...(opts.voice ? { voice: true } : {}),
       }),
     }),
   chatUndo: (undo_token) =>
@@ -308,6 +310,7 @@ export const api = {
         timezone: userTimezone(),
         // Only sent when on, so an old server never sees an unknown field.
         ...(opts.incognito ? { incognito: true } : {}),
+        ...(opts.voice ? { voice: true } : {}),
       }),
     }),
 

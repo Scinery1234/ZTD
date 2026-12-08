@@ -15,7 +15,9 @@ os.close(_DB_FD)
 os.environ.setdefault('DATABASE_URL', f'sqlite:///{_DB_PATH}')
 os.environ.setdefault('JWT_SECRET_KEY', 'test-secret')
 
-from backend.app import app, db, limiter, User, VoiceUsage, natural_voice  # noqa: E402
+from backend.app import (app, db, limiter, User, VoiceUsage, VoiceMinutes, VoiceTopup,  # noqa: E402
+                         VoiceTopupPurchase, natural_voice, voice_minutes)
+import backend.app as appmod  # noqa: E402
 
 limiter.enabled = False
 
@@ -139,21 +141,6 @@ class NaturalVoiceTests(unittest.TestCase):
         self.assertTrue(res.get_json()['fallback'])
 
     # ── the allowance ──
-    def test_monthly_allowance_is_enforced(self):
-        self.premium()
-        res, _ = self.speak('a' * 60)
-        self.assertEqual(res.status_code, 200)
-        res, fake = self.speak('b' * 60)          # 120 > 100
-        self.assertEqual(res.status_code, 402)
-        body = res.get_json()
-        self.assertTrue(body['fallback'] and body['allowance_used_up'])
-        self.assertEqual(fake.calls, [])           # never reached ElevenLabs
-        status = self.client.get('/api/voice/status', headers=self.auth).get_json()
-        self.assertEqual(status['used'], 60)
-        self.assertEqual(status['limit'], 100)
-        self.assertFalse(status['available'])      # 40 left: less than a reply
-        self.assertTrue(status['allowance_used_up'])
-
     def test_allowance_resets_each_month(self):
         self.premium()
         from datetime import datetime
@@ -228,16 +215,6 @@ class NaturalVoiceTests(unittest.TestCase):
             self.assertEqual(h['voices_entries_skipped'], ['Broken entry'])
             self.assertEqual(h['voices'], ['Emma (Australian female)'])
 
-    def test_nearly_used_up_counts_as_used_up(self):
-        self.premium()
-        with mock.patch.dict(os.environ, {'VOICE_MONTHLY_CHAR_LIMIT': '50000'}):
-            natural_voice.add_usage(db, VoiceUsage, self.user.id, 49_700)
-            st = self.client.get('/api/voice/status', headers=self.auth).get_json()
-            self.assertFalse(st['available'])
-            self.assertTrue(st['allowance_used_up'])
-            natural_voice.add_usage(db, VoiceUsage, self.user.id, -1_000)
-            self.assertTrue(self.client.get('/api/voice/status', headers=self.auth).get_json()['available'])
-
     def test_elevenlabs_out_of_credits_pauses_the_natural_voice(self):
         self.premium()
         with mock.patch.dict(os.environ, {'VOICE_MONTHLY_CHAR_LIMIT': '100000'}):
@@ -256,6 +233,83 @@ class NaturalVoiceTests(unittest.TestCase):
             natural_voice.last_error.update(code='voice_not_found',
                                             at=__import__('datetime').datetime.utcnow().isoformat() + 'Z')
             self.assertFalse(natural_voice.account_paused())
+
+    # ── voice minutes ──
+    def test_minutes_are_measured_from_the_audio_sent(self):
+        self.premium()
+        audio = [b'x' * 8000] * 3          # 3 seconds at 64 kbit/s
+        res, _ = self.speak('Hello there', upstream=FakeUpstream(chunks=audio))
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(res.data), 24000)   # stream fully consumed
+        self.assertAlmostEqual(voice_minutes.used_seconds(VoiceMinutes, self.user.id, 'studio'), 3.0)
+        row = VoiceMinutes.query.filter_by(user_id=self.user.id, kind='studio').first()
+        self.assertEqual(row.characters, len('Hello there'))
+
+    def test_weekly_studio_hour_then_topups(self):
+        self.premium()
+        with mock.patch.dict(os.environ, {'STUDIO_MINUTES_PER_WEEK': '1'}):
+            voice_minutes.record(db, VoiceMinutes, VoiceTopup, self.user.id, 'studio', 50, 700)
+            st = self.client.get('/api/voice/status', headers=self.auth).get_json()
+            self.assertFalse(st['available'])                      # 10 s left < 40 s
+            self.assertTrue(st['allowance_used_up'])
+            res, fake = self.speak('Hi there')
+            self.assertEqual(res.status_code, 402)
+            self.assertEqual(fake.calls, [])
+            # Buying minutes brings it back, and overflow comes out of them.
+            voice_minutes.add_topup(db, VoiceTopup, VoiceTopupPurchase, self.user.id, 5, 'cs_test_1')
+            st = self.client.get('/api/voice/status', headers=self.auth).get_json()
+            self.assertTrue(st['available'])
+            self.assertEqual(st['studio']['topup_minutes'], 5.0)
+            voice_minutes.record(db, VoiceMinutes, VoiceTopup, self.user.id, 'studio', 70, 900)
+            self.assertAlmostEqual(voice_minutes.topup_seconds(VoiceTopup, self.user.id), 300 - 60)
+
+    def test_week_resets_on_monday(self):
+        from datetime import datetime
+        sun = datetime(2026, 12, 13, 23, 0)   # Sunday
+        mon = datetime(2026, 12, 14, 0, 30)   # Monday
+        voice_minutes.record(db, VoiceMinutes, VoiceTopup, self.user.id, 'studio', 600, 9000, now=sun)
+        self.assertEqual(voice_minutes.used_seconds(VoiceMinutes, self.user.id, 'studio', now=sun), 600)
+        self.assertEqual(voice_minutes.used_seconds(VoiceMinutes, self.user.id, 'studio', now=mon), 0)
+        self.assertEqual(voice_minutes.next_week_start(sun), datetime(2026, 12, 14))
+
+    def test_topup_checkout_and_webhook_credit_once(self):
+        self.premium()
+        with mock.patch.dict(os.environ, {'STRIPE_VOICE_TOPUP_PRICE_ID': 'price_voice', 'VOICE_TOPUP_MINUTES': '60'}), \
+                mock.patch.object(appmod.stripe, 'api_key', 'sk_test'):
+            u = db.session.get(User, self.user.id); u.stripe_customer_id = 'cus_1'; db.session.commit()
+            fake = mock.Mock(url='https://checkout.stripe.com/c/abc')
+            with mock.patch.object(appmod.stripe.checkout.Session, 'create', return_value=fake) as create:
+                res = self.client.post('/api/voice/topup/checkout', headers=self.auth)
+            self.assertEqual(res.get_json()['url'], 'https://checkout.stripe.com/c/abc')
+            kw = create.call_args.kwargs
+            self.assertEqual(kw['mode'], 'payment')
+            self.assertEqual(kw['metadata']['kind'], 'voice_topup')
+            event = {'type': 'checkout.session.completed', 'data': {'object': {
+                'id': 'cs_test_9', 'payment_status': 'paid',
+                'metadata': {'user_id': str(self.user.id), 'kind': 'voice_topup', 'minutes': '60'}}}}
+            with mock.patch.object(appmod.stripe.Webhook, 'construct_event', return_value=event):
+                for _ in range(2):   # Stripe can resend
+                    self.client.post('/api/stripe/webhook', data=b'{}', headers={'Stripe-Signature': 'x'})
+            self.assertEqual(voice_minutes.topup_seconds(VoiceTopup, self.user.id), 3600)
+            self.assertEqual(db.session.get(User, self.user.id).tier, 'premium')   # tier untouched
+
+    def test_topup_needs_premium_and_setup(self):
+        res = self.client.post('/api/voice/topup/checkout', headers=self.auth)
+        self.assertEqual(res.status_code, 403)
+        self.premium()
+        res = self.client.post('/api/voice/topup/checkout', headers=self.auth)
+        self.assertEqual(res.status_code, 503)
+
+    def test_owner_cost_report(self):
+        voice_minutes.record(db, VoiceMinutes, VoiceTopup, self.user.id, 'studio', 120, 1800)
+        with mock.patch.dict(os.environ, {'ADMIN_SECRET_KEY': 'adm', 'ELEVENLABS_MODEL': 'eleven_flash_v2_5'}):
+            self.assertEqual(self.client.get('/api/admin/voice-report?key=no').status_code, 403)
+            r = self.client.get('/api/admin/voice-report?key=adm').get_json()
+        self.assertEqual(r['studio_minutes'], 2.0)
+        self.assertEqual(r['characters_per_minute'], 900)
+        self.assertEqual(r['credits_per_character'], 0.5)
+        self.assertEqual(r['estimated_credits_per_audio_hour'], 27000)
+        self.assertEqual(r['top_users'][0]['minutes'], 2.0)
 
     def test_account_deletion_removes_usage(self):
         self.premium()

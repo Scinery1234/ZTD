@@ -62,6 +62,7 @@ class NaturalVoiceTests(unittest.TestCase):
         self.env.start()
 
     def tearDown(self):
+        natural_voice.last_error.update(status=None, code=None, message=None, hint=None, at=None)
         self.env.stop()
         db.session.remove()
         db.drop_all()
@@ -150,7 +151,8 @@ class NaturalVoiceTests(unittest.TestCase):
         status = self.client.get('/api/voice/status', headers=self.auth).get_json()
         self.assertEqual(status['used'], 60)
         self.assertEqual(status['limit'], 100)
-        self.assertTrue(status['available'])       # 40 left for a short reply
+        self.assertFalse(status['available'])      # 40 left: less than a reply
+        self.assertTrue(status['allowance_used_up'])
 
     def test_allowance_resets_each_month(self):
         self.premium()
@@ -225,6 +227,35 @@ class NaturalVoiceTests(unittest.TestCase):
             self.assertEqual(h['voices_entries_read'], 1)
             self.assertEqual(h['voices_entries_skipped'], ['Broken entry'])
             self.assertEqual(h['voices'], ['Emma (Australian female)'])
+
+    def test_nearly_used_up_counts_as_used_up(self):
+        self.premium()
+        with mock.patch.dict(os.environ, {'VOICE_MONTHLY_CHAR_LIMIT': '50000'}):
+            natural_voice.add_usage(db, VoiceUsage, self.user.id, 49_700)
+            st = self.client.get('/api/voice/status', headers=self.auth).get_json()
+            self.assertFalse(st['available'])
+            self.assertTrue(st['allowance_used_up'])
+            natural_voice.add_usage(db, VoiceUsage, self.user.id, -1_000)
+            self.assertTrue(self.client.get('/api/voice/status', headers=self.auth).get_json()['available'])
+
+    def test_elevenlabs_out_of_credits_pauses_the_natural_voice(self):
+        self.premium()
+        with mock.patch.dict(os.environ, {'VOICE_MONTHLY_CHAR_LIMIT': '100000'}):
+            up = FakeUpstream(status=401)
+            up.text = '{"detail":{"status":"quota_exceeded","message":"This request exceeds your quota."}}'
+            res, _ = self.speak('Hello', upstream=up)
+            self.assertTrue(res.get_json()['paused'])
+            st = self.client.get('/api/voice/status', headers=self.auth).get_json()
+            self.assertFalse(st['available'])
+            self.assertTrue(st['paused'])
+            # While paused, replies don't even try ElevenLabs.
+            res2, fake = self.speak('Hello again')
+            self.assertEqual(res2.status_code, 503)
+            self.assertEqual(fake.calls, [])
+            # A single-voice problem (voice not found) doesn't pause everyone.
+            natural_voice.last_error.update(code='voice_not_found',
+                                            at=__import__('datetime').datetime.utcnow().isoformat() + 'Z')
+            self.assertFalse(natural_voice.account_paused())
 
     def test_account_deletion_removes_usage(self):
         self.premium()

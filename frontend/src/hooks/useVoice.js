@@ -254,8 +254,15 @@ export function useVoice() {
       if (p && p.catch) p.catch(() => { if (audioRef.current === audio) { audioRef.current = null; speakDevice(body); } });
     };
     const refused = (res) => {
-      if (res.allowance_used_up || res.status === 403 || res.status === 503) {
-        setNaturalStatus((s) => (s ? { ...s, available: false, used: res.used ?? s.used } : s));
+      if (res.allowance_used_up || res.paused || res.status === 403 || res.status === 503) {
+        // Stop offering the natural voice for now, so replies use the chosen
+        // device voice straight away instead of failing first every time.
+        setNaturalStatus((s) => (s ? {
+          ...s, available: false, used: res.used ?? s.used,
+          allowance_used_up: !!res.allowance_used_up || s.allowance_used_up,
+          paused: !!res.paused,
+          last_error_hint: res.hint || s.last_error_hint,
+        } : s));
       } else {
         setNaturalError(res.hint || res.error || 'The natural voice couldn’t play just now.');
       }

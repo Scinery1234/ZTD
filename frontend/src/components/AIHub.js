@@ -456,7 +456,9 @@ function VoiceMenu({ voice }) {
                 <span className="aih-voice__hint">
                   {voice.naturalStatus.available
                     ? `${Math.max(0, Math.round((1 - (voice.naturalStatus.used || 0) / (voice.naturalStatus.limit || 1)) * 100))}% of this month's allowance left`
-                    : 'This month’s allowance is used up — using your device voice until next month.'}
+                    : voice.naturalStatus.paused
+                      ? `Natural voice is paused${voice.naturalStatus.last_error_hint ? ` — ${voice.naturalStatus.last_error_hint}` : ''} Using your voice below for now.`
+                      : 'This month’s natural voice is used up — your voice below reads replies until next month.'}
                 </span>
                 {voice.natural && voice.naturalVoices.length > 1 && (
                   <select
@@ -482,9 +484,10 @@ function VoiceMenu({ voice }) {
             )
           )}
 
-          {!voice.naturalOn && (
+          {/* Device voices are always here: they're what reads replies when the
+              natural voice is off, used up for the month, or unavailable. */}
           <div className="aih-voice__row aih-voice__field">
-            <span className="aih-voice__label">Voice</span>
+            <span className="aih-voice__label">{voice.naturalOn ? 'Backup voice' : 'Voice'}</span>
             <select
               className="aih-voice__select"
               value={voice.voiceURI}
@@ -498,7 +501,6 @@ function VoiceMenu({ voice }) {
               ))}
             </select>
           </div>
-          )}
 
           <div className="aih-voice__row aih-voice__field">
             <span className="aih-voice__label">Speed</span>

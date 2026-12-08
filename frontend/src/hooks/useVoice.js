@@ -165,11 +165,30 @@ export function useVoice() {
   const setVoiceURI = useCallback((uri) => { setVoiceURIState(uri); persist(URI_KEY, uri); }, []);
   const setRate = useCallback((r) => { setRateState(r); persist(RATE_KEY, String(r)); }, []);
 
-  // Is the natural voice offered to this user? Asked once per hook.
+  // Is the natural voice offered to this user, and how many minutes are left?
+  const refreshNaturalStatus = useCallback(() => {
+    api.voiceStatus().then((s) => setNaturalStatus(s)).catch(() => {});
+  }, []);
+  useEffect(() => { refreshNaturalStatus(); }, [refreshNaturalStatus]);
+
+  // Back from buying minutes: say thanks, tidy the address bar, refresh.
+  const [topupNotice, setTopupNotice] = useState('');
   useEffect(() => {
-    let live = true;
-    api.voiceStatus().then((s) => { if (live) setNaturalStatus(s); }).catch(() => {});
-    return () => { live = false; };
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const t = params.get('voice_topup');
+      if (!t) return;
+      setTopupNotice(t === 'success' ? 'Thanks — your extra minutes are being added.' : '');
+      params.delete('voice_topup');
+      const q = params.toString();
+      window.history.replaceState(null, '', window.location.pathname + (q ? `?${q}` : '') + window.location.hash);
+      if (t === 'success') setTimeout(refreshNaturalStatus, 2500);   // after Stripe's webhook lands
+    } catch { /* ignore */ }
+  }, [refreshNaturalStatus]);
+
+  const buyMinutes = useCallback(async () => {
+    const res = await api.voiceTopupCheckout();
+    if (res && res.url) window.location.href = res.url;
   }, []);
 
   const stopAudio = () => {
@@ -241,7 +260,10 @@ export function useVoice() {
       audio.addEventListener('loadedmetadata', reapply);
       audio.addEventListener('canplay', reapply);
       audio.addEventListener('play', reapply);
-      audio.onended = () => { if (audioRef.current === audio) { audioRef.current = null; setSpeaking(false); } };
+      audio.onended = () => {
+        if (audioRef.current === audio) { audioRef.current = null; setSpeaking(false); }
+        refreshNaturalStatus();   // minutes left, now that this clip is counted
+      };
       audio.onerror = () => { if (audioRef.current === audio) { audioRef.current = null; speakDevice(body); } };
       return audio;
     };
@@ -308,7 +330,7 @@ export function useVoice() {
       audio.src = url;
       start(audio);
     }).catch(unreachable);
-  }, [naturalOn, rate, speakDevice, activeNaturalVoice]);
+  }, [naturalOn, rate, speakDevice, activeNaturalVoice, refreshNaturalStatus]);
 
   // Speed changes apply to a clip that's already playing.
   useEffect(() => {
@@ -381,6 +403,9 @@ export function useVoice() {
     naturalVoice: activeNaturalVoice,
     setNaturalVoice,
     naturalError,
+    refreshNaturalStatus,
+    buyMinutes,
+    topupNotice,
     speak,
     speakIfEnabled,
     listening,

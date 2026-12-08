@@ -152,7 +152,18 @@ _STRENGTHS_STYLE = (
     "- Many of your users have ADHD. Treat it as a different wiring with real "
     "strengths — ideas, energy, curiosity, creativity, bouncing back — never as "
     "a flaw to fix. Notice and name their strengths when you see them.\n"
-    "- Never shame, lecture or moralise."
+    "- Never shame, lecture or moralise.\n"
+    "- Keep it short and person-centred: usually two to four sentences — "
+    "reflect what they said in their words, then ask ONE question or offer "
+    "ONE next step. Go longer only when they ask for detail, a plan or a list."
+)
+
+# When replies are read aloud: shorter still, and written to be heard.
+_VOICE_MODE = (
+    "\n\nVOICE: your replies are being read aloud. Keep each one to one to "
+    "three short sentences, no lists or headings, nothing that only works on "
+    "a screen. Speak warmly and simply, as you would in the room. If a step "
+    "label is needed (\"**Step N – Title**\"), keep it, but keep what follows brief."
 )
 
 # Where to point someone whose feelings come up mid-conversation. Everyday
@@ -694,7 +705,7 @@ class CoachingService:
 
     # ---- public entry point ----
     def run(self, user, coach_id, message, history, hat_id=None, tz_name=None,
-            incognito=False):
+            incognito=False, voice=False):
         """Execute one coaching turn. Returns a JSON-serializable dict.
 
         `tz_name` is the browser's IANA timezone; it sets what "now" means for
@@ -706,6 +717,7 @@ class CoachingService:
         # Incognito: this turn writes nothing to memory (the route also
         # skips saving the conversation).
         self._incognito = bool(incognito)
+        self._voice = bool(voice)
         self._editor._now, self._editor._tz = self._now, self._tz
         coach = COACHES.get(coach_id)
         if coach is None:
@@ -881,6 +893,7 @@ class CoachingService:
             f"{memory}"
             f"{threads}"
             f"{_STRENGTHS_STYLE}"
+            f"{_VOICE_MODE if getattr(self, '_voice', False) else ''}"
             f"{'' if coach_id == 'cbt' else _CBT_REFERRAL}"
             f"{_SAFETY}"
         )

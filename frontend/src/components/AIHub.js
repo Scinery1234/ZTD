@@ -454,12 +454,27 @@ function VoiceMenu({ voice }) {
                   ><span className="aih-switch__knob" /></button>
                 </label>
                 <span className="aih-voice__hint">
-                  {voice.naturalStatus.available
-                    ? `${Math.max(0, Math.round((1 - (voice.naturalStatus.used || 0) / (voice.naturalStatus.limit || 1)) * 100))}% of this month's allowance left`
-                    : voice.naturalStatus.paused
-                      ? `Natural voice is paused${voice.naturalStatus.last_error_hint ? ` — ${voice.naturalStatus.last_error_hint}` : ''} Using your voice below for now.`
-                      : 'This month’s natural voice is used up — your voice below reads replies until next month.'}
+                  {(() => {
+                    const st = voice.naturalStatus;
+                    const studio = st.studio || {};
+                    const mins = (m) => `${Math.floor(m || 0)} min`;
+                    if (st.paused) {
+                      return `Natural voice is paused${st.last_error_hint ? ` — ${st.last_error_hint}` : ''} Using your voice below for now.`;
+                    }
+                    if (st.available) {
+                      return `${mins(studio.weekly_left_minutes)} left this week`
+                        + (studio.topup_minutes >= 1 ? ` · ${mins(studio.topup_minutes)} extra` : '');
+                    }
+                    return 'This week’s natural voice minutes are used up — your voice below reads replies until Monday.';
+                  })()}
                 </span>
+                {voice.topupNotice && <span className="aih-voice__hint" role="status">{voice.topupNotice}</span>}
+                {voice.naturalStatus.topup && voice.naturalStatus.topup.available && (
+                  <button type="button" className="aih-voice__buy" onClick={() => voice.buyMinutes().catch(() => {})}>
+                    Buy {voice.naturalStatus.topup.minutes} more minutes
+                    {voice.naturalStatus.topup.price_label ? ` — ${voice.naturalStatus.topup.price_label}` : ''}
+                  </button>
+                )}
                 {voice.natural && voice.naturalVoices.length > 1 && (
                   <select
                     className="aih-voice__select aih-voice__select--natural"
@@ -668,7 +683,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
     setBusy(true);
     try {
       if (isCoach) {
-        const res = await api.coach(tool.id, text, hatId, history, { incognito });
+        const res = await api.coach(tool.id, text, hatId, history, { incognito, voice: voice.enabled });
         if (res.crisis) onCrisis();
         setMessages((prev) => [...prev, {
           role: 'assistant',
@@ -688,7 +703,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
           onTasksChanged?.();
         }
       } else {
-        const res = await api.chat(text, hatId, history, { incognito });
+        const res = await api.chat(text, hatId, history, { incognito, voice: voice.enabled });
         setMessages((prev) => [...prev, {
           role: 'assistant',
           ts: nowIso(),

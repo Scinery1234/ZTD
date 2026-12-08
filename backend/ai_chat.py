@@ -442,7 +442,7 @@ class TaskChatService:
         self._incognito = False
 
     # ---- public entry point ----
-    def run(self, user, hat_id, message, history, tz_name=None, incognito=False):
+    def run(self, user, hat_id, message, history, tz_name=None, incognito=False, voice=False):
         """Execute one chat turn. Returns a JSON-serializable dict.
 
         `tz_name` is the browser's IANA timezone; it sets what "now" means for
@@ -453,6 +453,7 @@ class TaskChatService:
         # Incognito: this turn writes nothing to memory (the route also
         # skips saving the conversation).
         self._incognito = bool(incognito)
+        self._voice = bool(voice)
         hats = self.Hat.query.filter_by(user_id=user.id).order_by(self.Hat.position, self.Hat.id).all()
         default_hat_id = self._resolve_default_hat(user.id, hat_id, hats)
 
@@ -646,6 +647,8 @@ class TaskChatService:
             f"{memory}"
             f"{threads}"
             f"{FEELINGS_NOTE}"
+            + ("\n\nVOICE: your replies are read aloud — keep them to one or two "
+               "short sentences, no lists." if getattr(self, '_voice', False) else "")
         )
 
     def _build_messages(self, history, message):

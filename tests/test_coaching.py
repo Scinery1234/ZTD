@@ -466,6 +466,16 @@ class CoachTaskEditTests(unittest.TestCase):
             self.assertIn('STRENGTHS-BASED AND SOLUTION-FOCUSED', system, coach_id)
             self.assertIn('never skip or rush its steps', system, coach_id)
 
+    def test_replies_short_and_shorter_when_read_aloud(self):
+        s = self.svc([final_response('Hi.')])
+        s.run(self.user, 'exec', 'hello', [])
+        plain = s.client.messages.calls[0]['system']
+        self.assertIn('two to four sentences', plain)
+        self.assertNotIn('being read aloud', plain)
+        s = self.svc([final_response('Hi.')])
+        s.run(self.user, 'exec', 'hello', [], voice=True)
+        self.assertIn('being read aloud', s.client.messages.calls[0]['system'])
+
     def test_specialist_coaches_can_only_point_to_cbt(self):
         for coach_id in ('action', 'exec', 'charge', 'recovery', 'clarity'):
             s = self.svc([final_response('Hi.')])

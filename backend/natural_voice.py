@@ -123,6 +123,28 @@ def note_error(status: int, body_text: str):
     return last_error
 
 
+# Below this many characters left, the natural voice counts as used up for
+# the month: roughly one reply, so nobody gets a voice that fails every time.
+MIN_REMAINING = 600
+
+# ElevenLabs refusals that mean the whole account can't speak right now (not
+# just one voice). While one of these is recent, stop offering the natural
+# voice instead of failing — and falling back — on every single reply.
+ACCOUNT_WIDE = {"quota_exceeded", "invalid_api_key", "missing_permissions",
+                "detected_unusual_activity"}
+ACCOUNT_PAUSE_SECONDS = 15 * 60
+
+
+def account_paused(now: datetime | None = None) -> bool:
+    if last_error.get("code") not in ACCOUNT_WIDE or not last_error.get("at"):
+        return False
+    try:
+        at = datetime.fromisoformat(last_error["at"].rstrip("Z"))
+    except ValueError:
+        return False
+    return ((now or datetime.utcnow()) - at).total_seconds() < ACCOUNT_PAUSE_SECONDS
+
+
 def model_id() -> str:
     return (os.getenv("ELEVENLABS_MODEL") or DEFAULT_MODEL).strip()
 

@@ -2408,7 +2408,11 @@ def _voice_status(user):
     return {
         'premium': premium,
         'configured': natural_voice.configured(),
-        'available': premium and natural_voice.configured() and used < limit,
+        'available': (premium and natural_voice.configured()
+                      and limit - used >= natural_voice.MIN_REMAINING
+                      and not natural_voice.account_paused()),
+        'paused': natural_voice.account_paused(),
+        'allowance_used_up': limit - used < natural_voice.MIN_REMAINING,
         'used': used,
         'limit': limit,
         'model': natural_voice.model_id(),
@@ -2450,6 +2454,10 @@ def voice_speak():
     if len(text) > natural_voice.MAX_CHARS_PER_REQUEST:
         return jsonify({'error': 'Too long to read aloud in one go', 'fallback': True}), 413
 
+    if natural_voice.account_paused():
+        return jsonify({'error': 'Natural voice is paused right now',
+                        'fallback': True, 'reason': natural_voice.last_error['code'],
+                        'hint': natural_voice.last_error['hint'], 'paused': True}), 503
     used = natural_voice.used_this_month(VoiceUsage, user.id)
     limit = natural_voice.monthly_limit()
     if used + len(text) > limit:
@@ -2476,7 +2484,8 @@ def voice_speak():
         upstream.close()
         err = natural_voice.note_error(upstream.status_code, detail)
         return jsonify({'error': 'Natural voice is unavailable right now', 'fallback': True,
-                        'reason': err['code'], 'hint': err['hint']}), 502
+                        'reason': err['code'], 'hint': err['hint'],
+                        'paused': err['code'] in natural_voice.ACCOUNT_WIDE}), 502
 
     # Audio is on its way: count it now, then stream it straight through.
     natural_voice.add_usage(db, VoiceUsage, user.id, len(text))

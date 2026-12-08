@@ -519,6 +519,8 @@ class CoachTaskEditTests(unittest.TestCase):
         self.assertIn("Don't ask them to come up with a 'kinder' thing", system)
         self.assertNotIn('Kinder View', system)
         self.assertIn("If they've already given it, don't ask for it again", system)
+        self.assertIn("ask 'What do you love about yourself?'", system)
+        self.assertIn('specific things you like about yourself', system)
 
     def test_recommend_module_surfaces_card(self):
         s = self.svc([

@@ -201,7 +201,7 @@ def routine_html(kind: str, name: str, open_url: str, unsubscribe_url: str,
     else:
         title = f"Evening, {first} 🌙"
         lead = ("A short reflection before bed: one thing that went OK, one thing "
-                "that weighed on you, and a kinder way to see it. About five minutes.")
+                "that weighed on you, and another way of looking at it. About five minutes.")
         label = "Start my evening reflection →"
     body = f"""
       <h1 style="margin:0 0 10px;font-size:24px;font-weight:800;color:#ffffff;letter-spacing:-0.4px;">

@@ -543,7 +543,7 @@ class CoachTaskEditTests(unittest.TestCase):
                                    'Self-Love & Reflection'], 1):
             self.assertIn(f'{n} – {title}', system)
         self.assertIn("Don't ask them to come up with a 'kinder' thing", system)
-        self.assertNotIn('Kinder View', system)
+        self.assertIn("Don't copy that: follow the 10 steps above", system)
         self.assertIn("If they've already given it, don't ask for it again", system)
         self.assertIn("ask 'What do you love about yourself?'", system)
         self.assertIn('specific things you like about yourself', system)

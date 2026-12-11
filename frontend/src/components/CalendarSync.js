@@ -2,10 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../api';
 import './CalendarSync.css';
 
-const PROVIDERS = [
-  { id: 'google',    label: 'Google Calendar',    icon: '🗓️' },
-  { id: 'microsoft', label: 'Microsoft Outlook',  icon: '📧' },
+// Outlook is switched off in the app for now: no Microsoft app registration
+// yet. The backend still supports it; set `offered: true` to bring it back.
+const ALL_PROVIDERS = [
+  { id: 'google',    label: 'Google Calendar',    icon: '🗓️', offered: true },
+  { id: 'microsoft', label: 'Microsoft Outlook',  icon: '📧', offered: false },
 ];
+const PROVIDERS = ALL_PROVIDERS.filter(p => p.offered);
 
 /**
  * What syncs with one connected calendar. Each change saves at once; the

@@ -805,7 +805,7 @@ function TaskApp() {
           {user && user.email_verified === false && <VerifyBanner />}
           {calendarConnectNotice && (
             <div className="calendar-connected-banner">
-              📅 {calendarConnectNotice === 'google' ? 'Google Calendar' : 'Microsoft Outlook'} connected successfully!
+              📅 Google Calendar connected successfully!
             </div>
           )}
           {dataSyncing && (

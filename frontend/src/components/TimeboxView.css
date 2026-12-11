@@ -2001,3 +2001,39 @@
 [data-theme="light"] .timebox-calevent-label {
   color: rgba(28, 18, 9, 0.6);
 }
+
+/* Meetings the user may change (opt-in): draggable, with a bottom resize edge. */
+.timebox-calevent--editable { cursor: grab; }
+.timebox-calevent--editable:hover { border-color: rgba(66, 133, 244, 0.7); }
+.timebox-calevent--editable:focus-visible { outline: 2px solid #f97316; outline-offset: 1px; }
+.timebox-calevent--dragging {
+  cursor: grabbing;
+  z-index: 6;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  border-style: dashed;
+}
+.timebox-calevent-resize {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+/* Meeting change dialog (reuses the task editor's .tef-* frame). */
+.mef-lead { margin: 0 0 10px; font-size: 13px; }
+.mef-diff {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.mef-diff dt { font-weight: 600; opacity: 0.7; }
+.mef-diff dd { margin: 0; line-height: 1.45; }
+.mef-diff s { opacity: 0.55; }
+.mef-note { margin: 0 0 10px; font-size: 12px; opacity: 0.8; }
+.mef-check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.mef-check input { accent-color: #f97316; }
+.mef-error { margin: 8px 0 0; font-size: 12px; color: #ef4444; }

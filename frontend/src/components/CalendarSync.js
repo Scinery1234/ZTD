@@ -126,6 +126,19 @@ function SyncPrefs({ provider, label, prefs, hats, onChange }) {
 
       {prefs.read_meetings && (
         <div className="cal-prefs-sub">
+          {provider === 'google' && (
+            <label className="cal-prefs-row">
+              <input type="checkbox" checked={prefs.edit_meetings}
+                     onChange={e => save({ edit_meetings: e.target.checked })} />
+              <span>
+                <strong>Edit meetings from the timebox</strong>
+                <small>
+                  Drag a meeting, or click it, to change its time or name. You'll always
+                  see what changes and confirm first. Only meetings you organise can be changed.
+                </small>
+              </span>
+            </label>
+          )}
           <label className="cal-prefs-row">
             <input type="checkbox" checked={prefs.ai_sees_titles}
                    onChange={e => save({ ai_sees_titles: e.target.checked })} />

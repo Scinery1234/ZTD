@@ -99,9 +99,16 @@ def google_busy(ev, tz):
     s, e = parse_dt(start['dateTime']), parse_dt(end['dateTime'])
     if not s or not e or e <= s:
         return None
+    organizer = ev.get('organizer') or {}
+    others = [a for a in ev.get('attendees') or [] if not a.get('self') and not a.get('resource')]
     return {'provider': 'google', 'id': ev.get('id'),
             'title': ev.get('summary') or 'Busy',
-            'start': s.astimezone(tz), 'end': e.astimezone(tz)}
+            'start': s.astimezone(tz), 'end': e.astimezone(tz),
+            # Only the organiser (or guests the organiser allowed) can change
+            # a meeting's time; the app won't offer it otherwise.
+            'can_modify': bool(organizer.get('self') or ev.get('guestsCanModify')),
+            'has_guests': bool(others),
+            'recurring': bool(ev.get('recurringEventId'))}
 
 
 def google_event_slot(ev, tz):

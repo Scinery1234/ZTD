@@ -964,6 +964,8 @@ function TaskApp() {
               calendarConnected={calendarConnected}
               calendarSyncNonce={calendarSyncNonce}
               autoRemovesEvents={autoRemovesEvents}
+              canEditMeetings={subscription?.tier === 'premium'
+                && calendarConns.some(c => c.provider === 'google' && c.prefs?.edit_meetings)}
               onPinPomodoro={subscription?.tier && subscription.tier !== 'free'
                 ? (task) => { setPomodoroTask(task); setPomodoroOpen(true); }
                 : null}

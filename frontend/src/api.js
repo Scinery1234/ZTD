@@ -280,6 +280,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ start, end, timezone }),
     }),
+  // Change one of the user's own meetings (after they confirmed it).
+  calendarEditMeeting: (body) =>
+    apiFetch('/calendar/meeting', { method: 'PUT', body: JSON.stringify(body) }),
   // Automatic sync: {add, change, remove: [task ids], timezone}.
   calendarAuto: (body) =>
     apiFetch('/calendar/auto', { method: 'POST', body: JSON.stringify(body) }),

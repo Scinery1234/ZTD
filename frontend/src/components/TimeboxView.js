@@ -473,6 +473,110 @@ function SortableModalSubtaskRow({ st, onUpdate, onRemove, onAddNew, shouldFocus
 let _stIdCounter = Date.now();
 const newStId = () => `st-${++_stIdCounter}`;
 
+// ── Changing a meeting (opt-in) ──────────────────────────────────────────────
+// Two steps: edit (time, length, name), then confirm. Nothing reaches the
+// calendar until the user presses "Change in Google Calendar".
+function minsBetween(start, end) { return parseMinutes(end) - parseMinutes(start); }
+
+function MeetingEditModal({ edit, onChange, onConfirm, onClose }) {
+  const { event, to, title, step, notify, error, saving } = edit;
+  const source = event.provider === 'google' ? 'Google Calendar' : 'your calendar';
+  const nameChanged = title.trim() !== event.title;
+  const timeChanged = to.date !== event.date || to.start !== event.start || to.end !== event.end;
+  const invalid = !title.trim() ? 'The meeting needs a name.'
+    : parseMinutes(to.end) <= parseMinutes(to.start) ? 'The meeting has to end after it starts.'
+    : null;
+  const when = (d, s, e) => `${formatDateLabel(d)}, ${s}–${e} (${minsBetween(s, e)} min)`;
+
+  return (
+    <>
+      <div className="tef-backdrop" onClick={saving ? undefined : onClose} />
+      <div className="tef-modal mef-modal" role="dialog" aria-modal="true" aria-labelledby="mef-title">
+        <div className="tef-header">
+          <span className="tef-title" id="mef-title">
+            {step === 'edit' ? 'Change meeting' : 'Confirm the change'}
+          </span>
+          <button className="tef-close" onClick={onClose} disabled={saving} aria-label="Close">✕</button>
+        </div>
+
+        {step === 'edit' ? (
+          <div className="tef-body">
+            <div className="tef-field">
+              <label className="tef-label" htmlFor="mef-name">Name</label>
+              <input id="mef-name" className="tef-input" value={title} autoFocus
+                     onChange={e => onChange({ title: e.target.value })} />
+            </div>
+            <div className="tef-row">
+              <div className="tef-field">
+                <label className="tef-label" htmlFor="mef-date">Date</label>
+                <input id="mef-date" type="date" className="tef-input" value={to.date}
+                       onChange={e => e.target.value && onChange({ to: { ...to, date: e.target.value } })} />
+              </div>
+              <div className="tef-field">
+                <label className="tef-label" htmlFor="mef-start">Starts</label>
+                <input id="mef-start" type="time" step="300" className="tef-input" value={to.start}
+                       onChange={e => {
+                         // Moving the start keeps the length, like dragging does.
+                         const len = minsBetween(to.start, to.end);
+                         const s = parseMinutes(e.target.value);
+                         if (Number.isNaN(s)) return;
+                         onChange({ to: { ...to, start: e.target.value,
+                           end: s + len >= 1440 ? '24:00' : formatTime(s + len) } });
+                       }} />
+              </div>
+              <div className="tef-field">
+                <label className="tef-label" htmlFor="mef-end">Ends</label>
+                <input id="mef-end" type="time" step="300" className="tef-input"
+                       value={to.end === '24:00' ? '23:59' : to.end}
+                       onChange={e => e.target.value && onChange({ to: { ...to, end: e.target.value } })} />
+              </div>
+            </div>
+            {invalid && <p className="mef-error">{invalid}</p>}
+          </div>
+        ) : (
+          <div className="tef-body">
+            <p className="mef-lead">This changes <strong>{event.title}</strong> in {source}:</p>
+            <dl className="mef-diff">
+              {timeChanged && (<>
+                <dt>Time</dt>
+                <dd><s>{when(event.date, event.start, event.end)}</s><br />{when(to.date, to.start, to.end)}</dd>
+              </>)}
+              {nameChanged && (<>
+                <dt>Name</dt>
+                <dd><s>{event.title}</s><br />{title.trim()}</dd>
+              </>)}
+            </dl>
+            {event.recurring && (
+              <p className="mef-note">↻ This is a repeating meeting. Only this occurrence changes.</p>
+            )}
+            {event.has_guests && (
+              <label className="mef-check">
+                <input type="checkbox" checked={notify} onChange={e => onChange({ notify: e.target.checked })} />
+                Email the guests about this change
+              </label>
+            )}
+            {error && <p className="mef-error" role="alert">{error}</p>}
+          </div>
+        )}
+
+        <div className="tef-footer">
+          {step === 'edit' ? (<>
+            <button className="tef-btn tef-btn--cancel" onClick={onClose}>Cancel</button>
+            <button className="tef-btn tef-btn--save" disabled={!!invalid || (!timeChanged && !nameChanged)}
+                    onClick={() => onChange({ step: 'confirm', error: null })}>Review change</button>
+          </>) : (<>
+            <button className="tef-btn tef-btn--cancel" disabled={saving}
+                    onClick={() => onChange({ step: 'edit', error: null })}>Back</button>
+            <button className="tef-btn tef-btn--save" disabled={saving || !!invalid} onClick={onConfirm}>
+              {saving ? 'Changing…' : `Change in ${source}`}
+            </button>
+          </>)}
+        </div>
+      </div>
+    </>
+  );
+}
+
 function TaskEditModal({ task, hats, onSave, onClose }) {
   const [editData, setEditData] = useState({
     description: task.description,
@@ -613,12 +717,14 @@ function TaskEditModal({ task, hats, onSave, onClose }) {
 }
 
 // ── TimeboxDayColumn ─────────────────────────────────────────────────────────
-function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks, calEvents, onBlockCreate, onBlockRename, onBlockDelete, mitIds, onToggleMit, onUpdateTask, onAddTask, onApplyTaskUpdates, onMarkDone, isWeekView, onEditTask, dismissedIds, onCalendarDeleteEvent, autoRemovesEvents, onPinPomodoro, externalDragPreview }) {
+function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks, calEvents, canEditMeetings, onProposeMeetingChange, onBlockCreate, onBlockRename, onBlockDelete, mitIds, onToggleMit, onUpdateTask, onAddTask, onApplyTaskUpdates, onMarkDone, isWeekView, onEditTask, dismissedIds, onCalendarDeleteEvent, autoRemovesEvents, onPinPomodoro, externalDragPreview }) {
   const gridRef = useRef(null);
   const wrapperRef = useRef(null);
   const dragRafRef = useRef(null);
   const blockDragRef = useRef(null);
   const [dragging, setDragging] = useState(null);
+  const [meetingPreview, setMeetingPreview] = useState(null);   // {key, startMin, endMin} while dragging a meeting
+  const meetingPreviewRef = useRef(null);
   const [localTasks, setLocalTasks] = useState(tasks);
   const [localWindow, setLocalWindow] = useState(dayWindow);
   const [blockDrag, setBlockDrag] = useState(null);
@@ -864,6 +970,19 @@ function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks
             const ns = siblingsMap[t.id];
             return ns !== undefined ? { ...t, ...gridMinsToSchedule(ns, date) } : t;
           }));
+        } else if (dragging.type === 'meeting-move' || dragging.type === 'meeting-resize-bottom') {
+          const len = dragging.origEnd - dragging.origStart;
+          let startMin = dragging.origStart;
+          let endMin = dragging.origEnd;
+          if (dragging.type === 'meeting-move') {
+            startMin = Math.max(0, Math.min(MAX_GRID_MINS - len, snapMinutes(dragging.origStart + deltaMins)));
+            endMin = startMin + len;
+          } else {
+            endMin = Math.max(dragging.origStart + SNAP, Math.min(MAX_GRID_MINS, snapMinutes(dragging.origEnd + deltaMins)));
+          }
+          const preview = { key: dragging.key, startMin, endMin };
+          meetingPreviewRef.current = preview;
+          setMeetingPreview(preview);
         } else if (dragging.type === 'task-resize-bottom') {
           const newEndMin = Math.max(dragging.origMin + SNAP, Math.min(MAX_GRID_MINS, snapMinutes(dragging.origEndMin + deltaMins)));
           const newDur = newEndMin - dragging.origMin;
@@ -912,6 +1031,28 @@ function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks
       document.removeEventListener('touchend', onUp);
       if (dragging.type === 'window-start' || dragging.type === 'window-end') {
         onWindowChange(date, localWindowRef.current);
+      } else if (dragging.type === 'meeting-move' || dragging.type === 'meeting-resize-bottom') {
+        const preview = meetingPreviewRef.current;
+        meetingPreviewRef.current = null;
+        setMeetingPreview(null);
+        const ev = dragging.event;
+        const moved = preview && (preview.startMin !== dragging.origStart || preview.endMin !== dragging.origEnd);
+        if (!moved) {
+          onProposeMeetingChange(ev, { date: ev.date, start: ev.start, end: ev.end }, 'edit');
+        } else {
+          const start = gridMinsToSchedule(preview.startMin, date);
+          let targetDate = start.scheduled_date;
+          if (isWeekView && dragging.type === 'meeting-move') {
+            const el = document.elementFromPoint(getPointerX(e), getPointerY(e));
+            const col = el?.closest('[data-date]');
+            if (col && col.getAttribute('data-date') !== date) targetDate = col.getAttribute('data-date');
+          }
+          const startOfDay = parseMinutes(start.scheduled_time);
+          const endOfDay = startOfDay + (preview.endMin - preview.startMin);
+          // Meetings stay within one day here; past midnight is clamped to it.
+          const end = endOfDay >= 1440 ? '24:00' : formatTime(endOfDay);
+          onProposeMeetingChange(ev, { date: targetDate, start: start.scheduled_time, end }, 'confirm');
+        }
       } else if (dragging.type === 'task-move' || dragging.type === 'task-resize-bottom' || dragging.type === 'task-resize-top') {
         const updated = localTasksRef.current.find(t => t.id === dragging.taskId);
         if (updated) {
@@ -1261,19 +1402,47 @@ function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks
               .filter(e => parseMinutes(e.start) < OVERFLOW_HOURS * 60)
               .map(e => ({ ...e, offset: 1440 })),
           ].map(e => {
-            const top = (e.offset + parseMinutes(e.start)) * PX_PER_MIN;
-            const height = Math.max(8, (parseMinutes(e.end) - parseMinutes(e.start)) * PX_PER_MIN);
+            const key = `${e.provider}-${e.id}-${e.date}`;
+            const origStart = e.offset + parseMinutes(e.start);
+            const origEnd = e.offset + parseMinutes(e.end);
+            const preview = meetingPreview && meetingPreview.key === key ? meetingPreview : null;
+            const startMin = preview ? preview.startMin : origStart;
+            const endMin = preview ? preview.endMin : origEnd;
+            const top = startMin * PX_PER_MIN;
+            const height = Math.max(8, (endMin - startMin) * PX_PER_MIN);
             const source = e.provider === 'google' ? 'Google Calendar' : 'Outlook';
+            const editable = canEditMeetings && e.editable && e.offset === 0;
+            const startDrag = (type) => (ev) => {
+              if (ev.button !== undefined && ev.button !== 0) return;
+              startPointerDrag(type, { key, event: e, origStart, origEnd }, ev);
+            };
+            const label = preview
+              ? `${formatGridTime(startMin)}–${formatGridTime(endMin)}`
+              : `${e.title} · ${e.start}–${e.end}`;
             return (
               <div
-                key={`${e.provider}-${e.id}-${e.date}`}
-                className={`timebox-calevent timebox-calevent--${e.provider}`}
+                key={key}
+                className={`timebox-calevent timebox-calevent--${e.provider}${editable ? ' timebox-calevent--editable' : ''}${preview ? ' timebox-calevent--dragging' : ''}`}
                 style={{ top, height }}
-                title={`${e.title} · ${e.start}–${e.end} · from ${source}. Edit it in ${source}.`}
+                title={editable
+                  ? `${e.title} · ${e.start}–${e.end}. Drag to move, or click to change. You'll confirm before ${source} changes.`
+                  : `${e.title} · ${e.start}–${e.end} · from ${source}.`}
+                role={editable ? 'button' : undefined}
+                tabIndex={editable ? 0 : undefined}
+                onKeyDown={editable ? (ev) => {
+                  if (ev.key === 'Enter' || ev.key === ' ') {
+                    ev.preventDefault();
+                    onProposeMeetingChange(e, { date: e.date, start: e.start, end: e.end }, 'edit');
+                  }
+                } : undefined}
                 onClick={(ev) => ev.stopPropagation()}
-                onMouseDown={(ev) => ev.stopPropagation()}
+                onMouseDown={editable ? startDrag('meeting-move') : (ev) => ev.stopPropagation()}
               >
-                <span className="timebox-calevent-label">{e.title} · {e.start}–{e.end}</span>
+                <span className="timebox-calevent-label">{label}</span>
+                {editable && (
+                  <div className="timebox-calevent-resize" onMouseDown={startDrag('meeting-resize-bottom')}
+                       aria-hidden="true" />
+                )}
               </div>
             );
           })}
@@ -1659,13 +1828,14 @@ function SortablePoolChip({ task, hats, mitIds, onDismiss, onEdit, onToggleMit, 
 }
 
 // ── TimeboxView (main) ────────────────────────────────────────────────────────
-function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onMarkDone, maxHistoryDays = 14, onSyncToCalendar, onCalendarDeleteEvent, calendarConnected, calendarSyncNonce = 0, autoRemovesEvents = false, onPinPomodoro }) {
+function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onMarkDone, maxHistoryDays = 14, onSyncToCalendar, onCalendarDeleteEvent, calendarConnected, calendarSyncNonce = 0, autoRemovesEvents = false, canEditMeetings = false, onPinPomodoro }) {
   const [subView, setSubView] = useState('day');
   const [dayOffset, setDayOffset] = useState(0);
   const [mitIds, setMitIds] = useState(() => new Set(loadMit()));
   const [dayWindows, setDayWindows] = useState(loadDayWindows);
   const [blocks, setBlocks] = useState([]);   // server-synced block rules
   const [calEvents, setCalEvents] = useState([]);   // meetings from connected calendars
+  const [meetingEdit, setMeetingEdit] = useState(null);   // the meeting being changed, see MeetingEditModal
   const [weekStartOffset, setWeekStartOffset] = useState(0);
   const [editingTask, setEditingTask] = useState(null);
   const [undoStack, setUndoStack] = useState([]);   // scheduling snapshots
@@ -1734,6 +1904,32 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [pullCalendars]);
+
+  const proposeMeetingChange = useCallback((event, to, step) => {
+    setMeetingEdit({ event, to, title: event.title, step, notify: true, error: null, saving: false });
+  }, []);
+
+  const confirmMeetingChange = useCallback(async () => {
+    const m = meetingEdit;
+    if (!m) return;
+    setMeetingEdit(prev => ({ ...prev, saving: true, error: null }));
+    try {
+      await api.calendarEditMeeting({
+        provider: m.event.provider,
+        event_id: m.event.id,
+        from: { date: m.event.date, start: m.event.start, end: m.event.end },
+        to: m.to,
+        ...(m.title.trim() !== m.event.title ? { title: m.title.trim() } : {}),
+        notify_guests: Boolean(m.event.has_guests && m.notify),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      });
+      setMeetingEdit(null);
+    } catch (err) {
+      setMeetingEdit(prev => prev && ({ ...prev, saving: false,
+        error: err.message || 'Could not change the meeting.' }));
+    }
+    pullCalendars();   // show the calendar as it is now, either way
+  }, [meetingEdit, pullCalendars]);
 
   const canGoBack = weekStartOffset > -maxHistoryDays;
   const canGoForward = weekStartOffset < 90; // allow up to 90 days forward for everyone
@@ -2064,6 +2260,8 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
     hats,
     blocks,
     calEvents,
+    canEditMeetings,
+    onProposeMeetingChange: proposeMeetingChange,
     onBlockCreate: handleBlockCreate,
     onBlockRename: handleBlockRename,
     onBlockDelete: handleBlockDelete,
@@ -2081,6 +2279,14 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
 
   return (
     <div className="timebox-container" ref={containerRef}>
+      {meetingEdit && (
+        <MeetingEditModal
+          edit={meetingEdit}
+          onChange={(changes) => setMeetingEdit(prev => prev && ({ ...prev, ...changes }))}
+          onConfirm={confirmMeetingChange}
+          onClose={() => !meetingEdit.saving && setMeetingEdit(null)}
+        />
+      )}
       {editingTask && (
         <TaskEditModal
           task={editingTask}

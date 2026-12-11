@@ -238,8 +238,9 @@
       <li><strong>Reading your meetings.</strong> For the days you are looking at in the timebox, we read the events in your primary calendar: their start and end times, their names, whether they are marked busy or free, and whether you declined them. We use this to show your meetings in the timebox and to plan tasks around them. All-day events, events marked "Free" and meetings you declined are ignored.</li>
       <li><strong>Following your changes.</strong> If you move or delete one of the events happen created for a task, we update that task to match. We only read the time of those events, not changes to their names or descriptions.</li>
       <li><strong>Avoiding clashes with the AI coaches.</strong> When a coach or the task assistant schedules something for you, it checks that time against your meetings. By default it only learns that a time is busy. If you switch on <em>Let coaches see my meeting names</em>, the name of a clashing meeting is included so the coach can tell you what it clashes with; that name is then sent to Anthropic, which runs the coaches.</li>
+      <li><strong>Changing your meetings, only if you ask.</strong> If you switch on <em>Edit meetings from the timebox</em>, you can move a meeting, change its length or rename it from the timebox. Each change is shown to you and only made when you confirm it. If the meeting has guests, you choose whether Google emails them about it. Only meetings you organise (or that the organiser lets guests edit) can be changed this way.</li>
     </ul>
-    <p>We do not read event descriptions, attendee lists, locations, attachments, or calendars other than your primary calendar, and we never change or delete events that happen did not create.</p>
+    <p>We do not read event descriptions, locations or attachments, or calendars other than your primary calendar. We read a meeting's guest list only to know whether it has other guests and whether you organise it; we do not store the guests' details. We never delete events that happen did not create, and we only change them as described above.</p>
 
     <h3>6.2 What we store, and for how long</h3>
     <ul>

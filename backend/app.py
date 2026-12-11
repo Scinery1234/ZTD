@@ -371,10 +371,18 @@ class CalendarBusy(db.Model):
     start    = db.Column(db.String(5), nullable=False)    # HH:MM
     end      = db.Column(db.String(5), nullable=False)    # HH:MM, '24:00' = midnight
     title    = db.Column(db.String(300), default='')
+    # Whether the user may change this meeting from the timebox: they can
+    # modify it in Google and it fits in one day. Plus what the confirmation
+    # screen needs to warn about.
+    editable   = db.Column(db.Boolean, default=False)
+    has_guests = db.Column(db.Boolean, default=False)
+    recurring  = db.Column(db.Boolean, default=False)
 
     def to_dict(self):
         return {'provider': self.provider, 'id': self.event_id, 'date': self.date,
-                'start': self.start, 'end': self.end, 'title': self.title or ''}
+                'start': self.start, 'end': self.end, 'title': self.title or '',
+                'editable': bool(self.editable), 'has_guests': bool(self.has_guests),
+                'recurring': bool(self.recurring)}
 
     @classmethod
     def for_ai(cls, user_id, date_str):
@@ -922,6 +930,14 @@ def _google_push(task, conn, timezone='UTC'):
     return event['id']
 
 
+def _google_patch(conn, event_id, body, notify):
+    """Change fields of an existing event. notify: email the guests."""
+    from googleapiclient.discovery import build
+    svc = build('calendar', 'v3', credentials=_google_credentials(conn), cache_discovery=False)
+    svc.events().patch(calendarId=conn.calendar_id or 'primary', eventId=event_id, body=body,
+                       sendUpdates='all' if notify else 'none').execute()
+
+
 def _google_delete_id(conn, event_id):
     from googleapiclient.discovery import build
     from googleapiclient.errors import HttpError
@@ -1222,12 +1238,16 @@ def _pull_calendars(user_id, start_str, end_str, tz_name):
             busy = busy_fn(ev, tz)
             if busy is None:
                 continue
-            for seg in calendar_sync.day_segments(busy):
+            segments = calendar_sync.day_segments(busy)
+            editable = bool(busy.get('can_modify')) and len(segments) == 1
+            for seg in segments:
                 if seg['date'] in range_dates:
                     db.session.add(CalendarBusy(
                         user_id=user_id, provider=provider, event_id=str(ev_id)[:300],
                         date=seg['date'], start=seg['start'], end=seg['end'],
-                        title=(busy['title'] or '')[:300]))
+                        title=(busy['title'] or '')[:300], editable=editable,
+                        has_guests=bool(busy.get('has_guests')),
+                        recurring=bool(busy.get('recurring'))))
 
         # Linked events that should be in this window but weren't listed:
         # moved out of it, or deleted. Ask about each one.
@@ -2758,6 +2778,101 @@ def calendar_set_prefs(provider):
     return jsonify(conn.to_dict())
 
 
+@app.route('/api/calendar/meeting', methods=['PUT'])
+@jwt_required()
+@limiter.limit('30 per minute')
+def calendar_edit_meeting():
+    """Change one of the user's own meetings from the timebox, after they
+    confirmed it in the app.
+
+    Body: {provider, event_id, from: {date, start, end}, to: {date, start,
+    end}, title (optional), notify_guests (bool), timezone}. `from` is what
+    the app showed; if the meeting has changed in the calendar since, nothing
+    is changed (409), so an edit never overwrites one made elsewhere.
+    Google Calendar only."""
+    user_id = int(get_jwt_identity())
+    user = db.session.get(User, user_id)
+    if not user or user.tier != 'premium':
+        return jsonify({'error': 'Premium subscription required'}), 403
+    data = request.json or {}
+    provider = data.get('provider')
+    if provider != 'google':
+        return jsonify({'error': 'Meetings can only be edited in Google Calendar for now.'}), 400
+    conn = CalendarConnection.query.filter_by(user_id=user_id, provider=provider).first()
+    if not conn:
+        return jsonify({'error': 'Google Calendar is not connected'}), 400
+    if not conn.prefs_dict()['edit_meetings']:
+        return jsonify({'error': 'Editing meetings is switched off. Turn on '
+                                 '"Edit meetings from the timebox" under What syncs.'}), 403
+
+    event_id = str(data.get('event_id') or '')
+    before, after = data.get('from') or {}, data.get('to') or {}
+    tz_name = data.get('timezone') or 'UTC'
+    tz = calendar_sync.tz_of(tz_name)
+    try:
+        new_start = datetime.strptime(f"{after['date']} {after['start']}", '%Y-%m-%d %H:%M')
+        if after['end'] == '24:00':
+            new_end = datetime.strptime(after['date'], '%Y-%m-%d') + timedelta(days=1)
+        else:
+            new_end = datetime.strptime(f"{after['date']} {after['end']}", '%Y-%m-%d %H:%M')
+    except (KeyError, TypeError, ValueError):
+        return jsonify({'error': 'Give the new date, start and end as YYYY-MM-DD and HH:MM.'}), 400
+    if new_end <= new_start:
+        return jsonify({'error': 'The meeting has to end after it starts.'}), 400
+    title = data.get('title')
+    if title is not None:
+        title = str(title).strip()[:300]
+        if not title:
+            return jsonify({'error': 'The meeting needs a name.'}), 400
+
+    cached = CalendarBusy.query.filter_by(user_id=user_id, provider=provider,
+                                          event_id=event_id).first()
+    if not cached or not cached.editable:
+        return jsonify({'error': 'That meeting can\'t be changed from here: only meetings '
+                                 'you organise (or may edit) in Google Calendar can be.'}), 403
+
+    # Check the meeting is still as the user saw it.
+    try:
+        get_fn = _CAL[provider][3]
+        live = calendar_sync.google_busy(get_fn(conn, event_id), tz)
+    except _EventGone:
+        return jsonify({'error': 'That meeting no longer exists in Google Calendar.',
+                        'stale': True}), 409
+    except Exception as exc:
+        _note_calendar_error(provider, str(exc))
+        return jsonify({'error': f'Could not reach Google Calendar: {str(exc)[:200]}'}), 502
+    if not live or not live.get('can_modify'):
+        return jsonify({'error': 'That meeting can\'t be changed any more.', 'stale': True}), 409
+    segs = calendar_sync.day_segments(live)
+    if (len(segs) != 1 or segs[0]['date'] != before.get('date')
+            or segs[0]['start'] != before.get('start') or segs[0]['end'] != before.get('end')):
+        return jsonify({'error': 'This meeting was changed in Google Calendar since you '
+                                 'loaded it. It has been refreshed: have another look.',
+                        'stale': True}), 409
+
+    body = {'start': {'dateTime': new_start.strftime('%Y-%m-%dT%H:%M:%S'), 'timeZone': tz_name},
+            'end': {'dateTime': new_end.strftime('%Y-%m-%dT%H:%M:%S'), 'timeZone': tz_name}}
+    if title is not None:
+        body['summary'] = title
+    try:
+        _google_patch(conn, event_id, body, notify=bool(data.get('notify_guests')))
+    except Exception as exc:
+        _note_calendar_error(provider, str(exc))
+        return jsonify({'error': f'Google Calendar refused the change: {str(exc)[:200]}'}), 502
+
+    # Update what the app shows straight away; the next read confirms it.
+    CalendarBusy.query.filter_by(user_id=user_id, provider=provider,
+                                 event_id=event_id).delete(synchronize_session=False)
+    end_label = '24:00' if new_end.date() > new_start.date() else new_end.strftime('%H:%M')
+    row = CalendarBusy(user_id=user_id, provider=provider, event_id=event_id,
+                       date=new_start.strftime('%Y-%m-%d'), start=new_start.strftime('%H:%M'),
+                       end=end_label, title=title if title is not None else cached.title,
+                       editable=True, has_guests=cached.has_guests, recurring=cached.recurring)
+    db.session.add(row)
+    db.session.commit()
+    return jsonify({'event': row.to_dict()})
+
+
 @app.route('/api/calendar/pull', methods=['POST'])
 @jwt_required()
 @limiter.limit('30 per minute')
@@ -3776,6 +3891,9 @@ def migrate_db():
             'ALTER TABLE task ADD COLUMN gcal_synced_slot VARCHAR(40)',
             'ALTER TABLE task ADD COLUMN ms_synced_slot VARCHAR(40)',
             'ALTER TABLE calendar_connection ADD COLUMN prefs TEXT',
+            'ALTER TABLE calendar_busy ADD COLUMN editable BOOLEAN DEFAULT FALSE',
+            'ALTER TABLE calendar_busy ADD COLUMN has_guests BOOLEAN DEFAULT FALSE',
+            'ALTER TABLE calendar_busy ADD COLUMN recurring BOOLEAN DEFAULT FALSE',
         ]:
             try:
                 with db.engine.connect() as conn:

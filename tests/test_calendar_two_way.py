@@ -107,7 +107,9 @@ class TwoWayTests(CalendarCase):
         }
         data = self.pull()
         self.assertEqual(data['events'], [{'provider': 'google', 'id': 'm1', 'date': '2026-12-14',
-                                           'start': '09:00', 'end': '10:00', 'title': 'Standup'}])
+                                           'start': '09:00', 'end': '10:00', 'title': 'Standup',
+                                           'editable': False, 'has_guests': False,
+                                           'recurring': False}])
         self.assertEqual(data['tasks'], [])
 
     def test_the_apps_own_events_are_not_shown_as_meetings(self):
@@ -437,6 +439,85 @@ class AutoSyncTests(CalendarCase):
         res = self.client.put('/api/calendar/prefs/google', headers=self.auth,
                               json={'auto_sync_on': ['everything']})
         self.assertEqual(res.status_code, 400)
+
+
+class MeetingEditTests(CalendarCase):
+    """Changing the user's own meetings from the timebox."""
+
+    def setUp(self):
+        super().setUp()
+        self.google.events = {
+            'mine': g_event('mine', '2026-12-14T09:00:00+11:00', '2026-12-14T10:00:00+11:00',
+                            summary='Planning', organizer={'self': True},
+                            attendees=[{'email': 'a@example.com'}, {'self': True}]),
+            'theirs': g_event('theirs', '2026-12-14T13:00:00+11:00', '2026-12-14T14:00:00+11:00',
+                              summary='Their meeting', organizer={'email': 'boss@example.com'}),
+        }
+        self.patches = []
+        self.patcher = mock.patch.object(
+            appmod, '_google_patch',
+            side_effect=lambda conn, eid, body, notify: self.patches.append((eid, body, notify)))
+        self.patcher.start()
+
+    def tearDown(self):
+        self.patcher.stop()
+        super().tearDown()
+
+    def edit(self, event_id='mine', frm=('2026-12-14', '09:00', '10:00'),
+             to=('2026-12-14', '11:00', '12:00'), **extra):
+        body = {'provider': 'google', 'event_id': event_id, 'timezone': TZ,
+                'from': dict(zip(('date', 'start', 'end'), frm)),
+                'to': dict(zip(('date', 'start', 'end'), to)), **extra}
+        return self.client.put('/api/calendar/meeting', headers=self.auth, json=body)
+
+    def test_pull_says_which_meetings_can_be_edited(self):
+        events = {e['id']: e for e in self.pull()['events']}
+        self.assertTrue(events['mine']['editable'])
+        self.assertTrue(events['mine']['has_guests'])
+        self.assertFalse(events['theirs']['editable'])
+
+    def test_off_by_default(self):
+        self.pull()
+        self.assertEqual(self.edit().status_code, 403)
+        self.assertEqual(self.patches, [])
+
+    def test_moving_a_meeting_after_opting_in(self):
+        self.pull()
+        self.client.put('/api/calendar/prefs/google', headers=self.auth,
+                        json={'edit_meetings': True})
+        res = self.edit(title='Planning (moved)', notify_guests=True)
+        self.assertEqual(res.status_code, 200, res.get_json())
+        eid, body, notify = self.patches[0]
+        self.assertEqual(eid, 'mine')
+        self.assertEqual(body['start'], {'dateTime': '2026-12-14T11:00:00', 'timeZone': TZ})
+        self.assertEqual(body['summary'], 'Planning (moved)')
+        self.assertTrue(notify)
+        self.assertEqual(res.get_json()['event']['start'], '11:00')
+
+    def test_someone_elses_meeting_is_refused(self):
+        self.pull()
+        self.client.put('/api/calendar/prefs/google', headers=self.auth,
+                        json={'edit_meetings': True})
+        res = self.edit('theirs', frm=('2026-12-14', '13:00', '14:00'))
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(self.patches, [])
+
+    def test_a_meeting_changed_in_google_meanwhile_is_not_overwritten(self):
+        self.pull()
+        self.client.put('/api/calendar/prefs/google', headers=self.auth,
+                        json={'edit_meetings': True})
+        self.google.events['mine']['start'] = {'dateTime': '2026-12-14T09:30:00+11:00'}
+        res = self.edit()
+        self.assertEqual(res.status_code, 409)
+        self.assertTrue(res.get_json()['stale'])
+        self.assertEqual(self.patches, [])
+
+    def test_nonsense_times_refused(self):
+        self.pull()
+        self.client.put('/api/calendar/prefs/google', headers=self.auth,
+                        json={'edit_meetings': True})
+        self.assertEqual(self.edit(to=('2026-12-14', '12:00', '11:00')).status_code, 400)
+        self.assertEqual(self.edit(title='   ').status_code, 400)
 
 
 class OutlookParsingTests(unittest.TestCase):

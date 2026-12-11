@@ -17,6 +17,10 @@ before preferences existed.
     follow_changes When a task's event is moved or deleted in this calendar,
                    update the task. Off: the app's copy always wins, and the
                    next sync puts the event back where the task is.
+    edit_meetings  Let the user change their meetings (time, length, name) from
+                   the timebox. Off by default; every change is confirmed in
+                   the app first, and only meetings the user may modify in
+                   Google (organiser, or guests allowed) are offered.
     auto_sync      Sync on its own as tasks change, instead of waiting for the
                    Sync button. Which changes count is auto_sync_on.
     auto_sync_on   Any of: 'add' (a task put on the timebox), 'change' (its
@@ -41,6 +45,7 @@ DEFAULTS = {
     'read_meetings': True,
     'follow_changes': True,
     'ai_sees_titles': False,
+    'edit_meetings': False,
     'auto_sync': True,
     'auto_sync_on': ['add', 'change', 'remove'],
 }
@@ -75,7 +80,7 @@ def validate(current, changes):
         if key not in DEFAULTS:
             return None, f'Unknown setting: {key}'
         if key in ('send_tasks', 'read_meetings', 'follow_changes', 'ai_sees_titles',
-                   'auto_sync'):
+                   'auto_sync', 'edit_meetings'):
             if not isinstance(value, bool):
                 return None, f'{key} must be true or false'
         elif key == 'auto_sync_on':

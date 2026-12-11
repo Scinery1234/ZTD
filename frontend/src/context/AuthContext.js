@@ -135,6 +135,15 @@ export function AuthProvider({ children }) {
     return resolvedUser;
   };
 
+  // Sign in with a session the server handed out (first email verification).
+  const signInWithToken = (token, u) => {
+    if (!token || !u) return;
+    localStorage.setItem('mh_token', token);
+    sessionStorage.removeItem('mh_token');
+    setUser(u);
+    void loadSubscription();
+  };
+
   const logout = () => {
     localStorage.removeItem('mh_token');
     sessionStorage.removeItem('mh_token');
@@ -145,7 +154,7 @@ export function AuthProvider({ children }) {
   const refreshSubscription = () => loadSubscription();
 
   return (
-    <AuthContext.Provider value={{ user, setUser, subscription, loading, login, register, logout, refreshSubscription }}>
+    <AuthContext.Provider value={{ user, setUser, subscription, loading, login, register, signInWithToken, logout, refreshSubscription }}>
       {children}
     </AuthContext.Provider>
   );

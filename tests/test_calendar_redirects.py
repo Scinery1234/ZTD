@@ -44,14 +44,14 @@ class CalendarRedirectTests(unittest.TestCase):
         self.ctx.pop()
 
     def test_google_redirect_uses_this_servers_public_https_address(self):
-        with mock.patch.dict(os.environ, {'GOOGLE_CLIENT_ID': 'gid', 'GOOGLE_CLIENT_SECRET': 'gsec'}):
+        with mock.patch.dict(os.environ, {'GOOGLE_CLIENT_ID': 'gid.apps.googleusercontent.com', 'GOOGLE_CLIENT_SECRET': 'gsec'}):
             res = self.client.post('/api/calendar/auth/google', headers=self.auth)
         url = res.get_json()['url']
         self.assertIn('redirect_uri=https%3A%2F%2Fweb-production-x.up.railway.app%2Fapi%2Fcalendar%2Fcallback%2Fgoogle', url)
         self.assertNotIn('localhost', url)
 
     def test_backend_url_overrides(self):
-        with mock.patch.dict(os.environ, {'GOOGLE_CLIENT_ID': 'gid', 'GOOGLE_CLIENT_SECRET': 'gsec',
+        with mock.patch.dict(os.environ, {'GOOGLE_CLIENT_ID': 'gid.apps.googleusercontent.com', 'GOOGLE_CLIENT_SECRET': 'gsec',
                                           'BACKEND_URL': 'https://api.madehappen.com/',
                                           'FRONTEND_URL': 'https://madehappen.com'}):
             url = self.client.post('/api/calendar/auth/google', headers=self.auth).get_json()['url']

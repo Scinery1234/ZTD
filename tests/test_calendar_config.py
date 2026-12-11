@@ -108,3 +108,25 @@ class CalendarConfigTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class GoogleClientIdTests(CalendarConfigTests):
+    """'The OAuth client was not found' (401 invalid_client) means Google got a
+    client id it doesn't know — often a pasted value with a newline or quotes."""
+
+    def test_pasted_whitespace_and_quotes_are_cleaned(self):
+        from urllib.parse import urlparse, parse_qs
+        self._set(GOOGLE_CLIENT_ID='  "123-abc.apps.googleusercontent.com"\n',
+                  GOOGLE_CLIENT_SECRET=' secret \n')
+        res = self._start('google')
+        self.assertEqual(res.status_code, 200, res.get_json())
+        q = parse_qs(urlparse(res.get_json()['url']).query)
+        self.assertEqual(q['client_id'], ['123-abc.apps.googleusercontent.com'])
+
+    def test_wrong_kind_of_value_is_named(self):
+        self._set(GOOGLE_CLIENT_ID='my-project-12345', GOOGLE_CLIENT_SECRET='s')
+        res = self._start('google')
+        self.assertEqual(res.status_code, 503)
+        self.assertIn('.apps.googleusercontent.com', res.get_json()['error'])
+        health = self.client.get('/api/health').get_json()
+        self.assertIn('client_id_problem', str(health))

@@ -751,6 +751,25 @@ def _note_calendar_error(provider, message):
         at=datetime.utcnow().isoformat(timespec='seconds') + 'Z')
 
 
+def _oauth_setting(name: str) -> str:
+    """A calendar OAuth setting, cleaned of what copy-pasting adds: spaces,
+    line breaks and wrapping quotes. Sent raw, a client id with a trailing
+    newline or quotes is one Google has never heard of, and the user sees
+    'The OAuth client was not found' (401 invalid_client)."""
+    return (os.getenv(name) or '').strip().strip('"\'').strip()
+
+
+def _google_client_id_problem() -> str | None:
+    """Why GOOGLE_CLIENT_ID can't be a Google OAuth client id, or None."""
+    cid = _oauth_setting('GOOGLE_CLIENT_ID')
+    if cid and not cid.endswith('.apps.googleusercontent.com'):
+        return ("GOOGLE_CLIENT_ID doesn't look like a Google OAuth client ID — it "
+                "should end in .apps.googleusercontent.com (copy the Client ID, not "
+                "the project ID or client secret, from Google Cloud → APIs & "
+                "Services → Credentials).")
+    return None
+
+
 def _calendar_diagnostics() -> dict:
     """For /api/health: which calendar settings are present (never values),
     and the exact redirect URIs to register with Google and Microsoft."""
@@ -758,10 +777,11 @@ def _calendar_diagnostics() -> dict:
     for provider in ('google', 'microsoft'):
         prefix = provider.upper()
         out[provider] = {
-            'client_id_set': bool((os.getenv(f'{prefix}_CLIENT_ID') or '').strip()),
-            'client_secret_set': bool((os.getenv(f'{prefix}_CLIENT_SECRET') or '').strip()),
+            'client_id_set': bool(_oauth_setting(f'{prefix}_CLIENT_ID')),
+            'client_secret_set': bool(_oauth_setting(f'{prefix}_CLIENT_SECRET')),
             'redirect_uri_to_register': _calendar_redirect_uri(provider),
         }
+    out['google']['client_id_problem'] = _google_client_id_problem()
     out['backend_url_set'] = bool(os.getenv('BACKEND_URL'))
     out['last_error'] = _last_calendar_error['message']
     out['last_error_provider'] = _last_calendar_error['provider']
@@ -809,8 +829,8 @@ def _google_credentials(conn):
         token=conn.access_token,
         refresh_token=conn.refresh_token,
         token_uri='https://oauth2.googleapis.com/token',
-        client_id=os.getenv('GOOGLE_CLIENT_ID'),
-        client_secret=os.getenv('GOOGLE_CLIENT_SECRET'),
+        client_id=_oauth_setting('GOOGLE_CLIENT_ID'),
+        client_secret=_oauth_setting('GOOGLE_CLIENT_SECRET'),
     )
     if creds.expired and creds.refresh_token:
         creds.refresh(GRequest())
@@ -864,9 +884,9 @@ def _ms_access_token(conn):
         return conn.access_token
     authority = 'https://login.microsoftonline.com/common'
     app_ms = msal.ConfidentialClientApplication(
-        os.getenv('MICROSOFT_CLIENT_ID'),
+        _oauth_setting('MICROSOFT_CLIENT_ID'),
         authority=authority,
-        client_credential=os.getenv('MICROSOFT_CLIENT_SECRET'),
+        client_credential=_oauth_setting('MICROSOFT_CLIENT_SECRET'),
     )
     result = app_ms.acquire_token_by_refresh_token(
         conn.refresh_token,
@@ -2060,7 +2080,7 @@ def calendar_auth_start(provider):
     # nothing about what to fix. Say it here, naming the setting.
     prefix = provider.upper()
     missing = [name for name in (f'{prefix}_CLIENT_ID', f'{prefix}_CLIENT_SECRET')
-               if not (os.getenv(name) or '').strip()]
+               if not _oauth_setting(name)]
     if missing:
         label = 'Google' if provider == 'google' else 'Microsoft'
         return jsonify({
@@ -2069,6 +2089,9 @@ def calendar_auth_start(provider):
             'not_configured': True,
         }), 503
 
+    if provider == 'google' and _google_client_id_problem():
+        return jsonify({'error': _google_client_id_problem(), 'not_configured': True}), 503
+
     redirect_uri = _calendar_redirect_uri(provider)
     state = _make_signed_token(str(user_id), 'cal-oauth-state')
 
@@ -2076,8 +2099,8 @@ def calendar_auth_start(provider):
         from google_auth_oauthlib.flow import Flow
         client_config = {
             'web': {
-                'client_id': os.getenv('GOOGLE_CLIENT_ID', ''),
-                'client_secret': os.getenv('GOOGLE_CLIENT_SECRET', ''),
+                'client_id': _oauth_setting('GOOGLE_CLIENT_ID'),
+                'client_secret': _oauth_setting('GOOGLE_CLIENT_SECRET'),
                 'auth_uri': 'https://accounts.google.com/o/oauth2/auth',
                 'token_uri': 'https://oauth2.googleapis.com/token',
                 'redirect_uris': [redirect_uri],
@@ -2099,9 +2122,9 @@ def calendar_auth_start(provider):
     import msal
     authority = 'https://login.microsoftonline.com/common'
     app_ms = msal.ConfidentialClientApplication(
-        os.getenv('MICROSOFT_CLIENT_ID', ''),
+        _oauth_setting('MICROSOFT_CLIENT_ID'),
         authority=authority,
-        client_credential=os.getenv('MICROSOFT_CLIENT_SECRET', ''),
+        client_credential=_oauth_setting('MICROSOFT_CLIENT_SECRET'),
     )
     auth_url = app_ms.get_authorization_request_url(
         # Not 'offline_access': msal adds it (and openid/profile) itself and raises
@@ -2148,8 +2171,8 @@ def calendar_auth_callback(provider):
             from google_auth_oauthlib.flow import Flow
             client_config = {
                 'web': {
-                    'client_id': os.getenv('GOOGLE_CLIENT_ID', ''),
-                    'client_secret': os.getenv('GOOGLE_CLIENT_SECRET', ''),
+                    'client_id': _oauth_setting('GOOGLE_CLIENT_ID'),
+                    'client_secret': _oauth_setting('GOOGLE_CLIENT_SECRET'),
                     'auth_uri': 'https://accounts.google.com/o/oauth2/auth',
                     'token_uri': 'https://oauth2.googleapis.com/token',
                     'redirect_uris': [redirect_uri],
@@ -2174,9 +2197,9 @@ def calendar_auth_callback(provider):
             import msal
             authority = 'https://login.microsoftonline.com/common'
             app_ms = msal.ConfidentialClientApplication(
-                os.getenv('MICROSOFT_CLIENT_ID', ''),
+                _oauth_setting('MICROSOFT_CLIENT_ID'),
                 authority=authority,
-                client_credential=os.getenv('MICROSOFT_CLIENT_SECRET', ''),
+                client_credential=_oauth_setting('MICROSOFT_CLIENT_SECRET'),
             )
             result = app_ms.acquire_token_by_authorization_code(
                 code=code,

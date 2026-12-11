@@ -2201,6 +2201,28 @@ def billing_portal():
         return jsonify({'error': "Couldn't open billing just now. Please try again later."}), 502
 
 
+def _checkout_user(session):
+    """The madeHappen user a completed checkout belongs to, or None.
+
+    The Stripe account is shared with other sites, so this endpoint also
+    receives their checkouts. Every madeHappen checkout is made for the
+    user's own Stripe customer, so only a session whose customer matches the
+    user named in its metadata counts."""
+    meta = session.get('metadata') or {}
+    try:
+        user_id = int(meta.get('user_id') or 0)
+    except (TypeError, ValueError):
+        return None
+    if not user_id:
+        return None
+    user = User.query.get(user_id)
+    if not user or not user.stripe_customer_id:
+        return None
+    if session.get('customer') != user.stripe_customer_id:
+        return None
+    return user
+
+
 @app.route('/api/stripe/webhook', methods=['POST'])
 def stripe_webhook():
     if not stripe.api_key:
@@ -2225,7 +2247,7 @@ def stripe_webhook():
             (event['data']['object'].get('metadata') or {}).get('kind') == 'voice_topup':
         session = event['data']['object']
         meta = session.get('metadata') or {}
-        if session.get('payment_status') == 'paid' and meta.get('user_id'):
+        if session.get('payment_status') == 'paid' and _checkout_user(session):
             try:
                 minutes = int(meta.get('minutes') or voice_minutes.topup_minutes())
             except ValueError:
@@ -2234,11 +2256,10 @@ def stripe_webhook():
                                     int(meta['user_id']), minutes, session['id'])
     elif event_type == 'checkout.session.completed':
         session = event['data']['object']
-        user_id = session['metadata'].get('user_id')
-        tier = session['metadata'].get('tier')
+        tier = (session.get('metadata') or {}).get('tier')
         subscription_id = session.get('subscription')
-        if user_id and tier:
-            user = User.query.get(int(user_id))
+        if tier in ('pro', 'premium'):
+            user = _checkout_user(session)
             if user:
                 user.tier = tier
                 user.stripe_subscription_id = subscription_id
@@ -3281,7 +3302,7 @@ def _voice_addon_webhook(event_type, obj):
         if meta.get('kind') != 'voice_addon':
             return False
         tier = meta.get('voice_tier')
-        if meta.get('user_id') and tier in voice_minutes.ADDONS:
+        if tier in voice_minutes.ADDONS and _checkout_user(obj):
             row = _voice_plan_row(int(meta['user_id']), create=True)
             row.addon_tier = tier
             row.addon_subscription_id = obj.get('subscription')

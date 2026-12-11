@@ -285,7 +285,7 @@ class NaturalVoiceTests(unittest.TestCase):
             self.assertEqual(kw['mode'], 'payment')
             self.assertEqual(kw['metadata']['kind'], 'voice_topup')
             event = {'type': 'checkout.session.completed', 'data': {'object': {
-                'id': 'cs_test_9', 'payment_status': 'paid',
+                'id': 'cs_test_9', 'payment_status': 'paid', 'customer': 'cus_1',
                 'metadata': {'user_id': str(self.user.id), 'kind': 'voice_topup', 'minutes': '60'}}}}
             with mock.patch.object(appmod.stripe.Webhook, 'construct_event', return_value=event):
                 for _ in range(2):   # Stripe can resend
@@ -410,7 +410,7 @@ class VoiceTrialAndAddonTests(unittest.TestCase):
                     return self.client.post('/api/stripe/webhook', data=b'{}', headers={'Stripe-Signature': 'x'})
             meta = {'user_id': str(self.user.id), 'kind': 'voice_addon', 'voice_tier': 'daily'}
             hook({'type': 'checkout.session.completed', 'data': {'object': {
-                'id': 'cs_1', 'subscription': 'sub_voice', 'metadata': meta}}})
+                'id': 'cs_1', 'customer': 'cus_1', 'subscription': 'sub_voice', 'metadata': meta}}})
             u = db.session.get(User, self.user.id)
             self.assertEqual(u.tier, 'free')                 # plan untouched
             self.assertIsNone(u.stripe_subscription_id)

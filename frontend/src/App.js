@@ -980,7 +980,9 @@ function TaskApp() {
 
       {showCalendarSync && (
         <CalendarSync
+          hats={hats}
           onClose={() => setShowCalendarSync(false)}
+          onPrefsChanged={() => setCalendarSyncNonce(n => n + 1)}
           onSyncComplete={(updatedTasks) => {
             if (updatedTasks?.length) {
               const map = {};

@@ -36,6 +36,11 @@ except ImportError:
 
 load_dotenv()
 
+try:
+    import calendar_prefs
+except ImportError:  # imported as backend.app (tests, wsgi)
+    from backend import calendar_prefs
+
 # static_folder=None: don't let Flask's built-in /static route shadow the
 # React build's /static/* assets, which the SPA catch-all below serves.
 app = Flask(__name__, static_folder=None)
@@ -336,13 +341,18 @@ class CalendarConnection(db.Model):
     refresh_token = db.Column(db.Text, nullable=True)
     expires_at    = db.Column(db.DateTime, nullable=True)
     calendar_id   = db.Column(db.String(200), default='primary')
+    prefs         = db.Column(db.Text, nullable=True)   # JSON; see calendar_prefs.py
     __table_args__ = (db.UniqueConstraint('user_id', 'provider', name='uq_cal_user_provider'),)
+
+    def prefs_dict(self):
+        return calendar_prefs.load(self.prefs)
 
     def to_dict(self):
         return {
             'provider': self.provider,
             'calendar_id': self.calendar_id,
             'connected': True,
+            'prefs': self.prefs_dict(),
         }
 
 
@@ -857,7 +867,7 @@ def _google_push(task, conn, timezone='UTC'):
     svc = build('calendar', 'v3', credentials=_google_credentials(conn), cache_discovery=False)
     start_dt, end_dt = _task_event_times(task, timezone)
     body = {
-        'summary': task.description,
+        'summary': calendar_prefs.event_title(conn.prefs_dict(), task),
         'start':   {'dateTime': start_dt, 'timeZone': timezone},
         'end':     {'dateTime': end_dt,   'timeZone': timezone},
         'status':  'confirmed',
@@ -917,7 +927,7 @@ def _ms_push(task, conn, timezone='UTC'):
     headers = {'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'}
     start_dt, end_dt = _task_event_times(task, timezone)
     body = {
-        'subject': task.description,
+        'subject': calendar_prefs.event_title(conn.prefs_dict(), task),
         'start':   {'dateTime': start_dt, 'timeZone': timezone},
         'end':     {'dateTime': end_dt,   'timeZone': timezone},
         'showAs':  'busy',
@@ -1095,6 +1105,8 @@ def _apply_calendar_change(task, provider, event_slot, connections):
         other_id, other_slot = _CAL.get(conn.provider, (None, None))[:2]
         if conn.provider == provider or not other_id or not getattr(task, other_id):
             continue
+        if not calendar_prefs.sends(conn.prefs_dict(), task):
+            continue
         try:
             push = _google_push if conn.provider == 'google' else _ms_push
             setattr(task, other_id, push(task, conn, getattr(conn, '_tz_name', None) or 'UTC'))
@@ -1123,6 +1135,13 @@ def _pull_calendars(user_id, start_str, end_str, tz_name):
         if provider not in _CAL:
             continue
         id_field, slot_field, list_fn, get_fn, busy_fn, slot_fn = _CAL[provider]
+        prefs = conn.prefs_dict()
+        if not prefs['read_meetings']:
+            # Not reading meetings from this calendar: keep none of them.
+            CalendarBusy.query.filter_by(user_id=user_id, provider=provider).delete(
+                synchronize_session=False)
+            if not prefs['follow_changes']:
+                continue                   # nothing to read here at all
         try:
             raw = list_fn(conn, start_utc, end_utc)
         except Exception as exc:
@@ -1141,8 +1160,11 @@ def _pull_calendars(user_id, start_str, end_str, tz_name):
             task = linked.get(ev_id)
             if task is not None:           # one of ours: a task, not a meeting
                 seen.add(ev_id)
-                if _apply_calendar_change(task, provider, slot_fn(ev, tz), connections):
+                if (prefs['follow_changes']
+                        and _apply_calendar_change(task, provider, slot_fn(ev, tz), connections)):
                     changed[task.id] = task
+                continue
+            if not prefs['read_meetings']:
                 continue
             busy = busy_fn(ev, tz)
             if busy is None:
@@ -1157,7 +1179,7 @@ def _pull_calendars(user_id, start_str, end_str, tz_name):
         # Linked events that should be in this window but weren't listed:
         # moved out of it, or deleted. Ask about each one.
         lookups = 0
-        for ev_id, task in linked.items():
+        for ev_id, task in (linked.items() if prefs['follow_changes'] else ()):
             if ev_id in seen:
                 continue
             synced = getattr(task, slot_field)
@@ -2512,13 +2534,14 @@ def calendar_push():
     for conn in connections:
         conn._tz_name = timezone
     pushed = 0
+    removed = 0
     errors = []
     for task in tasks_to_sync:
         # Two-way: if the user moved or deleted this task's event in their
         # calendar since the last sync, take that change first instead of
         # overwriting it with the app's older copy.
         for conn in connections:
-            if conn.provider not in _CAL:
+            if conn.provider not in _CAL or not conn.prefs_dict()['follow_changes']:
                 continue
             id_field, _slot, _list, get_fn, _busy, slot_fn = _CAL[conn.provider]
             event_id = getattr(task, id_field)
@@ -2534,6 +2557,19 @@ def calendar_push():
         if not (task.scheduled_date and task.scheduled_time):
             continue                        # deleted in the calendar: now unscheduled
         for conn in connections:
+            if conn.provider not in _CAL:
+                continue
+            if not calendar_prefs.sends(conn.prefs_dict(), task):
+                # Not sent here (any more): take back an event we put there before.
+                id_field, slot_field = _CAL[conn.provider][:2]
+                if getattr(task, id_field):
+                    try:
+                        (_google_delete if conn.provider == 'google' else _ms_delete)(task, conn)
+                        setattr(task, slot_field, None)
+                        removed += 1
+                    except Exception as exc:
+                        errors.append({'task_id': task.id, 'provider': conn.provider, 'error': str(exc)})
+                continue
             try:
                 if conn.provider == 'google':
                     task.gcal_event_id = _google_push(task, conn, timezone)
@@ -2546,7 +2582,35 @@ def calendar_push():
                 errors.append({'task_id': task.id, 'provider': conn.provider, 'error': str(exc)})
 
     db.session.commit()
-    return jsonify({'pushed': pushed, 'errors': errors, 'tasks': [t.to_dict() for t in tasks_to_sync]})
+    return jsonify({'pushed': pushed, 'removed': removed, 'errors': errors,
+                    'tasks': [t.to_dict() for t in tasks_to_sync]})
+
+
+@app.route('/api/calendar/prefs/<provider>', methods=['PUT'])
+@jwt_required()
+def calendar_set_prefs(provider):
+    """Change what syncs with one connected calendar. Body: any of the
+    settings in calendar_prefs.DEFAULTS. Returns the connection with its full
+    preferences. Events already sent that no longer qualify are removed at
+    the next sync, not here, so saving stays instant."""
+    user_id = int(get_jwt_identity())
+    conn = CalendarConnection.query.filter_by(user_id=user_id, provider=provider).first()
+    if not conn:
+        return jsonify({'error': 'That calendar is not connected'}), 404
+    prefs, error = calendar_prefs.validate(conn.prefs_dict(), request.json)
+    if error:
+        return jsonify({'error': error}), 400
+    if prefs['hat_ids'] is not None:
+        own = {h.id for h in Hat.query.filter_by(user_id=user_id).all()}
+        if not set(prefs['hat_ids']) <= own:
+            return jsonify({'error': 'Unknown hat'}), 400
+    conn.prefs = calendar_prefs.dump(prefs)
+    if not prefs['read_meetings']:
+        # Stop keeping anything read from this calendar straight away.
+        CalendarBusy.query.filter_by(user_id=user_id, provider=provider).delete(
+            synchronize_session=False)
+    db.session.commit()
+    return jsonify(conn.to_dict())
 
 
 @app.route('/api/calendar/pull', methods=['POST'])
@@ -3565,6 +3629,7 @@ def migrate_db():
             'ALTER TABLE coach_memory ADD COLUMN updated_at TIMESTAMP',
             'ALTER TABLE task ADD COLUMN gcal_synced_slot VARCHAR(40)',
             'ALTER TABLE task ADD COLUMN ms_synced_slot VARCHAR(40)',
+            'ALTER TABLE calendar_connection ADD COLUMN prefs TEXT',
         ]:
             try:
                 with db.engine.connect() as conn:

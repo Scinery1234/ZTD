@@ -7,7 +7,107 @@ const PROVIDERS = [
   { id: 'microsoft', label: 'Microsoft Outlook',  icon: '📧' },
 ];
 
-export default function CalendarSync({ onClose, onSyncComplete }) {
+/**
+ * What syncs with one connected calendar. Each change saves at once; the
+ * server is the source of truth, so a failed save puts the switch back.
+ */
+function SyncPrefs({ provider, label, prefs, hats, onChange }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+
+  const save = async (changes) => {
+    const before = prefs;
+    onChange({ ...prefs, ...changes });
+    setSaving(true);
+    setError(null);
+    try {
+      const conn = await api.calendarSetPrefs(provider, changes);
+      onChange(conn.prefs);
+    } catch (err) {
+      onChange(before);
+      setError(err.message || 'Could not save');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const allHats = prefs.hat_ids == null;
+  const toggleHat = (id) => {
+    const current = allHats ? hats.map(h => h.id) : prefs.hat_ids;
+    const next = current.includes(id) ? current.filter(h => h !== id) : [...current, id];
+    // Every hat ticked is the same as "all hats", which also covers hats made later.
+    save({ hat_ids: next.length === hats.length ? null : next });
+  };
+
+  return (
+    <div className="cal-prefs" aria-busy={saving}>
+      <label className="cal-prefs-row">
+        <input type="checkbox" checked={prefs.send_tasks}
+               onChange={e => save({ send_tasks: e.target.checked })} />
+        <span>
+          <strong>Send my scheduled tasks</strong>
+          <small>They appear in {label} as busy blocks.</small>
+        </span>
+      </label>
+
+      {prefs.send_tasks && (
+        <div className="cal-prefs-sub">
+          <div className="cal-prefs-field">
+            <span className="cal-prefs-field-label">Event names</span>
+            <div className="cal-prefs-choices" role="radiogroup" aria-label="Event names">
+              {[['task', 'Task name'], ['busy', 'Just “Busy”']].map(([value, text]) => (
+                <button key={value} type="button" role="radio"
+                        aria-checked={prefs.event_titles === value}
+                        className={`cal-prefs-chip${prefs.event_titles === value ? ' on' : ''}`}
+                        onClick={() => save({ event_titles: value })}>{text}</button>
+              ))}
+            </div>
+          </div>
+          {hats.length > 1 && (
+            <div className="cal-prefs-field">
+              <span className="cal-prefs-field-label">From hats</span>
+              <div className="cal-prefs-choices">
+                <button type="button" aria-pressed={allHats}
+                        className={`cal-prefs-chip${allHats ? ' on' : ''}`}
+                        onClick={() => save({ hat_ids: null })}>All</button>
+                {hats.map(h => {
+                  const on = !allHats && prefs.hat_ids.includes(h.id);
+                  return (
+                    <button key={h.id} type="button" aria-pressed={on}
+                            className={`cal-prefs-chip${on ? ' on' : ''}`}
+                            onClick={() => toggleHat(h.id)}>{h.emoji} {h.name}</button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <label className="cal-prefs-row">
+        <input type="checkbox" checked={prefs.read_meetings}
+               onChange={e => save({ read_meetings: e.target.checked })} />
+        <span>
+          <strong>Show my meetings</strong>
+          <small>In the timebox, so tasks — and the AI — plan around them.</small>
+        </span>
+      </label>
+
+      <label className="cal-prefs-row">
+        <input type="checkbox" checked={prefs.follow_changes}
+               onChange={e => save({ follow_changes: e.target.checked })} />
+        <span>
+          <strong>Follow changes made in {label}</strong>
+          <small>Move or delete a task's event there and the task follows.</small>
+        </span>
+      </label>
+
+      {error && <p className="cal-sync-result cal-sync-result--error">{error}</p>}
+    </div>
+  );
+}
+
+export default function CalendarSync({ onClose, onSyncComplete, onPrefsChanged, hats = [] }) {
   const [connections, setConnections] = useState([]);
   const [loadingConns, setLoadingConns] = useState(true);
   const [connecting, setConnecting] = useState(null);
@@ -23,6 +123,12 @@ export default function CalendarSync({ onClose, onSyncComplete }) {
   }, []);
 
   const isConnected = (id) => connections.some(c => c.provider === id);
+  const prefsFor = (id) => connections.find(c => c.provider === id)?.prefs;
+  const [openPrefs, setOpenPrefs] = useState(null);
+  const setPrefs = (id, prefs) => {
+    setConnections(prev => prev.map(c => c.provider === id ? { ...c, prefs } : c));
+    if (onPrefsChanged) onPrefsChanged();
+  };
 
   const connect = async (provider) => {
     setConnecting(provider);
@@ -55,7 +161,7 @@ export default function CalendarSync({ onClose, onSyncComplete }) {
     try {
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const result = await api.calendarPush(timezone);
-      setSyncResult({ pushed: result.pushed, errCount: result.errors?.length || 0 });
+      setSyncResult({ pushed: result.pushed, removed: result.removed || 0, errCount: result.errors?.length || 0 });
       if (onSyncComplete) onSyncComplete(result.tasks || []);
     } catch (err) {
       setSyncResult({ error: err.message || 'Sync failed' });
@@ -89,7 +195,8 @@ export default function CalendarSync({ onClose, onSyncComplete }) {
         ) : (
           <div className="cal-sync-providers">
             {PROVIDERS.map(p => (
-              <div key={p.id} className={`cal-sync-provider-row${isConnected(p.id) ? ' connected' : ''}`}>
+              <React.Fragment key={p.id}>
+              <div className={`cal-sync-provider-row${isConnected(p.id) ? ' connected' : ''}`}>
                 <span className="cal-sync-provider-icon">{p.icon}</span>
                 <span className="cal-sync-provider-name">{p.label}</span>
                 <div className="cal-sync-provider-status">
@@ -97,6 +204,15 @@ export default function CalendarSync({ onClose, onSyncComplete }) {
                     <>
                       <span className="cal-sync-status-dot" />
                       <span className="cal-sync-status-text">Connected</span>
+                      {prefsFor(p.id) && (
+                        <button
+                          className="cal-sync-btn cal-sync-btn--prefs"
+                          onClick={() => setOpenPrefs(openPrefs === p.id ? null : p.id)}
+                          aria-expanded={openPrefs === p.id}
+                        >
+                          What syncs {openPrefs === p.id ? '▴' : '▾'}
+                        </button>
+                      )}
                       <button
                         className="cal-sync-btn cal-sync-btn--disconnect"
                         onClick={() => disconnect(p.id)}
@@ -116,6 +232,16 @@ export default function CalendarSync({ onClose, onSyncComplete }) {
                   )}
                 </div>
               </div>
+              {isConnected(p.id) && openPrefs === p.id && prefsFor(p.id) && (
+                <SyncPrefs
+                  provider={p.id}
+                  label={p.id === 'google' ? 'Google Calendar' : 'Outlook'}
+                  prefs={prefsFor(p.id)}
+                  hats={hats}
+                  onChange={(prefs) => setPrefs(p.id, prefs)}
+                />
+              )}
+              </React.Fragment>
             ))}
           </div>
         )}
@@ -133,13 +259,14 @@ export default function CalendarSync({ onClose, onSyncComplete }) {
               <p className={`cal-sync-result${syncResult.error ? ' cal-sync-result--error' : ''}`}>
                 {syncResult.error
                   ? `Error: ${syncResult.error}`
-                  : `Synced ${syncResult.pushed} task${syncResult.pushed !== 1 ? 's' : ''}${syncResult.errCount > 0 ? ` (${syncResult.errCount} failed)` : ' ✓'}`}
+                  : `Synced ${syncResult.pushed} task${syncResult.pushed !== 1 ? 's' : ''}${syncResult.removed ? `, removed ${syncResult.removed}` : ''}${syncResult.errCount > 0 ? ` (${syncResult.errCount} failed)` : ' ✓'}`}
               </p>
             )}
           </div>
         )}
 
         <p className="cal-sync-note">
+          Changes to what's sent take effect at the next sync, which also removes events that no longer qualify.
           Only tasks with a scheduled date and time are synced. All-day events, declined meetings and events marked Free don't block time.
           Your timezone ({Intl.DateTimeFormat().resolvedOptions().timeZone}) is used automatically.
         </p>

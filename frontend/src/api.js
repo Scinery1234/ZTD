@@ -280,6 +280,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ start, end, timezone }),
     }),
+  // What syncs with one connected calendar (partial update).
+  calendarSetPrefs: (provider, changes) =>
+    apiFetch(`/calendar/prefs/${provider}`, { method: 'PUT', body: JSON.stringify(changes) }),
   calendarDisconnect: (provider) =>
     apiFetch(`/calendar/disconnect/${provider}`, { method: 'DELETE' }),
   calendarDeleteEvent: (taskId) =>

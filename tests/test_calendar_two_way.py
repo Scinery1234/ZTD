@@ -47,7 +47,9 @@ class FakeGoogle:
         return self.events[event_id]
 
 
-class TwoWayTests(unittest.TestCase):
+class CalendarCase(unittest.TestCase):
+    """A premium user with Google connected, and a fake Google behind it."""
+
     def setUp(self):
         self.ctx = app.app_context()
         self.ctx.push()
@@ -89,6 +91,8 @@ class TwoWayTests(unittest.TestCase):
         db.session.commit()
         return t
 
+
+class TwoWayTests(CalendarCase):
     # ── reading meetings ──────────────────────────────────────────────────
     def test_meetings_come_back_as_busy_time_in_local_time(self):
         self.google.events = {
@@ -239,6 +243,96 @@ class TwoWayTests(unittest.TestCase):
         self.assertEqual(scheduling.clash_info(clash)['conflict_time'], '09:00–10:00')
         self.assertIsNone(scheduling.find_clash(Task, self.user.id, '2026-12-14', '10:00', 30,
                                                 busy_model=CalendarBusy))
+
+
+class PreferenceTests(CalendarCase):
+    """What syncs, per connected calendar."""
+
+    def set_prefs(self, **changes):
+        res = self.client.put('/api/calendar/prefs/google', headers=self.auth, json=changes)
+        return res
+
+    def push(self):
+        sent = []
+
+        def fake_push(task, conn, tz):
+            sent.append(appmod.calendar_prefs.event_title(conn.prefs_dict(), task))
+            return task.gcal_event_id or f'ev-{task.id}'
+        with mock.patch.object(appmod, '_google_push', side_effect=fake_push), \
+                mock.patch.object(appmod, '_google_delete',
+                                  side_effect=lambda task, conn: setattr(task, 'gcal_event_id', None)):
+            res = self.client.post('/api/calendar/push', headers=self.auth, json={'timezone': TZ})
+        return sent, res.get_json()
+
+    def add_task(self, desc, hat_id=None):
+        t = Task(user_id=self.user.id, description=desc, hat_id=hat_id,
+                 scheduled_date='2026-12-14', scheduled_time='08:00')
+        db.session.add(t)
+        db.session.commit()
+        return t
+
+    def test_defaults_match_the_old_behaviour(self):
+        conns = self.client.get('/api/calendar/connections', headers=self.auth).get_json()
+        self.assertEqual(conns[0]['prefs'], appmod.calendar_prefs.DEFAULTS)
+
+    def test_bad_settings_are_refused(self):
+        self.assertEqual(self.set_prefs(send_tasks='yes').status_code, 400)
+        self.assertEqual(self.set_prefs(colour='red').status_code, 400)
+        self.assertEqual(self.set_prefs(event_titles='secret').status_code, 400)
+        self.assertEqual(self.set_prefs(hat_ids=[99999]).status_code, 400)   # not their hat
+        self.assertEqual(self.client.put('/api/calendar/prefs/microsoft', headers=self.auth,
+                                         json={}).status_code, 404)
+
+    def test_busy_titles_hide_task_names(self):
+        self.add_task('Therapy appointment')
+        self.assertEqual(self.set_prefs(event_titles='busy').status_code, 200)
+        sent, _ = self.push()
+        self.assertEqual(sent, ['Busy'])
+
+    def test_only_chosen_hats_are_sent_and_others_taken_back(self):
+        from backend.app import Hat
+        work = Hat(user_id=self.user.id, name='Work')
+        home = Hat(user_id=self.user.id, name='Home')
+        db.session.add_all([work, home])
+        db.session.commit()
+        self.add_task('Budget review', work.id)
+        old = self.add_task('Groceries', home.id)
+        old.gcal_event_id = 'ev-old'          # sent before the filter was set
+        db.session.commit()
+        self.google.events = {'ev-old': g_event('ev-old', '2026-12-14T08:00:00+11:00',
+                                                '2026-12-14T08:30:00+11:00')}
+        self.assertEqual(self.set_prefs(hat_ids=[work.id]).status_code, 200)
+        sent, result = self.push()
+        self.assertEqual(sent, ['Budget review'])
+        self.assertEqual(result['removed'], 1)
+        self.assertIsNone(db.session.get(Task, old.id).gcal_event_id)
+
+    def test_sending_off_sends_nothing(self):
+        self.add_task('Anything')
+        self.set_prefs(send_tasks=False)
+        sent, _ = self.push()
+        self.assertEqual(sent, [])
+
+    def test_not_reading_meetings_shows_and_keeps_none(self):
+        self.google.events = {'m1': g_event('m1', '2026-12-14T09:00:00+11:00',
+                                            '2026-12-14T10:00:00+11:00')}
+        self.pull()
+        self.assertEqual(CalendarBusy.query.count(), 1)
+        self.set_prefs(read_meetings=False)
+        self.assertEqual(CalendarBusy.query.count(), 0)     # forgotten on save
+        self.assertEqual(self.pull()['events'], [])
+        self.assertEqual(CalendarBusy.query.count(), 0)
+
+    def test_not_following_changes_keeps_the_apps_copy(self):
+        t = self.linked_task()
+        self.google.events = {'ev-task': g_event('ev-task', '2026-12-14T14:00:00+11:00',
+                                                 '2026-12-14T15:00:00+11:00')}
+        self.set_prefs(follow_changes=False)
+        self.assertEqual(self.pull()['tasks'], [])
+        self.assertEqual(db.session.get(Task, t.id).scheduled_time, '10:00')
+        self.google.events = {}                              # even deleting it
+        self.pull()
+        self.assertEqual(db.session.get(Task, t.id).scheduled_time, '10:00')
 
 
 class OutlookParsingTests(unittest.TestCase):

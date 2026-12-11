@@ -1,21 +1,28 @@
 import React, { useState, useEffect } from 'react';
 import { useTheme } from '../hooks/useTheme';
 import { api } from '../api';
+import { useAuth } from '../context/AuthContext';
 import './AuthPages.css';
 
 function VerifyEmailPage({ token, onGoLogin }) {
   const { theme, toggleTheme } = useTheme();
+  const { user, signInWithToken } = useAuth();
   const [status, setStatus] = useState('verifying'); // verifying | success | expired | error
 
   useEffect(() => {
     if (!token) { setStatus('error'); return; }
     api.verifyEmail(token)
-      .then(() => setStatus('success'))
+      .then((res) => {
+        // First verification signs the person in, even in a browser where
+        // they weren't signed in (e.g. the phone's default browser).
+        if (res && res.token && res.user) signInWithToken(res.token, res.user);
+        setStatus('success');
+      })
       .catch((err) => {
         if (/expired/i.test(err.message)) setStatus('expired');
         else setStatus('error');
       });
-  }, [token]);
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const content = {
     verifying: {
@@ -28,7 +35,7 @@ function VerifyEmailPage({ token, onGoLogin }) {
       icon: '✅',
       title: 'Email verified!',
       body: "You're all set. Check your inbox for a welcome email with tips to get started.",
-      cta: 'Start using happen →',
+      cta: user ? 'Start using happen →' : 'Sign in to start →',
     },
     expired: {
       icon: '⏱',

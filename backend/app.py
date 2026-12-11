@@ -1406,6 +1406,13 @@ def verify_email():
         frontend_url = _frontend_url()
         app_url = f"{frontend_url}/app"
         _send_email(email, WELCOME_SUBJECT, welcome_html(user.name, app_url, frontend_url))
+        # Sign the person in on the first verification only. The link works
+        # for 24 hours and can be clicked again, so later clicks must not hand
+        # out a session; they go to sign-in as before. This covers the link
+        # opening in a different browser from the one they signed up in.
+        token = create_access_token(identity=str(user.id))
+        return jsonify({'message': 'Email verified successfully.', 'already_verified': False,
+                        'token': token, 'access_token': token, 'user': user.to_dict()}), 200
 
     return jsonify({'message': 'Email verified successfully.', 'already_verified': already_verified}), 200
 

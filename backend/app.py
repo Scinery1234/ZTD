@@ -169,10 +169,11 @@ TIERS = {
     'premium': {'name': 'Premium', 'max_tasks': None,  'price': 19},
 }
 
+# Keep in step with frontend/src/constants/tiers.js and the homepage.
 TIER_FEATURES = {
-    'free':    ['Up to 10 active tasks', 'Basic categories & priorities', 'Drag & drop', '3 Loose Threads', '30-day history'],
-    'pro':     ['Unlimited tasks', 'Pomodoro timer', 'Data export (CSV/JSON)', '10 Loose Threads', '90-day task history'],
-    'premium': ['Everything in Pro', 'Task notes', 'Advanced analytics dashboard', 'Unlimited Loose Threads', 'Full archive (all history)', 'Priority support'],
+    'free':    ['Up to 10 active tasks', 'Hats, goals and Timebox', 'All AI coaches', '3 Loose Threads', '30 days of history'],
+    'pro':     ['Unlimited tasks', 'Focus timer', 'Export to CSV or JSON', '10 Loose Threads', '90 days of history'],
+    'premium': ['Everything in Pro', 'Natural voice, 1 hour a week', 'Calendar sync', 'Task notes', "Today's wins and analytics", 'Unlimited Loose Threads and full history'],
 }
 
 ARCHIVE_DAYS = {'free': 30, 'pro': 90, 'premium': None}   # None = unlimited

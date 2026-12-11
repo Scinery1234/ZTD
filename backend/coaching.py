@@ -760,7 +760,8 @@ class CoachingService:
     """Runs one coaching turn for a user, with optional task capture."""
 
     def __init__(self, db, Task, Hat, check_task_limit, CoachMemory=None,
-                 ChatUndo=None, Goal=None, GoalMilestone=None, ChatThread=None):
+                 ChatUndo=None, Goal=None, GoalMilestone=None, ChatThread=None,
+                 CalendarBusy=None):
         self.db = db
         self.Task = Task
         self.Hat = Hat
@@ -770,10 +771,12 @@ class CoachingService:
         self.Goal = Goal                 # goal-setting framework (guide coach)
         self.GoalMilestone = GoalMilestone
         self.ChatThread = ChatThread     # cross-conversation awareness
+        self.CalendarBusy = CalendarBusy  # meetings read from the user's calendars
         # Task edits are delegated to the task assistant's handlers so coaches
         # share its clash checks, field rules and undo snapshots.
         self._editor = _ai_chat.TaskChatService(db, Task, Hat, ChatUndo,
-                                                check_task_limit)
+                                                check_task_limit,
+                                                CalendarBusy=CalendarBusy)
         self.client = (anthropic.Anthropic(api_key=_ai_chat.api_key())
                        if anthropic is not None else None)
         # (description, hat_id) saved during the current turn — duplicate guard.
@@ -1084,7 +1087,8 @@ class CoachingService:
                 if not item.get("allow_clash"):
                     clash = scheduling.find_clash(
                         self.Task, user.id, sched_date, sched_time,
-                        duration or scheduling.DEFAULT_DURATION)
+                        duration or scheduling.DEFAULT_DURATION,
+                        busy_model=self.CalendarBusy)
                     if clash is not None:
                         clashes.append({
                             "description": desc,

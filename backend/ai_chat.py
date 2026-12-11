@@ -434,7 +434,7 @@ class TaskChatService:
     """Runs the chat loop and executes task mutations for one request."""
 
     def __init__(self, db, Task, Hat, ChatUndo, check_task_limit, CoachMemory=None,
-                 ChatThread=None, Goal=None, GoalMilestone=None):
+                 ChatThread=None, Goal=None, GoalMilestone=None, CalendarBusy=None):
         self.db = db
         self.Task = Task
         self.Hat = Hat
@@ -444,6 +444,7 @@ class TaskChatService:
         self.ChatThread = ChatThread     # cross-conversation awareness
         self.Goal = Goal                 # goals: set/update from chat too
         self.GoalMilestone = GoalMilestone
+        self.CalendarBusy = CalendarBusy  # meetings read from the user's calendars
         self.client = anthropic.Anthropic(api_key=api_key()) if anthropic is not None else None
         # (description, hat_id) pairs created during the current run — guards
         # against the model re-issuing an identical add later in the tool loop.
@@ -795,7 +796,8 @@ class TaskChatService:
                 if not item.get("allow_clash"):
                     clash = scheduling.find_clash(
                         self.Task, user.id, sched_date, sched_time,
-                        duration or scheduling.DEFAULT_DURATION)
+                        duration or scheduling.DEFAULT_DURATION,
+                        busy_model=self.CalendarBusy)
                     if clash is not None:
                         clashes.append({
                             "description": desc,
@@ -888,7 +890,7 @@ class TaskChatService:
                     if not upd.get("allow_clash"):
                         clash = scheduling.find_clash(
                             self.Task, user_id, new_date, new_time, duration,
-                            exclude_id=task.id)
+                            exclude_id=task.id, busy_model=self.CalendarBusy)
                         if clash is not None:
                             clashes.append({
                                 "description": task.description,

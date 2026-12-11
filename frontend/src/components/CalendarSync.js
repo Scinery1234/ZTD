@@ -79,7 +79,7 @@ export default function CalendarSync({ onClose, onSyncComplete }) {
         </div>
 
         <p className="cal-sync-desc">
-          Push your scheduled tasks to your calendar as busy blocks. Others will see when you're unavailable — without seeing task details.
+          Two-way sync. Your scheduled tasks go to your calendar as busy blocks, and your meetings show in the timebox so tasks get planned around them. Move or delete a task's event in your calendar and the task follows.
         </p>
 
         <div className="cal-sync-section-label">Connected calendars</div>
@@ -140,7 +140,7 @@ export default function CalendarSync({ onClose, onSyncComplete }) {
         )}
 
         <p className="cal-sync-note">
-          Only tasks with a scheduled date and time are synced. All-day events are excluded.
+          Only tasks with a scheduled date and time are synced. All-day events, declined meetings and events marked Free don't block time.
           Your timezone ({Intl.DateTimeFormat().resolvedOptions().timeZone}) is used automatically.
         </p>
       </div>

@@ -345,6 +345,7 @@ function TaskApp() {
   const [pomodoroOpen, setPomodoroOpen] = useState(false);
   const [pomodoroTask, setPomodoroTask] = useState(null);
   const [showCalendarSync, setShowCalendarSync] = useState(false);
+  const [calendarSyncNonce, setCalendarSyncNonce] = useState(0);   // bump → timebox re-reads calendars
   const [calendarConnected, setCalendarConnected] = useState(false);
   const [calendarConnectNotice, setCalendarConnectNotice] = useState(null);
 
@@ -430,7 +431,8 @@ function TaskApp() {
         result.tasks.forEach(t => { map[t.id] = t; });
         setTasks(prev => prev.map(t => map[t.id] ? { ...t, ...map[t.id] } : t));
       }
-      alert(`Synced ${result.pushed} task${result.pushed !== 1 ? 's' : ''} to your calendar.`);
+      setCalendarSyncNonce(n => n + 1);
+      alert(`Synced ${result.pushed} task${result.pushed !== 1 ? 's' : ''} with your calendar.`);
     } catch (err) {
       if (err.data?.no_connection) {
         setShowCalendarSync(true);
@@ -945,6 +947,7 @@ function TaskApp() {
               onSyncToCalendar={subscription?.tier === 'premium' ? handleSyncToCalendar : null}
               onCalendarDeleteEvent={subscription?.tier === 'premium' ? handleCalendarDeleteEvent : null}
               calendarConnected={calendarConnected}
+              calendarSyncNonce={calendarSyncNonce}
               onPinPomodoro={subscription?.tier && subscription.tier !== 'free'
                 ? (task) => { setPomodoroTask(task); setPomodoroOpen(true); }
                 : null}
@@ -985,6 +988,7 @@ function TaskApp() {
               setTasks(prev => prev.map(t => map[t.id] ? { ...t, ...map[t.id] } : t));
             }
             setCalendarConnected(true);
+            setCalendarSyncNonce(n => n + 1);
           }}
         />
       )}

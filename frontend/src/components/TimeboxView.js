@@ -285,6 +285,24 @@ function blocksForDate(blocks, dateStr) {
     }));
 }
 
+// ── Calendar events (two-way sync) ───────────────────────────────────────────
+// Meetings read from the user's Google Calendar / Outlook: {provider, id, date,
+// start, end, title}, one piece per day. Read-only here; they block time.
+function calEventsForDate(events, dateStr) {
+  return (events || []).filter(e => e.date === dateStr);
+}
+
+/** Busy ranges in grid minutes (0–1740): this day, plus the next day's early
+ *  hours that show in the overflow zone. */
+function calBusyGrid(events, dateStr) {
+  const next = addDays(dateStr, 1);
+  return (events || []).flatMap(e => {
+    if (e.date === dateStr) return [{ start: parseMinutes(e.start), end: parseMinutes(e.end) }];
+    if (e.date === next) return [{ start: 1440 + parseMinutes(e.start), end: 1440 + parseMinutes(e.end) }];
+    return [];
+  });
+}
+
 function loadMit() {
   try { return JSON.parse(localStorage.getItem('mh_mit_tasks') || '[]'); }
   catch { return []; }
@@ -595,7 +613,7 @@ function TaskEditModal({ task, hats, onSave, onClose }) {
 }
 
 // ── TimeboxDayColumn ─────────────────────────────────────────────────────────
-function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks, onBlockCreate, onBlockRename, onBlockDelete, mitIds, onToggleMit, onUpdateTask, onAddTask, onApplyTaskUpdates, onMarkDone, isWeekView, onEditTask, dismissedIds, onCalendarDeleteEvent, onPinPomodoro, externalDragPreview }) {
+function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks, calEvents, onBlockCreate, onBlockRename, onBlockDelete, mitIds, onToggleMit, onUpdateTask, onAddTask, onApplyTaskUpdates, onMarkDone, isWeekView, onEditTask, dismissedIds, onCalendarDeleteEvent, onPinPomodoro, externalDragPreview }) {
   const gridRef = useRef(null);
   const wrapperRef = useRef(null);
   const dragRafRef = useRef(null);
@@ -664,6 +682,7 @@ function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks
         const offset = b._next ? 1440 : 0;
         return { start: parseMinutes(b.start) + offset, end: parseMinutes(b.end) + offset };
       }),
+      ...calBusyGrid(calEvents, date),
       ...localTasks
         .filter(t => isOnDaysGrid(t, date))
         .map(t => {
@@ -693,7 +712,7 @@ function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks
       api.updateTask(u.id, { scheduled_time: u.scheduled_time, scheduled_date: u.scheduled_date })
     ));
     if (onApplyTaskUpdates) onApplyTaskUpdates(updates);
-  }, [localTasks, blocks, date, windowStart, windowEnd, dismissedIds, onApplyTaskUpdates]);
+  }, [localTasks, blocks, calEvents, date, windowStart, windowEnd, dismissedIds, onApplyTaskUpdates]);
 
   // ── Task / window drag ─────────────────────────────────────────────────────
   const startPointerDrag = useCallback((type, extra, e) => {
@@ -1234,6 +1253,30 @@ function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks
             </div>
           ))}
 
+          {/* Meetings from Google Calendar / Outlook — read-only busy time */}
+          {[
+            ...calEventsForDate(calEvents, date).map(e => ({ ...e, offset: 0 })),
+            ...calEventsForDate(calEvents, addDays(date, 1))
+              .filter(e => parseMinutes(e.start) < OVERFLOW_HOURS * 60)
+              .map(e => ({ ...e, offset: 1440 })),
+          ].map(e => {
+            const top = (e.offset + parseMinutes(e.start)) * PX_PER_MIN;
+            const height = Math.max(8, (parseMinutes(e.end) - parseMinutes(e.start)) * PX_PER_MIN);
+            const source = e.provider === 'google' ? 'Google Calendar' : 'Outlook';
+            return (
+              <div
+                key={`${e.provider}-${e.id}-${e.date}`}
+                className={`timebox-calevent timebox-calevent--${e.provider}`}
+                style={{ top, height }}
+                title={`${e.title} · ${e.start}–${e.end} · from ${source}. Edit it in ${source}.`}
+                onClick={(ev) => ev.stopPropagation()}
+                onMouseDown={(ev) => ev.stopPropagation()}
+              >
+                <span className="timebox-calevent-label">{e.title} · {e.start}–{e.end}</span>
+              </div>
+            );
+          })}
+
           {/* Active drag preview */}
           {blockDrag && blockDrag.endMin !== blockDrag.startMin && (
             <div
@@ -1615,12 +1658,13 @@ function SortablePoolChip({ task, hats, mitIds, onDismiss, onEdit, onToggleMit, 
 }
 
 // ── TimeboxView (main) ────────────────────────────────────────────────────────
-function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onMarkDone, maxHistoryDays = 14, onSyncToCalendar, onCalendarDeleteEvent, calendarConnected, onPinPomodoro }) {
+function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onMarkDone, maxHistoryDays = 14, onSyncToCalendar, onCalendarDeleteEvent, calendarConnected, calendarSyncNonce = 0, onPinPomodoro }) {
   const [subView, setSubView] = useState('day');
   const [dayOffset, setDayOffset] = useState(0);
   const [mitIds, setMitIds] = useState(() => new Set(loadMit()));
   const [dayWindows, setDayWindows] = useState(loadDayWindows);
   const [blocks, setBlocks] = useState([]);   // server-synced block rules
+  const [calEvents, setCalEvents] = useState([]);   // meetings from connected calendars
   const [weekStartOffset, setWeekStartOffset] = useState(0);
   const [editingTask, setEditingTask] = useState(null);
   const [undoStack, setUndoStack] = useState([]);   // scheduling snapshots
@@ -1659,6 +1703,36 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
 
   const weekDates = getWeekDates(weekStartOffset);
   const selectedDay = (() => { const d = new Date(); d.setDate(d.getDate() + dayOffset); return toLocalDateStr(d); })();
+
+  // ── Two-way calendar sync: read the days on screen ─────────────────────────
+  // Shows meetings from Google Calendar / Outlook, and brings back any task
+  // whose event was moved or deleted there. Re-reads when the visible days
+  // change, after a push (calendarSyncNonce), and when the tab regains focus.
+  const pullStart = subView === 'week' ? weekDates[0] : selectedDay;
+  const pullEnd = addDays(subView === 'week' ? weekDates[6] : selectedDay, 1);
+  const lastPullRef = useRef(0);
+  const pullCalendars = useCallback(async () => {
+    if (!calendarConnected) { setCalEvents([]); return; }
+    lastPullRef.current = Date.now();
+    try {
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const result = await api.calendarPull(pullStart, pullEnd, timezone);
+      setCalEvents(result.events || []);
+      if (result.tasks?.length && onApplyTaskUpdates) onApplyTaskUpdates(result.tasks);
+    } catch (err) {
+      console.error('Could not read calendars:', err);
+    }
+  }, [calendarConnected, pullStart, pullEnd, onApplyTaskUpdates]);
+
+  useEffect(() => { pullCalendars(); }, [pullCalendars, calendarSyncNonce]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      if (Date.now() - lastPullRef.current > 60 * 1000) pullCalendars();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [pullCalendars]);
 
   const canGoBack = weekStartOffset > -maxHistoryDays;
   const canGoForward = weekStartOffset < 90; // allow up to 90 days forward for everyone
@@ -1901,6 +1975,7 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
     const allBlocked = [
       ...blocksForDate(blocks, date)
         .map(b => ({ start: parseMinutes(b.start), end: parseMinutes(b.end) })),
+      ...calBusyGrid(calEvents, date),
       ...taskSource
         .filter(t => isOnDaysGrid(t, date))
         .map(t => { const gs = taskGridMinutes(t, date); return { start: gs, end: gs + (t.duration || 30) }; }),
@@ -1912,7 +1987,7 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
     const scheduled = gridMinsToSchedule(slot, date);
     pushUndo([task.id], 'schedule');
     await onUpdate(task.id, { scheduled_time: scheduled.scheduled_time, scheduled_date: scheduled.scheduled_date });
-  }, [selectedDay, dayWindows, blocks, tasks, futureTasks, dayOffset, onUpdate, pushUndo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedDay, dayWindows, blocks, calEvents, tasks, futureTasks, dayOffset, onUpdate, pushUndo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleToggleMit = (taskId) => {
     setMitIds(prev => {
@@ -1987,6 +2062,7 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
     tasks,
     hats,
     blocks,
+    calEvents,
     onBlockCreate: handleBlockCreate,
     onBlockRename: handleBlockRename,
     onBlockDelete: handleBlockDelete,

@@ -1,0 +1,265 @@
+"""
+Two-way calendar sync: reading Google Calendar / Outlook back into the app.
+
+Google and Microsoft are faked: each test sets what the "calendar" holds and
+checks what the app makes of it.
+
+    python -m pytest tests/test_calendar_two_way.py
+"""
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+_DB_FD, _DB_PATH = tempfile.mkstemp(suffix='.db')
+os.close(_DB_FD)
+os.environ.setdefault('DATABASE_URL', f'sqlite:///{_DB_PATH}')
+os.environ.setdefault('JWT_SECRET_KEY', 'test-secret')
+
+import backend.app as appmod  # noqa: E402
+from backend.app import (app, db, limiter, User, Task, CalendarConnection,  # noqa: E402
+                         CalendarBusy)
+from backend import calendar_sync, scheduling  # noqa: E402
+
+limiter.enabled = False
+TZ = 'Australia/Sydney'          # +11:00 in December
+
+
+def g_event(eid, start, end, **extra):
+    ev = {'id': eid, 'summary': extra.pop('summary', eid), 'status': 'confirmed',
+          'start': {'dateTime': start}, 'end': {'dateTime': end}}
+    ev.update(extra)
+    return ev
+
+
+class FakeGoogle:
+    """Stands in for the Google list/get calls."""
+
+    def __init__(self):
+        self.events = {}
+
+    def list(self, conn, start_utc, end_utc):
+        return list(self.events.values())
+
+    def get(self, conn, event_id):
+        if event_id not in self.events:
+            raise appmod._EventGone()
+        return self.events[event_id]
+
+
+class TwoWayTests(unittest.TestCase):
+    def setUp(self):
+        self.ctx = app.app_context()
+        self.ctx.push()
+        db.drop_all()
+        db.create_all()
+        self.client = app.test_client()
+        res = self.client.post('/api/auth/register', json={
+            'name': 'T', 'email': 'two@example.com', 'password': 'password123'})
+        self.auth = {'Authorization': f"Bearer {res.get_json()['access_token']}"}
+        self.user = User.query.filter_by(email='two@example.com').first()
+        self.user.tier = 'premium'
+        db.session.add(CalendarConnection(user_id=self.user.id, provider='google',
+                                          access_token='x', refresh_token='y'))
+        db.session.commit()
+        self.google = FakeGoogle()
+        entry = appmod._CAL['google']
+        self.cal_patch = mock.patch.dict(appmod._CAL, {'google': (
+            entry[0], entry[1], self.google.list, self.google.get, entry[4], entry[5])})
+        self.cal_patch.start()
+
+    def tearDown(self):
+        self.cal_patch.stop()
+        db.session.remove()
+        db.drop_all()
+        self.ctx.pop()
+
+    def pull(self, start='2026-12-14', end='2026-12-14'):
+        res = self.client.post('/api/calendar/pull', headers=self.auth,
+                               json={'start': start, 'end': end, 'timezone': TZ})
+        self.assertEqual(res.status_code, 200, res.get_json())
+        return res.get_json()
+
+    def linked_task(self, date='2026-12-14', time='10:00', duration=30, synced=True):
+        t = Task(user_id=self.user.id, description='Write report', duration=duration,
+                 scheduled_date=date, scheduled_time=time, gcal_event_id='ev-task')
+        if synced:
+            t.gcal_synced_slot = calendar_sync.slot_string(date, time, duration)
+        db.session.add(t)
+        db.session.commit()
+        return t
+
+    # ── reading meetings ──────────────────────────────────────────────────
+    def test_meetings_come_back_as_busy_time_in_local_time(self):
+        self.google.events = {
+            'm1': g_event('m1', '2026-12-13T22:00:00Z', '2026-12-13T23:00:00Z',
+                          summary='Standup'),                          # 09:00 Sydney
+            'free': g_event('free', '2026-12-14T01:00:00Z', '2026-12-14T02:00:00Z',
+                            transparency='transparent'),
+            'allday': {'id': 'allday', 'status': 'confirmed',
+                       'start': {'date': '2026-12-14'}, 'end': {'date': '2026-12-15'}},
+            'declined': g_event('declined', '2026-12-14T03:00:00Z', '2026-12-14T04:00:00Z',
+                                attendees=[{'self': True, 'responseStatus': 'declined'}]),
+        }
+        data = self.pull()
+        self.assertEqual(data['events'], [{'provider': 'google', 'id': 'm1', 'date': '2026-12-14',
+                                           'start': '09:00', 'end': '10:00', 'title': 'Standup'}])
+        self.assertEqual(data['tasks'], [])
+
+    def test_the_apps_own_events_are_not_shown_as_meetings(self):
+        self.linked_task()
+        self.google.events = {'ev-task': g_event('ev-task', '2026-12-14T10:00:00+11:00',
+                                                 '2026-12-14T10:30:00+11:00')}
+        self.assertEqual(self.pull()['events'], [])
+
+    def test_a_late_meeting_is_split_at_midnight(self):
+        self.google.events = {'late': g_event('late', '2026-12-14T23:00:00+11:00',
+                                              '2026-12-15T01:00:00+11:00')}
+        events = self.pull('2026-12-14', '2026-12-15')['events']
+        self.assertEqual([(e['date'], e['start'], e['end']) for e in events],
+                         [('2026-12-14', '23:00', '24:00'), ('2026-12-15', '00:00', '01:00')])
+
+    def test_each_pull_replaces_the_cache_for_its_days(self):
+        self.google.events = {'m1': g_event('m1', '2026-12-14T09:00:00+11:00',
+                                            '2026-12-14T10:00:00+11:00')}
+        self.pull()
+        self.google.events = {}
+        self.assertEqual(self.pull()['events'], [])
+        self.assertEqual(CalendarBusy.query.count(), 0)
+
+    # ── changes made in the calendar flow back ─────────────────────────────
+    def test_moving_the_event_in_the_calendar_moves_the_task(self):
+        t = self.linked_task()
+        self.google.events = {'ev-task': g_event('ev-task', '2026-12-14T14:00:00+11:00',
+                                                 '2026-12-14T15:00:00+11:00')}
+        data = self.pull()
+        self.assertEqual(len(data['tasks']), 1)
+        t = db.session.get(Task, t.id)
+        self.assertEqual((t.scheduled_date, t.scheduled_time, t.duration),
+                         ('2026-12-14', '14:00', 60))
+        self.assertEqual(t.gcal_synced_slot, '2026-12-14 14:00/60')
+
+    def test_moving_it_to_another_day_outside_the_window_is_found(self):
+        t = self.linked_task()
+        self.google.events = {'ev-task': g_event('ev-task', '2026-12-20T09:00:00+11:00',
+                                                 '2026-12-20T09:30:00+11:00')}
+        self.google.list = lambda *a: []          # not in this window's listing
+        appmod._CAL['google'] = (*appmod._CAL['google'][:2], self.google.list,
+                                 *appmod._CAL['google'][3:])
+        self.pull()
+        self.assertEqual(db.session.get(Task, t.id).scheduled_date, '2026-12-20')
+
+    def test_an_unpushed_app_edit_is_not_undone(self):
+        t = self.linked_task()                     # synced at 10:00
+        t.scheduled_time = '16:00'                 # moved in the app, not pushed
+        db.session.commit()
+        self.google.events = {'ev-task': g_event('ev-task', '2026-12-14T10:00:00+11:00',
+                                                 '2026-12-14T10:30:00+11:00')}
+        self.assertEqual(self.pull()['tasks'], [])
+        self.assertEqual(db.session.get(Task, t.id).scheduled_time, '16:00')
+
+    def test_deleting_the_event_unschedules_the_task_but_keeps_it(self):
+        t = self.linked_task()
+        self.google.events = {}
+        self.pull()
+        t = db.session.get(Task, t.id)
+        self.assertIsNotNone(t)
+        self.assertIsNone(t.scheduled_time)
+        self.assertIsNone(t.gcal_event_id)
+
+    def test_older_links_get_a_baseline_and_nothing_moves(self):
+        t = self.linked_task(synced=False)
+        self.google.events = {'ev-task': g_event('ev-task', '2026-12-14T12:00:00+11:00',
+                                                 '2026-12-14T12:30:00+11:00')}
+        self.assertEqual(self.pull()['tasks'], [])
+        t = db.session.get(Task, t.id)
+        self.assertEqual(t.scheduled_time, '10:00')
+        self.assertEqual(t.gcal_synced_slot, '2026-12-14 12:00/30')
+
+    def test_a_read_error_never_unschedules_anything(self):
+        t = self.linked_task()
+
+        def broken(*a):
+            raise RuntimeError('token revoked')
+        appmod._CAL['google'] = (*appmod._CAL['google'][:2], broken, broken,
+                                 *appmod._CAL['google'][4:])
+        data = self.pull()
+        self.assertEqual(data['errors'][0]['provider'], 'google')
+        self.assertEqual(db.session.get(Task, t.id).scheduled_time, '10:00')
+
+    # ── pushing respects calendar edits ────────────────────────────────────
+    def test_push_takes_a_calendar_move_instead_of_overwriting_it(self):
+        t = self.linked_task()
+        self.google.events = {'ev-task': g_event('ev-task', '2026-12-14T14:00:00+11:00',
+                                                 '2026-12-14T14:30:00+11:00')}
+        pushed = []
+        with mock.patch.object(appmod, '_google_push',
+                               side_effect=lambda task, conn, tz: pushed.append(task.scheduled_time) or 'ev-task'):
+            res = self.client.post('/api/calendar/push', headers=self.auth, json={'timezone': TZ})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(pushed, ['14:00'])
+        self.assertEqual(db.session.get(Task, t.id).gcal_synced_slot, '2026-12-14 14:00/30')
+
+    def test_push_records_the_synced_slot(self):
+        t = Task(user_id=self.user.id, description='New', duration=45,
+                 scheduled_date='2026-12-14', scheduled_time='08:00')
+        db.session.add(t)
+        db.session.commit()
+        with mock.patch.object(appmod, '_google_push', return_value='new-ev'):
+            self.client.post('/api/calendar/push', headers=self.auth, json={'timezone': TZ})
+        t = db.session.get(Task, t.id)
+        self.assertEqual((t.gcal_event_id, t.gcal_synced_slot), ('new-ev', '2026-12-14 08:00/45'))
+
+    # ── access and housekeeping ────────────────────────────────────────────
+    def test_premium_only_and_range_checked(self):
+        res = self.client.post('/api/calendar/pull', headers=self.auth,
+                               json={'start': '2026-12-01', 'end': '2027-02-01', 'timezone': TZ})
+        self.assertEqual(res.status_code, 400)
+        self.user.tier = 'pro'
+        db.session.commit()
+        res = self.client.post('/api/calendar/pull', headers=self.auth,
+                               json={'start': '2026-12-14', 'end': '2026-12-14'})
+        self.assertEqual(res.status_code, 403)
+
+    def test_disconnect_forgets_the_calendar(self):
+        self.google.events = {'m1': g_event('m1', '2026-12-14T09:00:00+11:00',
+                                            '2026-12-14T10:00:00+11:00')}
+        self.pull()
+        self.assertEqual(CalendarBusy.query.count(), 1)
+        self.client.delete('/api/calendar/disconnect/google', headers=self.auth)
+        self.assertEqual(CalendarBusy.query.count(), 0)
+
+    def test_the_ai_sees_meetings_as_clashes(self):
+        self.google.events = {'m1': g_event('m1', '2026-12-14T09:00:00+11:00',
+                                            '2026-12-14T10:00:00+11:00', summary='Dentist')}
+        self.pull()
+        clash = scheduling.find_clash(Task, self.user.id, '2026-12-14', '09:30', 30,
+                                      busy_model=CalendarBusy)
+        self.assertEqual(clash.description, 'Dentist (on your calendar)')
+        self.assertEqual(scheduling.clash_info(clash)['conflict_time'], '09:00–10:00')
+        self.assertIsNone(scheduling.find_clash(Task, self.user.id, '2026-12-14', '10:00', 30,
+                                                busy_model=CalendarBusy))
+
+
+class OutlookParsingTests(unittest.TestCase):
+    def test_graph_times_with_seven_digit_fractions(self):
+        ev = {'id': 'o1', 'subject': 'Review', 'showAs': 'busy',
+              'start': {'dateTime': '2026-12-13T22:00:00.0000000', 'timeZone': 'UTC'},
+              'end': {'dateTime': '2026-12-13T23:30:00.0000000', 'timeZone': 'UTC'}}
+        busy = calendar_sync.ms_busy(ev, calendar_sync.tz_of(TZ))
+        self.assertEqual(calendar_sync.day_segments(busy),
+                         [{'date': '2026-12-14', 'start': '09:00', 'end': '10:30'}])
+        self.assertEqual(calendar_sync.ms_event_slot(ev, calendar_sync.tz_of(TZ)),
+                         '2026-12-14 09:00/90')
+
+    def test_free_declined_cancelled_and_all_day_are_skipped(self):
+        base = {'start': {'dateTime': '2026-12-14T00:00:00', 'timeZone': 'UTC'},
+                'end': {'dateTime': '2026-12-14T01:00:00', 'timeZone': 'UTC'}}
+        tz = calendar_sync.tz_of(TZ)
+        for extra in ({'showAs': 'free'}, {'isCancelled': True}, {'isAllDay': True},
+                      {'responseStatus': {'response': 'declined'}}):
+            self.assertIsNone(calendar_sync.ms_busy({**base, **extra}, tz), extra)
+
+
+if __name__ == '__main__':
+    unittest.main()

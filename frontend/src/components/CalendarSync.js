@@ -96,6 +96,23 @@ function SyncPrefs({ provider, label, prefs, hats, onChange }) {
         </span>
       </label>
 
+      {prefs.read_meetings && (
+        <div className="cal-prefs-sub">
+          <label className="cal-prefs-row">
+            <input type="checkbox" checked={prefs.ai_sees_titles}
+                   onChange={e => save({ ai_sees_titles: e.target.checked })} />
+            <span>
+              <strong>Let coaches see my meeting names</strong>
+              <small>
+                Off: coaches avoid your meetings but only know the time is busy.
+                On: they can say “that clashes with Dentist” — meeting names are
+                then shared with Anthropic, which runs the coaches.
+              </small>
+            </span>
+          </label>
+        </div>
+      )}
+
       <label className="cal-prefs-row">
         <input type="checkbox" checked={prefs.follow_changes}
                onChange={e => save({ follow_changes: e.target.checked })} />

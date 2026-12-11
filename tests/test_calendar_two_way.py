@@ -239,6 +239,12 @@ class TwoWayTests(CalendarCase):
         self.pull()
         clash = scheduling.find_clash(Task, self.user.id, '2026-12-14', '09:30', 30,
                                       busy_model=CalendarBusy)
+        # Meeting names stay private from the AI unless the user opts in.
+        self.assertEqual(clash.description, 'an event on your calendar')
+        self.client.put('/api/calendar/prefs/google', headers=self.auth,
+                        json={'ai_sees_titles': True})
+        clash = scheduling.find_clash(Task, self.user.id, '2026-12-14', '09:30', 30,
+                                      busy_model=CalendarBusy)
         self.assertEqual(clash.description, 'Dentist (on your calendar)')
         self.assertEqual(scheduling.clash_info(clash)['conflict_time'], '09:00–10:00')
         self.assertIsNone(scheduling.find_clash(Task, self.user.id, '2026-12-14', '10:00', 30,

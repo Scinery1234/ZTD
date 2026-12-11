@@ -17,6 +17,12 @@ before preferences existed.
     follow_changes When a task's event is moved or deleted in this calendar,
                    update the task. Off: the app's copy always wins, and the
                    next sync puts the event back where the task is.
+    ai_sees_titles Let the AI coaches see this calendar's meeting names, so a
+                   clash reads "that clashes with Dentist". Off by default:
+                   coaches still avoid the time but only learn that it's busy,
+                   so no meeting names are sent to the AI provider. Opt-in,
+                   because Google's Limited Use policy asks for clear consent
+                   before calendar data goes to a third party.
 """
 from __future__ import annotations
 
@@ -28,6 +34,7 @@ DEFAULTS = {
     'hat_ids': None,
     'read_meetings': True,
     'follow_changes': True,
+    'ai_sees_titles': False,
 }
 EVENT_TITLES = ('task', 'busy')
 BUSY_TITLE = 'Busy'
@@ -58,7 +65,7 @@ def validate(current, changes):
     for key, value in changes.items():
         if key not in DEFAULTS:
             return None, f'Unknown setting: {key}'
-        if key in ('send_tasks', 'read_meetings', 'follow_changes'):
+        if key in ('send_tasks', 'read_meetings', 'follow_changes', 'ai_sees_titles'):
             if not isinstance(value, bool):
                 return None, f'{key} must be true or false'
         elif key == 'event_titles':

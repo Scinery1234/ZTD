@@ -376,6 +376,16 @@ class CalendarBusy(db.Model):
         return {'provider': self.provider, 'id': self.event_id, 'date': self.date,
                 'start': self.start, 'end': self.end, 'title': self.title or ''}
 
+    @classmethod
+    def for_ai(cls, user_id, date_str):
+        """Busy time on one day as the AI may see it: (start, end, title),
+        where title is None unless the user let coaches see meeting names
+        for that calendar (calendar_prefs ai_sees_titles)."""
+        allowed = {c.provider for c in CalendarConnection.query.filter_by(user_id=user_id).all()
+                   if c.prefs_dict()['ai_sees_titles']}
+        return [(b.start, b.end, (b.title or None) if b.provider in allowed else None)
+                for b in cls.query.filter_by(user_id=user_id, date=date_str).all()]
+
 
 class ChatUndo(db.Model):
     """One per AI-chat turn that mutated tasks. Stores inverse operations so the

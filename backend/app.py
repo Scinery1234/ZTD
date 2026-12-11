@@ -3,7 +3,7 @@ from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
-from sqlalchemy import text
+from sqlalchemy import text, event as sa_event
 from sqlalchemy.exc import DatabaseError
 from contextlib import contextmanager
 from flask_jwt_extended import (
@@ -385,6 +385,34 @@ class CalendarBusy(db.Model):
                    if c.prefs_dict()['ai_sees_titles']}
         return [(b.start, b.end, (b.title or None) if b.provider in allowed else None)
                 for b in cls.query.filter_by(user_id=user_id, date=date_str).all()]
+
+
+class CalendarOrphan(db.Model):
+    """A calendar event whose task was deleted. Tasks are deleted from many
+    places (the list, the timebox, the AI, undo); recording the event here,
+    at the database level, means none of them leave it stranded in the
+    user's calendar. The next sync removes it, if the user lets removals sync."""
+    __tablename__ = 'calendar_orphan'
+    id         = db.Column(db.Integer, primary_key=True)
+    user_id    = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    provider   = db.Column(db.String(20), nullable=False)
+    event_id   = db.Column(db.String(300), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+@sa_event.listens_for(Task, 'before_delete')
+def _remember_task_calendar_events(mapper, connection, target):
+    """A deleted task's events become orphans to clean up. Completing a task
+    deletes its row too, but sets _keep_calendar_event: the event stays in the
+    calendar as a record of what was done."""
+    if getattr(target, '_keep_calendar_event', False):
+        return
+    for provider, event_id in (('google', target.gcal_event_id),
+                               ('microsoft', target.ms_event_id)):
+        if event_id:
+            connection.execute(CalendarOrphan.__table__.insert().values(
+                user_id=target.user_id, provider=provider, event_id=event_id,
+                created_at=datetime.utcnow()))
 
 
 class ChatUndo(db.Model):
@@ -894,16 +922,26 @@ def _google_push(task, conn, timezone='UTC'):
     return event['id']
 
 
-def _google_delete(task, conn):
+def _google_delete_id(conn, event_id):
     from googleapiclient.discovery import build
+    from googleapiclient.errors import HttpError
+    try:
+        svc = build('calendar', 'v3', credentials=_google_credentials(conn), cache_discovery=False)
+        svc.events().delete(calendarId=conn.calendar_id or 'primary', eventId=event_id).execute()
+    except HttpError as exc:
+        if getattr(getattr(exc, 'resp', None), 'status', None) not in (404, 410):
+            raise                   # a real failure: try again next sync
+        # already deleted
+
+
+def _google_delete(task, conn):
     from googleapiclient.errors import HttpError
     if not task.gcal_event_id:
         return
     try:
-        svc = build('calendar', 'v3', credentials=_google_credentials(conn), cache_discovery=False)
-        svc.events().delete(calendarId=conn.calendar_id or 'primary', eventId=task.gcal_event_id).execute()
+        _google_delete_id(conn, task.gcal_event_id)
     except HttpError:
-        pass  # already deleted
+        pass
     task.gcal_event_id = None
 
 
@@ -954,14 +992,19 @@ def _ms_push(task, conn, timezone='UTC'):
     return r.json()['id']
 
 
-def _ms_delete(task, conn):
+def _ms_delete_id(conn, event_id):
     import requests as req
+    headers = {'Authorization': f'Bearer {_ms_access_token(conn)}'}
+    r = req.delete(f'https://graph.microsoft.com/v1.0/me/events/{event_id}', headers=headers, timeout=10)
+    if not r.ok and r.status_code not in (404, 410):
+        r.raise_for_status()
+
+
+def _ms_delete(task, conn):
     if not task.ms_event_id:
         return
     try:
-        token = _ms_access_token(conn)
-        headers = {'Authorization': f'Bearer {token}'}
-        req.delete(f'https://graph.microsoft.com/v1.0/me/events/{task.ms_event_id}', headers=headers, timeout=10)
+        _ms_delete_id(conn, task.ms_event_id)
     except Exception:
         pass
     task.ms_event_id = None
@@ -1493,7 +1536,8 @@ def delete_account():
     # Every table that carries user data. Milestones go before goals so the
     # child rows never outlive their parent.
     for model in (GoalMilestone, Goal, CoachMemory, TimeboxDismissed,
-                  ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarBusy, CalendarConnection,
+                  ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarBusy, CalendarOrphan,
+                  CalendarConnection,
                   VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder, VoicePlan):
         model.query.filter_by(user_id=user_id).delete(synchronize_session=False)
 
@@ -1800,6 +1844,7 @@ def mark_task_done(task_id):
         last_done=today.strftime("%Y-%m-%d") if task.recurring else None,
     )
     db.session.add(done_task)
+    task._keep_calendar_event = True      # a finished task's event stays as a record
     db.session.delete(task)
 
     # Goal → milestones → tasks: finishing the last open task linked to a
@@ -2540,60 +2585,150 @@ def calendar_push():
         q = q.filter(Task.id.in_(task_ids))
     tasks_to_sync = q.all()
 
+    result = _sync_tasks(tasks_to_sync, connections, timezone, reconcile=True,
+                         push_to=lambda conn, task: True)
+    # Events of deleted tasks: a manual sync always tidies them up.
+    result['removed'] += _clear_orphans(user_id, connections, result['errors'])
+    db.session.commit()
+    return jsonify({**result, 'tasks': [t.to_dict() for t in tasks_to_sync]})
+
+
+def _delete_event(task, conn):
+    """Remove a task's event from one calendar and forget the link."""
+    id_field, slot_field = _CAL[conn.provider][:2]
+    (_google_delete_id if conn.provider == 'google' else _ms_delete_id)(conn, getattr(task, id_field))
+    setattr(task, id_field, None)
+    setattr(task, slot_field, None)
+
+
+def _sync_tasks(tasks, connections, timezone, reconcile, push_to):
+    """Send tasks to the connected calendars.
+
+    reconcile: first take any move/deletion made in the calendar since the
+    last sync (manual Sync). Auto-sync skips it: it runs because of an app
+    edit made seconds ago, which is the newer intent.
+    push_to(conn, task): whether this run should send the task to conn, on
+    top of the calendar's own preferences (hats, sending on/off).
+    Returns {'pushed', 'removed', 'errors'}."""
     tz = calendar_sync.tz_of(timezone)
     for conn in connections:
         conn._tz_name = timezone
-    pushed = 0
-    removed = 0
+    pushed = removed = 0
     errors = []
-    for task in tasks_to_sync:
-        # Two-way: if the user moved or deleted this task's event in their
-        # calendar since the last sync, take that change first instead of
-        # overwriting it with the app's older copy.
-        for conn in connections:
-            if conn.provider not in _CAL or not conn.prefs_dict()['follow_changes']:
-                continue
-            id_field, _slot, _list, get_fn, _busy, slot_fn = _CAL[conn.provider]
-            event_id = getattr(task, id_field)
-            if not event_id:
-                continue
-            try:
-                ev_slot = slot_fn(get_fn(conn, event_id), tz)
-            except _EventGone:
-                ev_slot = None
-            except Exception:
-                continue                    # push below will update or recreate it
-            _apply_calendar_change(task, conn.provider, ev_slot, connections)
+    for task in tasks:
+        if reconcile:
+            for conn in connections:
+                if conn.provider not in _CAL or not conn.prefs_dict()['follow_changes']:
+                    continue
+                id_field, _slot, _list, get_fn, _busy, slot_fn = _CAL[conn.provider]
+                event_id = getattr(task, id_field)
+                if not event_id:
+                    continue
+                try:
+                    ev_slot = slot_fn(get_fn(conn, event_id), tz)
+                except _EventGone:
+                    ev_slot = None
+                except Exception:
+                    continue                # the push below updates or recreates it
+                _apply_calendar_change(task, conn.provider, ev_slot, connections)
         if not (task.scheduled_date and task.scheduled_time):
             continue                        # deleted in the calendar: now unscheduled
         for conn in connections:
             if conn.provider not in _CAL:
                 continue
+            id_field, slot_field = _CAL[conn.provider][:2]
             if not calendar_prefs.sends(conn.prefs_dict(), task):
                 # Not sent here (any more): take back an event we put there before.
-                id_field, slot_field = _CAL[conn.provider][:2]
                 if getattr(task, id_field):
                     try:
-                        (_google_delete if conn.provider == 'google' else _ms_delete)(task, conn)
-                        setattr(task, slot_field, None)
+                        _delete_event(task, conn)
                         removed += 1
                     except Exception as exc:
                         errors.append({'task_id': task.id, 'provider': conn.provider, 'error': str(exc)})
                 continue
+            if not push_to(conn, task):
+                continue
             try:
-                if conn.provider == 'google':
-                    task.gcal_event_id = _google_push(task, conn, timezone)
-                    task.gcal_synced_slot = _task_slot(task)
-                elif conn.provider == 'microsoft':
-                    task.ms_event_id = _ms_push(task, conn, timezone)
-                    task.ms_synced_slot = _task_slot(task)
+                push = _google_push if conn.provider == 'google' else _ms_push
+                setattr(task, id_field, push(task, conn, timezone))
+                setattr(task, slot_field, _task_slot(task))
                 pushed += 1
             except Exception as exc:
                 errors.append({'task_id': task.id, 'provider': conn.provider, 'error': str(exc)})
+    return {'pushed': pushed, 'removed': removed, 'errors': errors}
 
+
+def _clear_orphans(user_id, connections, errors):
+    """Remove events whose tasks were deleted, from each given calendar.
+    Ones that fail stay recorded and are tried again next time."""
+    removed = 0
+    for conn in connections:
+        if conn.provider not in _CAL:
+            continue
+        for orphan in CalendarOrphan.query.filter_by(user_id=user_id, provider=conn.provider).all():
+            try:
+                (_google_delete_id if conn.provider == 'google' else _ms_delete_id)(conn, orphan.event_id)
+                db.session.delete(orphan)
+                removed += 1
+            except Exception as exc:
+                errors.append({'provider': conn.provider, 'error': str(exc)[:300]})
+    return removed
+
+
+@app.route('/api/calendar/auto', methods=['POST'])
+@jwt_required()
+@limiter.limit('60 per minute')
+def calendar_auto():
+    """Automatic sync, sent by the app a moment after tasks change.
+
+    Body: {add: [task ids put on the timebox], change: [ids whose time,
+    length or name changed], remove: [ids taken off the timebox], timezone}.
+    Each calendar only gets the kinds of change its preferences let sync
+    automatically (calendar_prefs.auto). Events of deleted tasks are cleared
+    too, where removals sync automatically. Returns the updated tasks."""
+    user_id = int(get_jwt_identity())
+    user = db.session.get(User, user_id)
+    if not user or user.tier != 'premium':
+        return jsonify({'error': 'Premium subscription required'}), 403
+    connections = [c for c in CalendarConnection.query.filter_by(user_id=user_id).all()
+                   if c.provider in _CAL]
+    data = request.json or {}
+    timezone = data.get('timezone') or 'UTC'
+
+    def ids(key):
+        raw = data.get(key) or []
+        return {i for i in raw if isinstance(i, int) and not isinstance(i, bool)} if isinstance(raw, list) else set()
+    add_ids, change_ids, remove_ids = ids('add'), ids('change'), ids('remove')
+
+    touched = add_ids | change_ids | remove_ids
+    tasks = (Task.query.filter(Task.user_id == user_id, Task.id.in_(touched)).all()
+             if touched else [])
+    by_kind = {t.id: ('add' if t.id in add_ids else 'change') for t in tasks}
+
+    to_send = [t for t in tasks if t.id in add_ids | change_ids]
+    result = _sync_tasks(
+        to_send, connections, timezone, reconcile=False,
+        push_to=lambda conn, task: calendar_prefs.auto(conn.prefs_dict(), by_kind[task.id]))
+
+    for task in tasks:
+        if task.id not in remove_ids or (task.scheduled_date and task.scheduled_time):
+            continue
+        for conn in connections:
+            if not calendar_prefs.auto(conn.prefs_dict(), 'remove'):
+                continue
+            if getattr(task, _CAL[conn.provider][0]):
+                try:
+                    _delete_event(task, conn)
+                    result['removed'] += 1
+                except Exception as exc:
+                    result['errors'].append({'task_id': task.id, 'provider': conn.provider,
+                                             'error': str(exc)})
+
+    result['removed'] += _clear_orphans(
+        user_id, [c for c in connections if calendar_prefs.auto(c.prefs_dict(), 'remove')],
+        result['errors'])
     db.session.commit()
-    return jsonify({'pushed': pushed, 'removed': removed, 'errors': errors,
-                    'tasks': [t.to_dict() for t in tasks_to_sync]})
+    return jsonify({**result, 'tasks': [t.to_dict() for t in tasks]})
 
 
 @app.route('/api/calendar/prefs/<provider>', methods=['PUT'])
@@ -2667,8 +2802,9 @@ def calendar_disconnect(provider):
         Task.query.filter_by(user_id=user_id).filter(
             Task.ms_event_id.isnot(None)
         ).update({'ms_event_id': None, 'ms_synced_slot': None})
-    # Forget what we read from that calendar.
+    # Forget what we read from that calendar, and events we can no longer reach.
     CalendarBusy.query.filter_by(user_id=user_id, provider=provider).delete(synchronize_session=False)
+    CalendarOrphan.query.filter_by(user_id=user_id, provider=provider).delete(synchronize_session=False)
 
     db.session.delete(conn)
     db.session.commit()

@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { isNative, syncReminders } from './native';
 import { api } from './api';
 import { asArray } from './utils/arrays';
+import useCalendarAutoSync from './hooks/useCalendarAutoSync';
 import TaskList from './components/TaskList';
 import TaskForm from './components/TaskForm';
 import TaskFilters from './components/TaskFilters';
@@ -347,6 +348,8 @@ function TaskApp() {
   const [showCalendarSync, setShowCalendarSync] = useState(false);
   const [calendarSyncNonce, setCalendarSyncNonce] = useState(0);   // bump → timebox re-reads calendars
   const [calendarConnected, setCalendarConnected] = useState(false);
+  const [calendarConns, setCalendarConns] = useState([]);   // connections with their prefs
+  const [tasksLoaded, setTasksLoaded] = useState(false);
   const [calendarConnectNotice, setCalendarConnectNotice] = useState(null);
 
   // Collapsible main column (desktop only — mobile stacks the panels)
@@ -413,7 +416,7 @@ function TaskApp() {
   useEffect(() => {
     if (subscription?.tier === 'premium') {
       api.calendarConnections()
-        .then(conns => setCalendarConnected(conns.length > 0))
+        .then(conns => { setCalendarConns(conns); setCalendarConnected(conns.length > 0); })
         .catch(() => {});
     }
   }, [subscription?.tier]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -464,6 +467,7 @@ function TaskApp() {
       const data = await api.getTasks();
       const list = asArray(data);
       setTasks(list);
+      setTasksLoaded(true);
       cacheTasks(list);          // so the app still opens something offline
     } catch (err) {
       console.error('Error fetching tasks:', err);
@@ -647,6 +651,17 @@ function TaskApp() {
     updates.forEach(u => { map[u.id] = u; });
     setTasks(prev => prev.map(t => map[t.id] ? { ...t, ...map[t.id] } : t));
   }, []);
+
+  // Automatic calendar sync, where a connected calendar has it switched on.
+  const autoSyncs = (kind) => subscription?.tier === 'premium' && calendarConns.some(c =>
+    c.prefs?.send_tasks && c.prefs?.auto_sync && (c.prefs?.auto_sync_on || []).includes(kind));
+  const autoRemovesEvents = autoSyncs('remove');
+  useCalendarAutoSync({
+    tasks,
+    tasksLoaded,
+    enabled: autoSyncs('add') || autoSyncs('change') || autoRemovesEvents,
+    onTasksSynced: applyTaskUpdates,
+  });
 
   const deleteTask = async (taskId) => {
     try {
@@ -948,6 +963,7 @@ function TaskApp() {
               onCalendarDeleteEvent={subscription?.tier === 'premium' ? handleCalendarDeleteEvent : null}
               calendarConnected={calendarConnected}
               calendarSyncNonce={calendarSyncNonce}
+              autoRemovesEvents={autoRemovesEvents}
               onPinPomodoro={subscription?.tier && subscription.tier !== 'free'
                 ? (task) => { setPomodoroTask(task); setPomodoroOpen(true); }
                 : null}
@@ -982,7 +998,7 @@ function TaskApp() {
         <CalendarSync
           hats={hats}
           onClose={() => setShowCalendarSync(false)}
-          onPrefsChanged={() => setCalendarSyncNonce(n => n + 1)}
+          onPrefsChanged={(conns) => { setCalendarConns(conns); setCalendarSyncNonce(n => n + 1); }}
           onSyncComplete={(updatedTasks) => {
             if (updatedTasks?.length) {
               const map = {};

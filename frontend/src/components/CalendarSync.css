@@ -381,3 +381,4 @@
 /* Connected rows hold three controls now; let them wrap instead of overflowing. */
 .cal-sync-provider-row { flex-wrap: wrap; }
 .cal-sync-provider-status { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
+.cal-prefs-field--indent { margin-left: 24px; }

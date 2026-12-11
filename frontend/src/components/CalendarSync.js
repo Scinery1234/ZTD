@@ -66,6 +66,34 @@ function SyncPrefs({ provider, label, prefs, hats, onChange }) {
               ))}
             </div>
           </div>
+          <label className="cal-prefs-row">
+            <input type="checkbox" checked={prefs.auto_sync}
+                   onChange={e => save({ auto_sync: e.target.checked })} />
+            <span>
+              <strong>Sync automatically</strong>
+              <small>A moment after a task changes, no Sync button needed.</small>
+            </span>
+          </label>
+          {prefs.auto_sync && (
+            <div className="cal-prefs-field cal-prefs-field--indent">
+              <span className="cal-prefs-field-label">When I…</span>
+              <div className="cal-prefs-choices">
+                {[['add', 'put a task on the timebox'],
+                  ['change', 'move it or change its length or name'],
+                  ['remove', 'take it off the timebox or delete it']].map(([kind, text]) => {
+                  const on = prefs.auto_sync_on.includes(kind);
+                  return (
+                    <button key={kind} type="button" aria-pressed={on}
+                            className={`cal-prefs-chip${on ? ' on' : ''}`}
+                            onClick={() => save({ auto_sync_on: on
+                              ? prefs.auto_sync_on.filter(k => k !== kind)
+                              : [...prefs.auto_sync_on, kind] })}>{text}</button>
+                  );
+                })}
+              </div>
+              <span className="cal-prefs-field-label">Finishing a task keeps its event, as a record of what you did.</span>
+            </div>
+          )}
           {hats.length > 1 && (
             <div className="cal-prefs-field">
               <span className="cal-prefs-field-label">From hats</span>
@@ -146,8 +174,9 @@ export default function CalendarSync({ onClose, onSyncComplete, onPrefsChanged, 
   const prefsFor = (id) => connections.find(c => c.provider === id)?.prefs;
   const [openPrefs, setOpenPrefs] = useState(null);
   const setPrefs = (id, prefs) => {
-    setConnections(prev => prev.map(c => c.provider === id ? { ...c, prefs } : c));
-    if (onPrefsChanged) onPrefsChanged();
+    const next = connections.map(c => c.provider === id ? { ...c, prefs } : c);
+    setConnections(next);
+    if (onPrefsChanged) onPrefsChanged(next);
   };
 
   const connect = async (provider) => {

@@ -613,7 +613,7 @@ function TaskEditModal({ task, hats, onSave, onClose }) {
 }
 
 // ── TimeboxDayColumn ─────────────────────────────────────────────────────────
-function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks, calEvents, onBlockCreate, onBlockRename, onBlockDelete, mitIds, onToggleMit, onUpdateTask, onAddTask, onApplyTaskUpdates, onMarkDone, isWeekView, onEditTask, dismissedIds, onCalendarDeleteEvent, onPinPomodoro, externalDragPreview }) {
+function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks, calEvents, onBlockCreate, onBlockRename, onBlockDelete, mitIds, onToggleMit, onUpdateTask, onAddTask, onApplyTaskUpdates, onMarkDone, isWeekView, onEditTask, dismissedIds, onCalendarDeleteEvent, autoRemovesEvents, onPinPomodoro, externalDragPreview }) {
   const gridRef = useRef(null);
   const wrapperRef = useRef(null);
   const dragRafRef = useRef(null);
@@ -1118,7 +1118,8 @@ function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks
     setLocalTasks(prev => prev.map(t => t.id === task.id ? { ...t, ...updates } : t));
     await onUpdateTask(task.id, updates);
     const hasCalEvent = task.gcal_event_id || task.ms_event_id;
-    if (hasCalEvent && onCalendarDeleteEvent) {
+    // With automatic removal on, the calendar event goes by itself; no need to ask.
+    if (hasCalEvent && onCalendarDeleteEvent && !autoRemovesEvents) {
       const calName = task.gcal_event_id ? 'Google Calendar' : 'Outlook';
       if (window.confirm(`Also remove this event from ${calName}?`)) {
         await onCalendarDeleteEvent(task.id);
@@ -1658,7 +1659,7 @@ function SortablePoolChip({ task, hats, mitIds, onDismiss, onEdit, onToggleMit, 
 }
 
 // ── TimeboxView (main) ────────────────────────────────────────────────────────
-function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onMarkDone, maxHistoryDays = 14, onSyncToCalendar, onCalendarDeleteEvent, calendarConnected, calendarSyncNonce = 0, onPinPomodoro }) {
+function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onMarkDone, maxHistoryDays = 14, onSyncToCalendar, onCalendarDeleteEvent, calendarConnected, calendarSyncNonce = 0, autoRemovesEvents = false, onPinPomodoro }) {
   const [subView, setSubView] = useState('day');
   const [dayOffset, setDayOffset] = useState(0);
   const [mitIds, setMitIds] = useState(() => new Set(loadMit()));
@@ -2074,6 +2075,7 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
     onMarkDone,
     onEditTask: setEditingTask,
     onCalendarDeleteEvent,
+    autoRemovesEvents,
     onPinPomodoro,
   };
 

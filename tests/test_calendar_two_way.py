@@ -265,8 +265,7 @@ class PreferenceTests(CalendarCase):
             sent.append(appmod.calendar_prefs.event_title(conn.prefs_dict(), task))
             return task.gcal_event_id or f'ev-{task.id}'
         with mock.patch.object(appmod, '_google_push', side_effect=fake_push), \
-                mock.patch.object(appmod, '_google_delete',
-                                  side_effect=lambda task, conn: setattr(task, 'gcal_event_id', None)):
+                mock.patch.object(appmod, '_google_delete_id', return_value=None):
             res = self.client.post('/api/calendar/push', headers=self.auth, json={'timezone': TZ})
         return sent, res.get_json()
 
@@ -339,6 +338,105 @@ class PreferenceTests(CalendarCase):
         self.google.events = {}                              # even deleting it
         self.pull()
         self.assertEqual(db.session.get(Task, t.id).scheduled_time, '10:00')
+
+
+class AutoSyncTests(CalendarCase):
+    """Syncing on its own as tasks change, and only the kinds of change the
+    user picked."""
+
+    def auto(self, **body):
+        self.pushed, self.deleted = [], []
+
+        def fake_push(task, conn, tz):
+            self.pushed.append(task.description)
+            return task.gcal_event_id or f'ev-{task.id}'
+        with mock.patch.object(appmod, '_google_push', side_effect=fake_push), \
+                mock.patch.object(appmod, '_google_delete_id',
+                                  side_effect=lambda conn, eid: self.deleted.append(eid)):
+            res = self.client.post('/api/calendar/auto', headers=self.auth,
+                                   json={'timezone': TZ, **body})
+        self.assertEqual(res.status_code, 200, res.get_json())
+        return res.get_json()
+
+    def task(self, desc='Plan launch', scheduled=True, event=None):
+        t = Task(user_id=self.user.id, description=desc, duration=30,
+                 scheduled_date='2026-12-14' if scheduled else None,
+                 scheduled_time='09:00' if scheduled else None, gcal_event_id=event)
+        db.session.add(t)
+        db.session.commit()
+        return t
+
+    def test_new_task_on_the_timebox_is_sent(self):
+        t = self.task()
+        data = self.auto(add=[t.id])
+        self.assertEqual(self.pushed, ['Plan launch'])
+        self.assertEqual(data['tasks'][0]['gcal_event_id'], f'ev-{t.id}')
+
+    def test_only_the_chosen_kinds_sync(self):
+        self.client.put('/api/calendar/prefs/google', headers=self.auth,
+                        json={'auto_sync_on': ['remove']})
+        t = self.task()
+        self.auto(add=[t.id], change=[t.id])
+        self.assertEqual(self.pushed, [])
+
+    def test_auto_sync_off_sends_nothing(self):
+        self.client.put('/api/calendar/prefs/google', headers=self.auth,
+                        json={'auto_sync': False})
+        t = self.task(event='ev-1')
+        t.scheduled_time = None
+        db.session.commit()
+        self.auto(add=[self.task('Other').id], remove=[t.id])
+        self.assertEqual((self.pushed, self.deleted), ([], []))
+
+    def test_taking_a_task_off_the_timebox_removes_its_event(self):
+        t = self.task(scheduled=False, event='ev-off')
+        self.auto(remove=[t.id])
+        self.assertEqual(self.deleted, ['ev-off'])
+        self.assertIsNone(db.session.get(Task, t.id).gcal_event_id)
+
+    def test_a_change_does_not_get_undone_by_the_calendars_old_copy(self):
+        t = self.task(event='ev-x')
+        t.gcal_synced_slot = '2026-12-14 08:00/30'        # the calendar has it at 8
+        db.session.commit()
+        self.google.events = {'ev-x': g_event('ev-x', '2026-12-14T08:00:00+11:00',
+                                              '2026-12-14T08:30:00+11:00')}
+        self.auto(change=[t.id])
+        self.assertEqual(db.session.get(Task, t.id).scheduled_time, '09:00')
+        self.assertEqual(self.pushed, ['Plan launch'])
+
+    def test_deleting_a_task_anywhere_cleans_up_its_event(self):
+        t = self.task(event='ev-gone')
+        res = self.client.delete(f'/api/tasks/{t.id}', headers=self.auth)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(appmod.CalendarOrphan.query.count(), 1)
+        self.auto()
+        self.assertEqual(self.deleted, ['ev-gone'])
+        self.assertEqual(appmod.CalendarOrphan.query.count(), 0)
+
+    def test_completing_a_task_keeps_its_event(self):
+        t = self.task(event='ev-done')
+        res = self.client.post(f'/api/tasks/{t.id}/done', headers=self.auth)
+        self.assertEqual(res.status_code, 200, res.get_json())
+        self.assertEqual(appmod.CalendarOrphan.query.count(), 0)
+
+    def test_deleted_task_events_wait_if_removals_are_not_automatic(self):
+        self.client.put('/api/calendar/prefs/google', headers=self.auth,
+                        json={'auto_sync_on': ['add', 'change']})
+        t = self.task(event='ev-later')
+        self.client.delete(f'/api/tasks/{t.id}', headers=self.auth)
+        self.auto()
+        self.assertEqual(self.deleted, [])
+        # ...and the manual Sync button tidies it up.
+        with mock.patch.object(appmod, '_google_delete_id',
+                               side_effect=lambda conn, eid: self.deleted.append(eid)):
+            data = self.client.post('/api/calendar/push', headers=self.auth,
+                                    json={'timezone': TZ}).get_json()
+        self.assertEqual((self.deleted, data['removed']), (['ev-later'], 1))
+
+    def test_bad_auto_settings_refused(self):
+        res = self.client.put('/api/calendar/prefs/google', headers=self.auth,
+                              json={'auto_sync_on': ['everything']})
+        self.assertEqual(res.status_code, 400)
 
 
 class OutlookParsingTests(unittest.TestCase):

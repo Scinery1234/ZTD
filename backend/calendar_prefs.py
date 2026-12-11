@@ -17,6 +17,12 @@ before preferences existed.
     follow_changes When a task's event is moved or deleted in this calendar,
                    update the task. Off: the app's copy always wins, and the
                    next sync puts the event back where the task is.
+    auto_sync      Sync on its own as tasks change, instead of waiting for the
+                   Sync button. Which changes count is auto_sync_on.
+    auto_sync_on   Any of: 'add' (a task put on the timebox), 'change' (its
+                   time, length or name changed), 'remove' (taken off the
+                   timebox or deleted: its event is removed). Completing a
+                   task never removes its event; it stays as a record.
     ai_sees_titles Let the AI coaches see this calendar's meeting names, so a
                    clash reads "that clashes with Dentist". Off by default:
                    coaches still avoid the time but only learn that it's busy,
@@ -35,7 +41,10 @@ DEFAULTS = {
     'read_meetings': True,
     'follow_changes': True,
     'ai_sees_titles': False,
+    'auto_sync': True,
+    'auto_sync_on': ['add', 'change', 'remove'],
 }
+AUTO_KINDS = ('add', 'change', 'remove')
 EVENT_TITLES = ('task', 'busy')
 BUSY_TITLE = 'Busy'
 MAX_HATS = 50
@@ -65,9 +74,15 @@ def validate(current, changes):
     for key, value in changes.items():
         if key not in DEFAULTS:
             return None, f'Unknown setting: {key}'
-        if key in ('send_tasks', 'read_meetings', 'follow_changes', 'ai_sees_titles'):
+        if key in ('send_tasks', 'read_meetings', 'follow_changes', 'ai_sees_titles',
+                   'auto_sync'):
             if not isinstance(value, bool):
                 return None, f'{key} must be true or false'
+        elif key == 'auto_sync_on':
+            if (not isinstance(value, list)
+                    or not all(isinstance(k, str) and k in AUTO_KINDS for k in value)):
+                return None, f'auto_sync_on must be a list of: {", ".join(AUTO_KINDS)}'
+            value = [k for k in AUTO_KINDS if k in value]
         elif key == 'event_titles':
             if value not in EVENT_TITLES:
                 return None, f'event_titles must be one of: {", ".join(EVENT_TITLES)}'
@@ -96,3 +111,8 @@ def sends(prefs, task):
 
 def event_title(prefs, task):
     return task.description if prefs['event_titles'] == 'task' else BUSY_TITLE
+
+
+def auto(prefs, kind):
+    """Should this kind of change sync on its own to this calendar?"""
+    return bool(prefs['send_tasks'] and prefs['auto_sync'] and kind in prefs['auto_sync_on'])

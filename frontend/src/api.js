@@ -280,6 +280,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ start, end, timezone }),
     }),
+  // Automatic sync: {add, change, remove: [task ids], timezone}.
+  calendarAuto: (body) =>
+    apiFetch('/calendar/auto', { method: 'POST', body: JSON.stringify(body) }),
   // What syncs with one connected calendar (partial update).
   calendarSetPrefs: (provider, changes) =>
     apiFetch(`/calendar/prefs/${provider}`, { method: 'PUT', body: JSON.stringify(changes) }),

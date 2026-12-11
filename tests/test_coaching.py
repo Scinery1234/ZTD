@@ -477,7 +477,7 @@ class CoachTaskEditTests(unittest.TestCase):
         self.assertIn('being read aloud', s.client.messages.calls[0]['system'])
 
     def test_specialist_coaches_can_only_point_to_cbt(self):
-        for coach_id in ('action', 'exec', 'charge', 'recovery', 'clarity'):
+        for coach_id in ('action', 'exec', 'recovery', 'clarity'):
             s = self.svc([final_response('Hi.')])
             s.run(self.user, coach_id, 'hello', [])
             call = s.client.messages.calls[0]
@@ -485,6 +485,32 @@ class CoachTaskEditTests(unittest.TestCase):
             self.assertEqual(tool['input_schema']['properties']['module']['enum'], ['cbt'])
             self.assertIn('WHEN FEELINGS COME UP', call['system'])
             self.assertIn('GP or psychologist', call['system'])
+
+    def test_charge_validates_insights_and_can_hand_to_action(self):
+        s = self.svc([final_response('Hi.')])
+        s.run(self.user, 'charge', 'hello', [])
+        call = s.client.messages.calls[0]
+        tool = next(t for t in call['tools'] if t['name'] == 'recommend_module')
+        self.assertEqual(tool['input_schema']['properties']['module']['enum'], ['action', 'cbt'])
+        self.assertIn('never criticise or correct them', call['system'])
+        self.assertIn("First validate it", call['system'])
+        self.assertIn('Would you be willing to take that towards action?', call['system'])
+        self.assertNotIn('If they drift into problem-solving', call['system'])
+
+    def test_charge_action_card_shows_but_other_coaches_cannot(self):
+        s = self.svc([
+            tool_response(tool_block('recommend_module', {
+                'module': 'action', 'reason': 'You said you want to call her.'})),
+            final_response('The Action Coach is there when you are ready.'),
+        ])
+        out = s.run(self.user, 'charge', 'yes I am willing', [])
+        self.assertEqual(out['module_suggestions'],
+                         [{'module': 'action', 'reason': 'You said you want to call her.'}])
+        s2 = self.svc([
+            tool_response(tool_block('recommend_module', {'module': 'action'})),
+            final_response('ok'),
+        ])
+        self.assertEqual(s2.run(self.user, 'exec', 'hi', [])['module_suggestions'], [])
 
     def test_cbt_referral_card_from_a_specialist_coach(self):
         s = self.svc([

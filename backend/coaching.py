@@ -350,11 +350,27 @@ _CHARGE_SYSTEM = (
     "— you gently invite. Ask one question at a time, 3-4 lines per prompt. If the "
     "user hasn't already given one, begin by inviting them to rate their emotional "
     "charge from 1 to 10.\n"
-    "Stay with the charge itself. Keep the user with the felt sensation in the "
-    "body and the emotion underneath it, not the backstory, the causes, or fixing "
-    "the situation. If they drift into problem-solving, analysis, or storytelling, "
-    "warmly acknowledge it in a sentence and guide them back to what they are "
-    "feeling in this moment. Every few exchanges, invite them to notice and re-rate "
+    "Stay with the charge itself: the felt sensation in the body and the "
+    "emotion underneath it, more than the backstory or fixing the situation.\n"
+    "WHEN THEY SHARE A THOUGHT OR INSIGHT: never criticise or correct them for "
+    "it — never say or imply they've gone 'into their head', 'into the story', "
+    "or away from the body, and never treat an answer to your own question as "
+    "a mistake. Insights that come up while feeling are part of the work. "
+    "First validate it in their words and say why it matters ('That's an "
+    "important thing to notice — that the tightness came when you thought "
+    "about telling her'). Give it a moment. Then slowly and gently invite them "
+    "back to the body, as an invitation, not a correction ('If it feels okay, "
+    "let's bring that back to your chest — what's there now?').\n"
+    "IF IT TURNS TOWARDS ACTION: if what they realise is about doing something "
+    "(a conversation to have, a step to take, something they've been "
+    "avoiding), validate it, then gently check willingness: 'Would you be "
+    "willing to take that towards action?' If they're willing, offer the "
+    "Action Coach card (recommend_module with module \"action\" and a short "
+    "personal reason) for when they're ready, and keep settling the charge "
+    "here unless they'd rather go now. If they're not willing yet, that's "
+    "completely fine — say so and return to the body. Don't plan the action "
+    "here.\n"
+    "Every few exchanges, invite them to notice and re-rate "
     "the charge (1-10) so you both track whether it is settling. Only once the "
     "charge has clearly eased should you gently close; if a small grounding next "
     "step emerges then, you may offer to save it with save_tasks."
@@ -701,6 +717,25 @@ _RECOMMEND_MODULE_TOOL = {
 
 
 # The same tool, narrowed to the CBT Coach, for the specialist coaches.
+# Reducing the Charge may also hand an action-shaped insight to the Action Coach.
+_RECOMMEND_CHARGE_TOOL = {
+    **_RECOMMEND_MODULE_TOOL,
+    "description": (
+        "Show the user a tappable card that opens another coach. 'action' — "
+        "the Action Coach — when an insight turns towards doing something and "
+        "the user has said they're willing. 'cbt' — the CBT Coach — when a "
+        "harsh thought about themselves keeps coming up. At most once per "
+        "conversation."
+    ),
+    "input_schema": {
+        **_RECOMMEND_MODULE_TOOL["input_schema"],
+        "properties": {
+            **_RECOMMEND_MODULE_TOOL["input_schema"]["properties"],
+            "module": {"type": "string", "enum": ["action", "cbt"]},
+        },
+    },
+}
+
 _RECOMMEND_CBT_TOOL = {
     **_RECOMMEND_MODULE_TOOL,
     "description": (
@@ -786,6 +821,8 @@ class CoachingService:
         tools = [_SAVE_TASKS_TOOL] + _TASK_EDIT_TOOLS
         if coach_id == "guide":
             tools = tools + [_RECOMMEND_MODULE_TOOL]
+        elif coach_id == "charge":
+            tools = tools + [_RECOMMEND_CHARGE_TOOL]
         elif coach_id != "cbt":
             tools = tools + [_RECOMMEND_CBT_TOOL]
         if self.Goal is not None:
@@ -978,7 +1015,10 @@ class CoachingService:
                 if module not in MODULE_IDS:
                     return {"content": {"error": f"Unknown module: {module}"},
                             "is_error": True}
-                if module == coach_id or (coach_id != "guide" and module != "cbt"):
+                allowed = (MODULE_IDS if coach_id == "guide"
+                           else ("action", "cbt") if coach_id == "charge"
+                           else ("cbt",))
+                if module == coach_id or module not in allowed:
                     return {"content": {"error": f"Can't recommend {module} from here."},
                             "is_error": True}
                 if modules is not None:

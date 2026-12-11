@@ -281,9 +281,11 @@ def _mins(hhmm):
     return int(h) * 60 + int(m)
 
 
-def find_clash(Task, user_id, date_str, time_hhmm, duration, exclude_id=None):
+def find_clash(Task, user_id, date_str, time_hhmm, duration, exclude_id=None,
+               busy_model=None):
     """Return the first already-scheduled task overlapping the proposed window
-    on that date, or None. Tasks with no scheduled_time never clash."""
+    on that date, or None. Tasks with no scheduled_time never clash. With
+    busy_model, meetings read from the user's calendars count too."""
     start = _mins(time_hhmm)
     end = start + (duration or DEFAULT_DURATION)
     q = Task.query.filter(Task.user_id == user_id,
@@ -301,6 +303,33 @@ def find_clash(Task, user_id, date_str, time_hhmm, duration, exclude_id=None):
         te = ts + (t.duration or DEFAULT_DURATION)
         if start < te and end > ts:
             return t
+    if busy_model is not None:
+        return find_calendar_clash(busy_model, user_id, date_str, start, end)
+    return None
+
+
+def find_calendar_clash(Busy, user_id, date_str, start, end):
+    """First meeting from the user's own calendar (as last read by a calendar
+    pull) overlapping [start, end) minutes on that date. Returned shaped like a
+    task, so clash_info and the prompts treat it the same. The meeting's name
+    is only included if the user let coaches see meeting names
+    (Busy.for_ai decides); otherwise the AI just learns the time is taken."""
+    from types import SimpleNamespace
+    try:
+        rows = Busy.for_ai(user_id, date_str)
+    except Exception:
+        return None
+    for b_start, b_end, title in rows:
+        try:
+            bs, be = _mins(b_start), _mins(b_end)
+        except Exception:
+            continue
+        if start < be and end > bs:
+            return SimpleNamespace(
+                description=(f"{title} (on your calendar)" if title
+                             else "an event on your calendar"),
+                scheduled_time=b_start, duration=be - bs,
+                scheduled_date=date_str, due=None)
     return None
 
 
@@ -323,7 +352,7 @@ SCHEDULING_GUIDANCE = (
     "name. Pass a clean, time-free name and set scheduled_time (24h HH:MM) "
     "plus scheduled_date (natural language like 'tomorrow' is fine; omit it "
     "to mean the next upcoming occurrence of that time). If the tool reports "
-    "a clash with an already-scheduled task, do not force it: tell the user "
+    "a clash with an already-scheduled task or a meeting on their calendar, do not force it: tell the user "
     "briefly what it clashes with and ask how to proceed — a different time, "
     "keep both anyway, or leave it unscheduled — then act on their answer "
     "(re-save with allow_clash true only if they explicitly want both)."

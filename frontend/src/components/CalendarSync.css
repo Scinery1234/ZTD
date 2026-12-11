@@ -293,3 +293,91 @@
   color: rgba(28, 18, 9, 0.3);
   border-top-color: rgba(0, 0, 0, 0.06);
 }
+
+/* ── What syncs (per calendar) ─────────────────────────────────────────── */
+.cal-sync-btn--prefs {
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+.cal-sync-btn--prefs:hover { color: rgba(255, 255, 255, 0.9); }
+
+.cal-prefs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: -2px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.cal-prefs[aria-busy="true"] { opacity: 0.85; }
+.cal-prefs-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.cal-prefs-row input { margin-top: 3px; accent-color: #f97316; }
+.cal-prefs-row strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+}
+.cal-prefs-row small {
+  display: block;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+  line-height: 1.4;
+}
+.cal-prefs-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-left: 24px;
+}
+.cal-prefs-field { display: flex; flex-direction: column; gap: 5px; }
+.cal-prefs-field-label {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+}
+.cal-prefs-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.cal-prefs-chip {
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+}
+.cal-prefs-chip.on {
+  border-color: #f97316;
+  background: rgba(249, 115, 22, 0.15);
+  color: #fdba74;
+}
+
+[data-theme="light"] .cal-sync-btn--prefs {
+  color: rgba(28, 18, 9, 0.6);
+  border-color: rgba(0, 0, 0, 0.15);
+}
+[data-theme="light"] .cal-prefs {
+  border-color: rgba(0, 0, 0, 0.08);
+  background: rgba(0, 0, 0, 0.02);
+}
+[data-theme="light"] .cal-prefs-row strong { color: rgba(28, 18, 9, 0.85); }
+[data-theme="light"] .cal-prefs-row small,
+[data-theme="light"] .cal-prefs-field-label { color: rgba(28, 18, 9, 0.5); }
+[data-theme="light"] .cal-prefs-chip {
+  border-color: rgba(0, 0, 0, 0.15);
+  color: rgba(28, 18, 9, 0.7);
+}
+[data-theme="light"] .cal-prefs-chip.on { color: #c2410c; }
+
+/* Connected rows hold three controls now; let them wrap instead of overflowing. */
+.cal-sync-provider-row { flex-wrap: wrap; }
+.cal-sync-provider-status { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }

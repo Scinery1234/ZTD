@@ -273,6 +273,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ timezone, ...(task_ids ? { task_ids } : {}) }),
     }),
+  // Two-way: read meetings for a range of days, and pick up tasks whose
+  // event was moved or deleted in the calendar. end is inclusive.
+  calendarPull: (start, end, timezone) =>
+    apiFetch('/calendar/pull', {
+      method: 'POST',
+      body: JSON.stringify({ start, end, timezone }),
+    }),
+  // What syncs with one connected calendar (partial update).
+  calendarSetPrefs: (provider, changes) =>
+    apiFetch(`/calendar/prefs/${provider}`, { method: 'PUT', body: JSON.stringify(changes) }),
   calendarDisconnect: (provider) =>
     apiFetch(`/calendar/disconnect/${provider}`, { method: 'DELETE' }),
   calendarDeleteEvent: (taskId) =>

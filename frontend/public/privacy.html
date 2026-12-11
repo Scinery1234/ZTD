@@ -165,7 +165,7 @@
   <div class="container">
     <p class="page-header-label">Legal</p>
     <h1>Privacy Policy</h1>
-    <p class="page-header-meta">Last updated: June 2026 &nbsp;·&nbsp; Effective date: June 2026</p>
+    <p class="page-header-meta">Last updated: December 2026 &nbsp;·&nbsp; Effective date: December 2026</p>
   </div>
 </div>
 
@@ -186,6 +186,7 @@
     <ul>
       <li><strong>Account information:</strong> your email address and a hashed password when you register for an account.</li>
       <li><strong>Task and productivity data:</strong> tasks, categories, hat labels, timebox schedules, loose threads, and any other content you enter into the Service.</li>
+      <li><strong>Google Calendar data:</strong> only if you choose to connect Google Calendar. See <a href="#google-calendar">section 6</a> for exactly what we access and why.</li>
       <li><strong>Payment information:</strong> if you subscribe to a paid plan, your payment is processed by <a href="https://stripe.com/gb/privacy" target="_blank" rel="noopener">Stripe</a>. We do not receive or store your full card number — we only store your Stripe customer ID and subscription status.</li>
     </ul>
 
@@ -222,16 +223,51 @@
     <p>We do not sell, trade, or rent your personal data. We share data only with:</p>
     <ul>
       <li><strong>Stripe:</strong> payment processing. Governed by <a href="https://stripe.com/gb/privacy" target="_blank" rel="noopener">Stripe's Privacy Policy</a>.</li>
-      <li><strong>Anthropic (AI coaching):</strong> messages you send to the AI coaches are processed by Anthropic's Claude to generate replies. See <a href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noopener">Anthropic's Privacy Policy</a>.</li>
+      <li><strong>Anthropic (AI coaching):</strong> messages you send to the AI coaches are processed by Anthropic's Claude to generate replies. If you connect Google Calendar, coaches learn when you're busy so they don't double-book you; the names of your meetings are only shared if you switch on "Let coaches see my meeting names" (see <a href="#google-calendar">section 6</a>). See <a href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noopener">Anthropic's Privacy Policy</a>.</li>
       <li><strong>ElevenLabs (natural voice, Premium):</strong> if you turn on the natural voice, the text of coach replies you have read aloud is sent to ElevenLabs to produce the audio. See <a href="https://elevenlabs.io/privacy-policy" target="_blank" rel="noopener">ElevenLabs' Privacy Policy</a>.</li>
       <li><strong>Railway (hosting):</strong> our infrastructure provider. Your data resides on Railway servers. See <a href="https://railway.app/legal/privacy" target="_blank" rel="noopener">Railway's Privacy Policy</a>.</li>
       <li><strong>Law enforcement:</strong> when required by valid legal process or to protect the safety of users or the public.</li>
     </ul>
 
-    <h2>6. Data Retention</h2>
+    <h2 id="google-calendar">6. Google Calendar</h2>
+    <p>Connecting Google Calendar is optional and available on the Premium plan. If you connect it, you sign in with Google and grant happen permission to view and edit events on your calendars (the <code>calendar.events</code> permission). Here is exactly what we do with that access.</p>
+
+    <h3>6.1 What we access and why</h3>
+    <ul>
+      <li><strong>Sending your tasks to your calendar.</strong> When you sync, we create, update and delete events in your primary Google Calendar for tasks you have scheduled in the timebox, so the time shows as busy. Each event is named after the task, or just "Busy" if you choose that under <em>What syncs</em>.</li>
+      <li><strong>Reading your meetings.</strong> For the days you are looking at in the timebox, we read the events in your primary calendar: their start and end times, their names, whether they are marked busy or free, and whether you declined them. We use this to show your meetings in the timebox and to plan tasks around them. All-day events, events marked "Free" and meetings you declined are ignored.</li>
+      <li><strong>Following your changes.</strong> If you move or delete one of the events happen created for a task, we update that task to match. We only read the time of those events, not changes to their names or descriptions.</li>
+      <li><strong>Avoiding clashes with the AI coaches.</strong> When a coach or the task assistant schedules something for you, it checks that time against your meetings. By default it only learns that a time is busy. If you switch on <em>Let coaches see my meeting names</em>, the name of a clashing meeting is included so the coach can tell you what it clashes with; that name is then sent to Anthropic, which runs the coaches.</li>
+    </ul>
+    <p>We do not read event descriptions, attendee lists, locations, attachments, or calendars other than your primary calendar, and we never change or delete events that happen did not create.</p>
+
+    <h3>6.2 What we store, and for how long</h3>
+    <ul>
+      <li>The sign-in tokens Google gives us, so sync keeps working without asking you to log in each time.</li>
+      <li>For each task we sent to your calendar, the event's ID and the time it was last synced.</li>
+      <li>The start, end and name of your meetings for the days you have viewed. This is refreshed each time you view those days, and deleted straight away when you disconnect Google Calendar, switch off <em>Show my meetings</em>, or delete your account.</li>
+    </ul>
+
+    <h3>6.3 Your controls</h3>
+    <ul>
+      <li>Under <strong>📅 → What syncs</strong> you can stop sending tasks, send only some hats, hide task names, stop reading meetings, stop following changes, and choose whether coaches see meeting names.</li>
+      <li>You can disconnect at any time from the same screen. Events already in your calendar stay there unless you delete them.</li>
+      <li>You can also remove happen's access from your Google Account at <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>.</li>
+    </ul>
+
+    <h3>6.4 Limited Use</h3>
+    <p>happen's use and transfer of information received from Google APIs to any other app will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements. In particular:</p>
+    <ul>
+      <li>We use Google Calendar data only to provide the calendar features described above, which you can see and control in the app.</li>
+      <li>We do not sell it, use it for advertising, or use it to build profiles of you.</li>
+      <li>We do not use it to train or improve AI or machine-learning models, and we do not allow Anthropic to do so.</li>
+      <li>No person at happen reads it, unless you ask us to (for example, for support), it is needed for security or to comply with the law, or it has been aggregated and anonymised for internal operations.</li>
+    </ul>
+
+    <h2>7. Data Retention</h2>
     <p>We retain your account and task data for as long as your account is active. If you delete your account, we will delete your personal data within 30 days, except where we are required to retain it for legal or financial compliance (typically up to 7 years for billing records).</p>
 
-    <h2>7. Your Rights</h2>
+    <h2>8. Your Rights</h2>
     <p>Depending on your location, you may have the right to:</p>
     <ul>
       <li><strong>Access:</strong> request a copy of the personal data we hold about you.</li>
@@ -244,14 +280,14 @@
     </ul>
     <p>To exercise any of these rights, email <a href="mailto:privacy@happen.app">privacy@happen.app</a>. We will respond within 30 days. If you are unhappy with our response, you have the right to lodge a complaint with the UK Information Commissioner's Office (ICO) or your local supervisory authority.</p>
 
-    <h2>8. Cookies</h2>
+    <h2>9. Cookies</h2>
     <p>We use the following cookies:</p>
     <ul>
       <li><strong>Authentication cookie (essential):</strong> stores your JWT session token so you stay logged in. This is strictly necessary for the Service to function and cannot be disabled.</li>
     </ul>
     <p>We do not use analytics cookies (e.g. Google Analytics), advertising cookies, or any other non-essential tracking technologies at this time. If this changes, we will update this policy and ask for your consent where required.</p>
 
-    <h2>9. Security</h2>
+    <h2>10. Security</h2>
     <p>We implement appropriate technical and organisational measures to protect your data, including:</p>
     <ul>
       <li>Passwords stored as salted hashes (never in plain text).</li>
@@ -261,16 +297,16 @@
     </ul>
     <p>No system is 100% secure. If you discover a security vulnerability, please report it responsibly by emailing <a href="mailto:security@happen.app">security@happen.app</a>.</p>
 
-    <h2>10. Children's Privacy</h2>
+    <h2>11. Children's Privacy</h2>
     <p>The Service is not directed at children under 16. We do not knowingly collect personal data from children under 16. If you believe a child has provided us with personal data, please contact us and we will delete it promptly.</p>
 
-    <h2>11. International Transfers</h2>
+    <h2>12. International Transfers</h2>
     <p>Your data may be processed in the United States (our infrastructure provider Railway is based there). Where required, we rely on appropriate safeguards such as standard contractual clauses to ensure your data is protected.</p>
 
-    <h2>12. Changes to This Policy</h2>
+    <h2>13. Changes to This Policy</h2>
     <p>We may update this Privacy Policy from time to time. When we make material changes, we will notify you by email (if you have an account) and update the "Last updated" date at the top of this page. Continued use of the Service after changes are posted constitutes your acceptance of the updated policy.</p>
 
-    <h2>13. Contact Us</h2>
+    <h2>14. Contact Us</h2>
     <p>For any privacy-related questions or requests:</p>
     <ul>
       <li>Email: <a href="mailto:privacy@happen.app">privacy@happen.app</a></li>

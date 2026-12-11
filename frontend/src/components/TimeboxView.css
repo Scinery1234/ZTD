@@ -1965,3 +1965,39 @@
     background: rgba(0, 0, 0, 0.2);
   }
 }
+
+/* Meetings read from Google Calendar / Outlook (two-way sync): read-only busy
+   time, drawn under tasks so a task booked over one still shows. */
+.timebox-calevent {
+  position: absolute;
+  left: 36px;
+  right: 0;
+  z-index: 3;
+  display: flex;
+  align-items: flex-start;
+  overflow: hidden;
+  border-radius: 4px;
+  border: 1px solid rgba(66, 133, 244, 0.35);
+  border-left: 3px solid rgba(66, 133, 244, 0.8);
+  background: rgba(66, 133, 244, 0.12);
+  cursor: default;
+}
+.timebox-calevent--microsoft {
+  border-color: rgba(0, 120, 212, 0.35);
+  border-left-color: rgba(0, 120, 212, 0.85);
+  background: rgba(0, 120, 212, 0.12);
+}
+.timebox-calevent-label {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-theme="light"] .timebox-calevent-label {
+  color: rgba(28, 18, 9, 0.6);
+}

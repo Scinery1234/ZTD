@@ -6,8 +6,11 @@ from flask_limiter.util import get_remote_address
 from sqlalchemy import text, event as sa_event
 from sqlalchemy.exc import DatabaseError
 from contextlib import contextmanager
+import hmac
+import time as _time
 from flask_jwt_extended import (
-    JWTManager, create_access_token, jwt_required, get_jwt_identity
+    JWTManager, create_access_token, jwt_required, get_jwt_identity,
+    verify_jwt_in_request
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 import os
@@ -191,6 +194,10 @@ class User(db.Model):
     stripe_subscription_id = db.Column(db.String(100), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     email_verified = db.Column(db.Boolean, default=False)
+    # A free Premium pass given from the admin panel: Premium until this time,
+    # then back to pass_prev_tier. Cleared when the person pays.
+    premium_until = db.Column(db.DateTime, nullable=True)
+    pass_prev_tier = db.Column(db.String(20), nullable=True)
 
     tasks = db.relationship('Task', backref='user', lazy=True, cascade='all, delete-orphan')
     done_tasks = db.relationship('DoneTask', backref='user', lazy=True, cascade='all, delete-orphan')
@@ -205,6 +212,7 @@ class User(db.Model):
             'tier_name': TIERS[self.tier]['name'],
             'created_at': self.created_at.isoformat(),
             'email_verified': bool(self.email_verified),
+            'premium_until': self.premium_until.isoformat() + 'Z' if self.premium_until else None,
         }
 
 
@@ -475,6 +483,19 @@ class TimeboxDismissed(db.Model):
     date = db.Column(db.String(10), nullable=False)   # YYYY-MM-DD
     task_ids = db.Column(db.Text, default='[]')       # JSON list of ints
     __table_args__ = (db.UniqueConstraint('user_id', 'date', name='uq_dismissed_user_date'),)
+
+
+class UsageCount(db.Model):
+    """How often each person used a feature, per day: messages to each coach
+    and the assistant, voice-mode turns, and days active. Counts only, never
+    what was said. Feeds the admin panel."""
+    __tablename__ = 'usage_count'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    day = db.Column(db.String(10), nullable=False)        # YYYY-MM-DD (UTC)
+    feature = db.Column(db.String(40), nullable=False)    # coach:cbt, assistant, voice_mode, active
+    count = db.Column(db.Integer, default=0, nullable=False)
+    __table_args__ = (db.UniqueConstraint('user_id', 'day', 'feature', name='uq_usage_count'),)
 
 
 class VoiceUsage(db.Model):
@@ -2270,6 +2291,8 @@ def stripe_webhook():
             if user:
                 user.tier = tier
                 user.stripe_subscription_id = subscription_id
+                user.premium_until = None        # paying ends any free pass
+                user.pass_prev_tier = None
                 db.session.commit()
 
     elif event_type in ('customer.subscription.deleted', 'customer.subscription.paused'):
@@ -2278,6 +2301,8 @@ def stripe_webhook():
         if user:
             user.tier = 'free'
             user.stripe_subscription_id = None
+            user.premium_until = None
+            user.pass_prev_tier = None
             db.session.commit()
 
     return jsonify({'received': True})
@@ -2300,6 +2325,7 @@ def get_subscription():
         'active_task_count': active_count,
         'at_limit': (max_tasks is not None and active_count >= max_tasks),
         'has_subscription': bool(user.stripe_subscription_id),
+        'premium_until': user.premium_until.isoformat() + 'Z' if user.premium_until else None,
     }
 
     if user.stripe_subscription_id and stripe.api_key:
@@ -2390,6 +2416,233 @@ def admin_test_email():
     return jsonify({'sent': ok, 'from': _email_from(),
                     'error': None if ok else reason,
                     'hint': None if ok else (_email_hint(reason or '') or None)}), (200 if ok else 502)
+
+
+# === Usage counts and Premium passes (admin panel) ===
+
+def _record_usage(user_id, feature, n=1, voice=False):
+    """Count one use of a feature for today. Never raises: usage counting
+    must not break the thing being counted."""
+    features = [feature] + (['voice_mode'] if voice else [])
+    day = datetime.utcnow().strftime('%Y-%m-%d')
+    for f in features:
+        try:
+            row = UsageCount.query.filter_by(user_id=user_id, day=day, feature=f).first()
+            if row is None:
+                db.session.add(UsageCount(user_id=user_id, day=day, feature=f, count=n))
+            else:
+                row.count = (row.count or 0) + n
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            try:   # lost a race to insert the same row: add to it instead
+                UsageCount.query.filter_by(user_id=user_id, day=day, feature=f).update(
+                    {UsageCount.count: UsageCount.count + n})
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+
+
+_seen_today = set()          # (user_id, day) already counted as active in this process
+_last_pass_sweep = [0.0]
+
+
+def _expire_premium_passes():
+    """Pass over: back to the plan they had before. Runs at most once a minute."""
+    now = _time.time()
+    if now - _last_pass_sweep[0] < 60:
+        return
+    _last_pass_sweep[0] = now
+    try:
+        for user in User.query.filter(User.premium_until.isnot(None),
+                                      User.premium_until < datetime.utcnow()).all():
+            if user.tier == 'premium':
+                user.tier = user.pass_prev_tier or 'free'
+            user.premium_until = None
+            user.pass_prev_tier = None
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+
+
+@app.before_request
+def _usage_before_request():
+    if not request.path.startswith('/api/'):
+        return
+    _expire_premium_passes()
+    try:
+        verify_jwt_in_request(optional=True)
+        ident = get_jwt_identity()
+    except Exception:
+        return
+    if not ident:
+        return
+    key = (int(ident), datetime.utcnow().strftime('%Y-%m-%d'))
+    if key not in _seen_today:
+        if len(_seen_today) > 50000:
+            _seen_today.clear()
+        _seen_today.add(key)
+        _record_usage(key[0], 'active')
+
+
+def _admin_ok():
+    """ADMIN_SECRET_KEY, as the X-Admin-Key header (the admin page) or ?key=."""
+    admin_key = os.getenv('ADMIN_SECRET_KEY') or ''
+    given = request.headers.get('X-Admin-Key') or request.args.get('key') or ''
+    return bool(admin_key) and hmac.compare_digest(given.encode(), admin_key.encode())
+
+
+@app.route('/admin', methods=['GET'])
+def admin_page():
+    """The admin panel. The page itself holds no data: it asks for the admin
+    key and reads /api/admin/usage with it."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'admin_page.html')
+    with open(path, encoding='utf-8') as fh:
+        resp = Response(fh.read(), mimetype='text/html')
+    resp.headers['X-Robots-Tag'] = 'noindex'
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@app.route('/api/admin/usage', methods=['GET'])
+@limiter.limit('30 per minute')
+def admin_usage():
+    if not _admin_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    try:
+        days = max(1, min(365, int(request.args.get('days') or 30)))
+    except ValueError:
+        days = 30
+    now = datetime.utcnow()
+    since = (now - timedelta(days=days - 1)).strftime('%Y-%m-%d')
+    week = (now - timedelta(days=6)).strftime('%Y-%m-%d')
+    coach_names = {'assistant': 'Task Assistant'}
+    try:
+        coach_names.update({cid: c.get('name', cid) for cid, c in _coaching_module().COACHES.items()})
+    except Exception:
+        pass
+
+    users = User.query.order_by(User.created_at.desc()).all()
+    counts = UsageCount.query.filter(UsageCount.day >= since).all()
+    per_user = {}
+    modules = {}
+    daily = {}
+    for c in counts:
+        u = per_user.setdefault(c.user_id, {'messages': 0, 'voice_turns': 0, 'active_days': 0,
+                                            'last_active': None, 'modules': {}})
+        if c.feature == 'active':
+            u['active_days'] += 1
+            u['last_active'] = max(u['last_active'] or '', c.day)
+            daily.setdefault(c.day, {'active': 0, 'messages': 0})['active'] += 1
+        elif c.feature == 'voice_mode':
+            u['voice_turns'] += c.count
+        else:
+            mod = c.feature.split(':', 1)[1] if c.feature.startswith('coach:') else c.feature
+            u['messages'] += c.count
+            u['modules'][mod] = u['modules'].get(mod, 0) + c.count
+            m = modules.setdefault(mod, {'id': mod, 'name': coach_names.get(mod, mod),
+                                         'messages': 0, 'users': set(), 'messages_7d': 0})
+            m['messages'] += c.count
+            m['users'].add(c.user_id)
+            if c.day >= week:
+                m['messages_7d'] += c.count
+            daily.setdefault(c.day, {'active': 0, 'messages': 0})['messages'] += c.count
+
+    # Voice audio heard (VoiceMinutes periods are weeks or days, so count by
+    # whole rows whose period falls in range: close enough for testing).
+    voice_rows = VoiceMinutes.query.all()
+    voice = {'studio_minutes': 0.0, 'standard_minutes': 0.0, 'users': set()}
+    voice_by_user = {}
+    since_week = (now - timedelta(days=days)).strftime('%G-W%V')
+    for v in voice_rows:
+        in_range = v.period >= (since_week if v.kind == 'studio' else since)
+        if not in_range:
+            continue
+        mins = (v.seconds or 0) / 60
+        voice[f'{v.kind}_minutes'] = voice.get(f'{v.kind}_minutes', 0) + mins
+        voice['users'].add(v.user_id)
+        voice_by_user[v.user_id] = voice_by_user.get(v.user_id, 0) + mins
+
+    tiers = {}
+    for u in users:
+        tiers[u.tier] = tiers.get(u.tier, 0) + 1
+    active_7d = {uid for uid, u in per_user.items() if (u['last_active'] or '') >= week}
+
+    def iso(d):
+        return d.isoformat() + 'Z' if d else None
+
+    return jsonify({
+        'days': days,
+        'generated_at': iso(now),
+        'tracking_note': 'Coach and activity counts start from when the admin panel was installed.',
+        'summary': {
+            'users': len(users),
+            'new_7d': sum(1 for u in users if u.created_at and u.created_at >= now - timedelta(days=7)),
+            'active_7d': len(active_7d),
+            'tiers': tiers,
+            'on_pass': sum(1 for u in users if u.premium_until),
+            'messages': sum(m['messages'] for m in modules.values()),
+        },
+        'modules': sorted(({**m, 'users': len(m['users'])} for m in modules.values()),
+                          key=lambda m: -m['messages']),
+        'voice': {'studio_minutes': round(voice.get('studio_minutes', 0), 1),
+                  'standard_minutes': round(voice.get('standard_minutes', 0), 1),
+                  'users': len(voice['users']),
+                  'voice_mode_turns': sum(u['voice_turns'] for u in per_user.values())},
+        'daily': [{'day': d, **v} for d, v in sorted(daily.items())],
+        'users': [{
+            'id': u.id, 'email': u.email, 'name': u.name, 'tier': u.tier,
+            'paying': bool(u.stripe_subscription_id),
+            'premium_until': iso(u.premium_until),
+            'joined': iso(u.created_at), 'verified': bool(u.email_verified),
+            'last_active': per_user.get(u.id, {}).get('last_active'),
+            'active_days': per_user.get(u.id, {}).get('active_days', 0),
+            'messages': per_user.get(u.id, {}).get('messages', 0),
+            'voice_turns': per_user.get(u.id, {}).get('voice_turns', 0),
+            'voice_minutes': round(voice_by_user.get(u.id, 0), 1),
+            'modules': per_user.get(u.id, {}).get('modules', {}),
+            'tasks': Task.query.filter_by(user_id=u.id).count(),
+            'done': DoneTask.query.filter_by(user_id=u.id).count(),
+        } for u in users],
+    })
+
+
+@app.route('/api/admin/premium-pass', methods=['POST', 'DELETE'])
+@limiter.limit('30 per minute')
+def admin_premium_pass():
+    """POST {email, days=10}: Premium for that many days (adds to a pass
+    already running). DELETE {email}: end the pass now."""
+    if not _admin_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    data = request.get_json(silent=True) or {}
+    email = (data.get('email') or '').strip().lower()
+    user = User.query.filter_by(email=email).first()
+    if not user:
+        return jsonify({'error': f'No account with email: {email}'}), 404
+    if request.method == 'DELETE':
+        if user.premium_until:
+            if user.tier == 'premium':
+                user.tier = user.pass_prev_tier or 'free'
+            user.premium_until = None
+            user.pass_prev_tier = None
+            db.session.commit()
+        return jsonify({'ok': True, 'email': user.email, 'tier': user.tier, 'premium_until': None})
+    try:
+        days = max(1, min(90, int(data.get('days') or 10)))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'days must be a number'}), 400
+    if user.tier == 'premium' and not user.premium_until:
+        return jsonify({'error': f'{user.email} already has Premium (paid or permanent).'}), 409
+    now = datetime.utcnow()
+    if user.premium_until and user.premium_until > now:
+        user.premium_until = user.premium_until + timedelta(days=days)
+    else:
+        user.pass_prev_tier = user.tier
+        user.premium_until = now + timedelta(days=days)
+    user.tier = 'premium'
+    db.session.commit()
+    return jsonify({'ok': True, 'email': user.email, 'tier': user.tier,
+                    'premium_until': user.premium_until.isoformat() + 'Z'})
 
 
 # === Admin endpoint (no Stripe required) ===
@@ -2932,6 +3185,7 @@ def ai_chat():
                              voice=data.get('voice') is True)
         # Incognito turns aren't saved, so they never resume and never appear
         # in another coach's view of the user's conversations.
+        _record_usage(user_id, 'assistant', voice=data.get('voice') is True)
         if not incognito:
             append_chat_thread(user_id, 'assistant', [
                 {'role': 'user', 'content': message},
@@ -2972,6 +3226,18 @@ def ai_chat_undo():
 
 
 # === AI Coaching Hub Endpoints ===
+
+def _coaching_module():
+    """The coaching module, imported the same guarded way as _coaching_service."""
+    try:
+        import coaching as _mod
+    except ImportError:
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location('coaching', os.path.join(BASE_DIR, 'coaching.py'))
+        _mod = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+    return _mod
+
 
 def _coaching_service():
     """Build a CoachingService bound to this app's models/helpers, or None if the
@@ -3027,6 +3293,7 @@ def ai_coach():
                              routine=data.get('routine') if isinstance(data.get('routine'), str) else None)
         # Incognito turns aren't saved, so they never resume and never appear
         # in another coach's view of the user's conversations.
+        _record_usage(user_id, f'coach:{coach_id}', voice=data.get('voice') is True)
         if not incognito:
             append_chat_thread(user_id, coach_id, [
                 {'role': 'user', 'content': message},
@@ -3805,6 +4072,8 @@ def migrate_db():
             'ALTER TABLE task ADD COLUMN gcal_synced_slot VARCHAR(40)',
             'ALTER TABLE task ADD COLUMN ms_synced_slot VARCHAR(40)',
             'ALTER TABLE calendar_connection ADD COLUMN prefs TEXT',
+            'ALTER TABLE "user" ADD COLUMN premium_until TIMESTAMP',
+            'ALTER TABLE "user" ADD COLUMN pass_prev_tier VARCHAR(20)',
         ]:
             try:
                 with db.engine.connect() as conn:

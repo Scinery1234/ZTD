@@ -84,9 +84,9 @@ function PricingPage({ onBack }) {
                   <span className="price-amount">Free</span>
                 ) : (
                   <>
-                    <span className="price-currency">$</span>
+                    <span className="price-currency">A$</span>
                     <span className="price-amount">{tier.price}</span>
-                    <span className="price-period">/mo</span>
+                    <span className="price-period"> a month</span>
                   </>
                 )}
               </div>
@@ -118,7 +118,7 @@ function PricingPage({ onBack }) {
       </div>
 
       <div className="pricing-footer">
-        <p>All plans include a 14-day money-back guarantee. Payments processed securely by Stripe.</p>
+        <p>Prices are in Australian dollars. Pro and Premium come with a 14-day money-back guarantee. Voice add-ons and extra voice minutes aren't covered by it. Payments are processed securely by Stripe.</p>
         {currentTier !== 'free' && subscription?.has_subscription && (
           <p className="manage-sub">
             To update your card, see invoices or cancel:{' '}

@@ -278,6 +278,11 @@ export default function AccountPage({ onBack, onShowPricing }) {
   if (!user) return null;
   const tier = subscription?.tier || user.tier || 'free';
   const paid = tier !== 'free';
+  // A free Premium pass from the admin panel ends on this date.
+  const passIso = subscription?.premium_until || user.premium_until;
+  const passUntil = passIso
+    ? new Date(passIso).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
+    : null;
   const billable = paid && !!subscription?.has_subscription;
   const joined = user.created_at ? new Date(user.created_at.endsWith('Z') ? user.created_at : `${user.created_at}Z`) : null;
 
@@ -306,7 +311,10 @@ export default function AccountPage({ onBack, onShowPricing }) {
         {!isNative() && (
           <Section title="Plan">
             <div className="acct-row acct-row--wrap">
-              <span className="acct-value">You're on <strong>{TIER_NAMES[tier] || tier}</strong>.</span>
+              <span className="acct-value">
+                You're on <strong>{TIER_NAMES[tier] || tier}</strong>
+                {passUntil ? <> until <strong>{passUntil}</strong>, free for testing</> : null}.
+              </span>
               {onShowPricing && <button type="button" className="acct-btn acct-btn--quiet" onClick={onShowPricing}>See plans</button>}
               {billable && <ManageBillingButton />}
             </div>

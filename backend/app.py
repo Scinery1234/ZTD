@@ -6,8 +6,11 @@ from flask_limiter.util import get_remote_address
 from sqlalchemy import text, event as sa_event
 from sqlalchemy.exc import DatabaseError
 from contextlib import contextmanager
+import hmac
+import time as _time
 from flask_jwt_extended import (
-    JWTManager, create_access_token, jwt_required, get_jwt_identity
+    JWTManager, create_access_token, jwt_required, get_jwt_identity,
+    verify_jwt_in_request
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 import os
@@ -40,6 +43,12 @@ try:
     import calendar_prefs
 except ImportError:  # imported as backend.app (tests, wsgi)
     from backend import calendar_prefs
+
+try:
+    import field_crypto
+except ImportError:  # imported as backend.app (tests, wsgi)
+    from backend import field_crypto
+EncryptedText = field_crypto.EncryptedText
 
 # static_folder=None: don't let Flask's built-in /static route shadow the
 # React build's /static/* assets, which the SPA catch-all below serves.
@@ -169,10 +178,11 @@ TIERS = {
     'premium': {'name': 'Premium', 'max_tasks': None,  'price': 19},
 }
 
+# Keep in step with frontend/src/constants/tiers.js and the homepage.
 TIER_FEATURES = {
-    'free':    ['Up to 10 active tasks', 'Basic categories & priorities', 'Drag & drop', '3 Loose Threads', '30-day history'],
-    'pro':     ['Unlimited tasks', 'Pomodoro timer', 'Data export (CSV/JSON)', '10 Loose Threads', '90-day task history'],
-    'premium': ['Everything in Pro', 'Task notes', 'Advanced analytics dashboard', 'Unlimited Loose Threads', 'Full archive (all history)', 'Priority support'],
+    'free':    ['Up to 10 active tasks', 'Hats, goals and Timebox', 'All AI coaches', '3 Loose Threads', '30 days of history'],
+    'pro':     ['Unlimited tasks', 'Focus timer', 'Export to CSV or JSON', '10 Loose Threads', '90 days of history'],
+    'premium': ['Everything in Pro', 'Natural voice, 1 hour a week', 'Calendar sync', 'Task notes', "Today's wins and analytics", 'Unlimited Loose Threads and full history'],
 }
 
 ARCHIVE_DAYS = {'free': 30, 'pro': 90, 'premium': None}   # None = unlimited
@@ -190,6 +200,16 @@ class User(db.Model):
     stripe_subscription_id = db.Column(db.String(100), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     email_verified = db.Column(db.Boolean, default=False)
+    # A free Premium pass given from the admin panel: Premium until this time,
+    # then back to pass_prev_tier. Cleared when the person pays.
+    premium_until = db.Column(db.DateTime, nullable=True)
+    pass_prev_tier = db.Column(db.String(20), nullable=True)
+    # Premium trial emails (see trial_emails.py): when the series started, how
+    # many have gone, the local date of the last one, and whether they opted out.
+    trial_started_at = db.Column(db.DateTime, nullable=True)
+    trial_step = db.Column(db.Integer, nullable=True)
+    trial_last_sent = db.Column(db.String(10), nullable=True)
+    trial_emails_off = db.Column(db.Boolean, default=False)
 
     tasks = db.relationship('Task', backref='user', lazy=True, cascade='all, delete-orphan')
     done_tasks = db.relationship('DoneTask', backref='user', lazy=True, cascade='all, delete-orphan')
@@ -204,6 +224,7 @@ class User(db.Model):
             'tier_name': TIERS[self.tier]['name'],
             'created_at': self.created_at.isoformat(),
             'email_verified': bool(self.email_verified),
+            'premium_until': self.premium_until.isoformat() + 'Z' if self.premium_until else None,
         }
 
 
@@ -337,8 +358,8 @@ class CalendarConnection(db.Model):
     id            = db.Column(db.Integer, primary_key=True)
     user_id       = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     provider      = db.Column(db.String(20), nullable=False)   # 'google' | 'microsoft'
-    access_token  = db.Column(db.Text, nullable=False)
-    refresh_token = db.Column(db.Text, nullable=True)
+    access_token  = db.Column(EncryptedText, nullable=False)    # encrypted at rest
+    refresh_token = db.Column(EncryptedText, nullable=True)
     expires_at    = db.Column(db.DateTime, nullable=True)
     calendar_id   = db.Column(db.String(200), default='primary')
     prefs         = db.Column(db.Text, nullable=True)   # JSON; see calendar_prefs.py
@@ -442,7 +463,7 @@ class ChatThread(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     tool_id = db.Column(db.String(20), nullable=False)   # 'assistant' | coach id
-    messages = db.Column(db.Text, default='[]')          # JSON list of message dicts
+    messages = db.Column(EncryptedText, default='[]')    # JSON list of message dicts, encrypted at rest
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     __table_args__ = (db.UniqueConstraint('user_id', 'tool_id', name='uq_thread_user_tool'),)
 
@@ -482,6 +503,30 @@ class TimeboxDismissed(db.Model):
     date = db.Column(db.String(10), nullable=False)   # YYYY-MM-DD
     task_ids = db.Column(db.Text, default='[]')       # JSON list of ints
     __table_args__ = (db.UniqueConstraint('user_id', 'date', name='uq_dismissed_user_date'),)
+
+
+class UsageCount(db.Model):
+    """How often each person used a feature, per day: messages to each coach
+    and the assistant, voice-mode turns, and days active. Counts only, never
+    what was said. Feeds the admin panel."""
+    __tablename__ = 'usage_count'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    day = db.Column(db.String(10), nullable=False)        # YYYY-MM-DD (UTC)
+    feature = db.Column(db.String(40), nullable=False)    # coach:cbt, assistant, voice_mode, active
+    count = db.Column(db.Integer, default=0, nullable=False)
+    __table_args__ = (db.UniqueConstraint('user_id', 'day', 'feature', name='uq_usage_count'),)
+
+
+class TesterInvite(db.Model):
+    """An email added to the tester list. Their free Premium pass starts the
+    first time that person signs up or signs in, not when they're added."""
+    __tablename__ = 'tester_invite'
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(255), unique=True, nullable=False, index=True)
+    days = db.Column(db.Integer, default=10, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    claimed_at = db.Column(db.DateTime, nullable=True)
 
 
 class VoiceUsage(db.Model):
@@ -620,7 +665,7 @@ class CoachMemory(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     coach_id = db.Column(db.String(20), default='')   # which tool saved it ('' = assistant)
-    content = db.Column(db.String(500), nullable=False)
+    content = db.Column(EncryptedText, nullable=False)   # encrypted at rest; memory_notes caps it at 500 chars
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     # Set when a note is rewritten. Without it a corrected note ("user has
     # recovered from the flu") kept the date of the stale one it replaced, so
@@ -758,7 +803,8 @@ def _email_hint(message: str) -> str:
     return ''
 
 
-def _send_email_result(to: str, subject: str, html: str):
+def _send_email_result(to: str, subject: str, html: str, text: str = None, headers: dict = None,
+                       from_addr: str = None):
     """Send via Resend. Returns (ok, reason) where reason is None on success,
     'not_configured' without a key, or the provider's error message."""
     key = os.getenv('RESEND_API_KEY', '').strip()
@@ -766,9 +812,14 @@ def _send_email_result(to: str, subject: str, html: str):
         app.logger.warning('[email] RESEND_API_KEY not set — skipping send to %s', to)
         return False, 'not_configured'
     resend.api_key = key
-    from_addr = _email_from()
+    from_addr = from_addr or _email_from()
     try:
-        resend.Emails.send({'from': from_addr, 'to': [to], 'subject': subject, 'html': html})
+        params = {'from': from_addr, 'to': [to], 'subject': subject, 'html': html}
+        if text:
+            params['text'] = text
+        if headers:
+            params['headers'] = headers
+        resend.Emails.send(params)
         return True, None
     except Exception as exc:
         message = str(getattr(exc, 'message', '') or exc) or exc.__class__.__name__
@@ -1307,6 +1358,7 @@ def register():
     main_hat = Hat(user_id=user.id, name='Main Hat', emoji='🎩', color='#667eea', position=0)
     db.session.add(main_hat)
     db.session.commit()
+    _claim_tester_pass(user)
 
     # Send email verification
     frontend_url = _frontend_url()
@@ -1334,6 +1386,7 @@ def login():
     if not user or not check_password_hash(user.password_hash, data['password']):
         return jsonify({'error': 'Invalid email or password'}), 401
 
+    _claim_tester_pass(user)
     token = create_access_token(identity=str(user.id))
     # Return both keys for compatibility across mixed frontend/backend deploys.
     return jsonify({'token': token, 'access_token': token, 'user': user.to_dict()})
@@ -1426,6 +1479,14 @@ def verify_email():
         frontend_url = _frontend_url()
         app_url = f"{frontend_url}/app"
         _send_email(email, WELCOME_SUBJECT, welcome_html(user.name, app_url, frontend_url))
+        _claim_tester_pass(user)
+        # Sign the person in on the first verification only. The link works
+        # for 24 hours and can be clicked again, so later clicks must not hand
+        # out a session; they go to sign-in as before. This covers the link
+        # opening in a different browser from the one they signed up in.
+        token = create_access_token(identity=str(user.id))
+        return jsonify({'message': 'Email verified successfully.', 'already_verified': False,
+                        'token': token, 'access_token': token, 'user': user.to_dict()}), 200
 
     return jsonify({'message': 'Email verified successfully.', 'already_verified': already_verified}), 200
 
@@ -1462,6 +1523,7 @@ def get_me():
     user = User.query.get(user_id)
     if not user:
         return jsonify({'error': 'User not found'}), 404
+    _claim_tester_pass(user)   # already signed in when added to the tester list
     return jsonify(user.to_dict())
 
 
@@ -2220,6 +2282,28 @@ def billing_portal():
         return jsonify({'error': "Couldn't open billing just now. Please try again later."}), 502
 
 
+def _checkout_user(session):
+    """The madeHappen user a completed checkout belongs to, or None.
+
+    The Stripe account is shared with other sites, so this endpoint also
+    receives their checkouts. Every madeHappen checkout is made for the
+    user's own Stripe customer, so only a session whose customer matches the
+    user named in its metadata counts."""
+    meta = session.get('metadata') or {}
+    try:
+        user_id = int(meta.get('user_id') or 0)
+    except (TypeError, ValueError):
+        return None
+    if not user_id:
+        return None
+    user = User.query.get(user_id)
+    if not user or not user.stripe_customer_id:
+        return None
+    if session.get('customer') != user.stripe_customer_id:
+        return None
+    return user
+
+
 @app.route('/api/stripe/webhook', methods=['POST'])
 def stripe_webhook():
     if not stripe.api_key:
@@ -2244,7 +2328,7 @@ def stripe_webhook():
             (event['data']['object'].get('metadata') or {}).get('kind') == 'voice_topup':
         session = event['data']['object']
         meta = session.get('metadata') or {}
-        if session.get('payment_status') == 'paid' and meta.get('user_id'):
+        if session.get('payment_status') == 'paid' and _checkout_user(session):
             try:
                 minutes = int(meta.get('minutes') or voice_minutes.topup_minutes())
             except ValueError:
@@ -2253,14 +2337,15 @@ def stripe_webhook():
                                     int(meta['user_id']), minutes, session['id'])
     elif event_type == 'checkout.session.completed':
         session = event['data']['object']
-        user_id = session['metadata'].get('user_id')
-        tier = session['metadata'].get('tier')
+        tier = (session.get('metadata') or {}).get('tier')
         subscription_id = session.get('subscription')
-        if user_id and tier:
-            user = User.query.get(int(user_id))
+        if tier in ('pro', 'premium'):
+            user = _checkout_user(session)
             if user:
                 user.tier = tier
                 user.stripe_subscription_id = subscription_id
+                user.premium_until = None        # paying ends any free pass
+                user.pass_prev_tier = None
                 db.session.commit()
 
     elif event_type in ('customer.subscription.deleted', 'customer.subscription.paused'):
@@ -2269,6 +2354,8 @@ def stripe_webhook():
         if user:
             user.tier = 'free'
             user.stripe_subscription_id = None
+            user.premium_until = None
+            user.pass_prev_tier = None
             db.session.commit()
 
     return jsonify({'received': True})
@@ -2291,6 +2378,7 @@ def get_subscription():
         'active_task_count': active_count,
         'at_limit': (max_tasks is not None and active_count >= max_tasks),
         'has_subscription': bool(user.stripe_subscription_id),
+        'premium_until': user.premium_until.isoformat() + 'Z' if user.premium_until else None,
     }
 
     if user.stripe_subscription_id and stripe.api_key:
@@ -2358,7 +2446,8 @@ def health():
         'ready': natural_voice.configured(),
     }
     return jsonify({'status': 'ok', 'ai': ai_info, 'email': _email_diagnostics(),
-                    'natural_voice': voice_info, 'calendar': _calendar_diagnostics()})
+                    'natural_voice': voice_info, 'calendar': _calendar_diagnostics(),
+                    'encryption': field_crypto.diagnostics()})
 
 
 @app.route('/api/admin/test-email', methods=['POST'])
@@ -2381,6 +2470,316 @@ def admin_test_email():
     return jsonify({'sent': ok, 'from': _email_from(),
                     'error': None if ok else reason,
                     'hint': None if ok else (_email_hint(reason or '') or None)}), (200 if ok else 502)
+
+
+# === Usage counts and Premium passes (admin panel) ===
+
+def _record_usage(user_id, feature, n=1, voice=False):
+    """Count one use of a feature for today. Never raises: usage counting
+    must not break the thing being counted."""
+    features = [feature] + (['voice_mode'] if voice else [])
+    day = datetime.utcnow().strftime('%Y-%m-%d')
+    for f in features:
+        try:
+            row = UsageCount.query.filter_by(user_id=user_id, day=day, feature=f).first()
+            if row is None:
+                db.session.add(UsageCount(user_id=user_id, day=day, feature=f, count=n))
+            else:
+                row.count = (row.count or 0) + n
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            try:   # lost a race to insert the same row: add to it instead
+                UsageCount.query.filter_by(user_id=user_id, day=day, feature=f).update(
+                    {UsageCount.count: UsageCount.count + n})
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+
+
+_seen_today = set()          # (user_id, day) already counted as active in this process
+_last_pass_sweep = [0.0]
+
+
+def _expire_premium_passes():
+    """Pass over: back to the plan they had before. Runs at most once a minute."""
+    now = _time.time()
+    if now - _last_pass_sweep[0] < 60:
+        return
+    _last_pass_sweep[0] = now
+    try:
+        for user in User.query.filter(User.premium_until.isnot(None),
+                                      User.premium_until < datetime.utcnow()).all():
+            if user.tier == 'premium':
+                user.tier = user.pass_prev_tier or 'free'
+            user.premium_until = None
+            user.pass_prev_tier = None
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+
+
+def _start_premium_pass(user, days):
+    """Premium for `days` days; adds to a pass already running. Returns False
+    if they already have Premium that isn't a pass (paid or permanent)."""
+    if user.tier == 'premium' and not user.premium_until:
+        return False
+    now = datetime.utcnow()
+    if user.premium_until and user.premium_until > now:
+        user.premium_until = user.premium_until + timedelta(days=days)
+    else:
+        user.pass_prev_tier = user.tier
+        user.premium_until = now + timedelta(days=days)
+        if user.trial_started_at is None:
+            # First pass this person has had: start the trial email series.
+            # The background loop sends email 1 within a few minutes.
+            user.trial_started_at = now
+            user.trial_step = 0
+            user.trial_last_sent = None
+    user.tier = 'premium'
+    return True
+
+
+def _claim_tester_pass(user):
+    """If this person is on the tester list and hasn't used their pass yet,
+    start it now. Called on sign-up, sign-in and app load."""
+    if not user or not user.email:
+        return
+    try:
+        invite = TesterInvite.query.filter_by(email=user.email.lower(), claimed_at=None).first()
+        if not invite:
+            return
+        _start_premium_pass(user, invite.days or 10)
+        invite.claimed_at = datetime.utcnow()
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+
+
+@app.before_request
+def _usage_before_request():
+    if not request.path.startswith('/api/'):
+        return
+    _expire_premium_passes()
+    try:
+        verify_jwt_in_request(optional=True)
+        ident = get_jwt_identity()
+    except Exception:
+        return
+    if not ident:
+        return
+    key = (int(ident), datetime.utcnow().strftime('%Y-%m-%d'))
+    if key not in _seen_today:
+        if len(_seen_today) > 50000:
+            _seen_today.clear()
+        _seen_today.add(key)
+        _record_usage(key[0], 'active')
+
+
+def _admin_ok():
+    """ADMIN_SECRET_KEY, as the X-Admin-Key header (the admin page) or ?key=."""
+    admin_key = os.getenv('ADMIN_SECRET_KEY') or ''
+    given = request.headers.get('X-Admin-Key') or request.args.get('key') or ''
+    return bool(admin_key) and hmac.compare_digest(given.encode(), admin_key.encode())
+
+
+@app.route('/admin', methods=['GET'])
+def admin_page():
+    """The admin panel. The page itself holds no data: it asks for the admin
+    key and reads /api/admin/usage with it."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'admin_page.html')
+    with open(path, encoding='utf-8') as fh:
+        resp = Response(fh.read(), mimetype='text/html')
+    resp.headers['X-Robots-Tag'] = 'noindex'
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@app.route('/api/admin/usage', methods=['GET'])
+@limiter.limit('30 per minute')
+def admin_usage():
+    if not _admin_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    try:
+        days = max(1, min(365, int(request.args.get('days') or 30)))
+    except ValueError:
+        days = 30
+    now = datetime.utcnow()
+    since = (now - timedelta(days=days - 1)).strftime('%Y-%m-%d')
+    week = (now - timedelta(days=6)).strftime('%Y-%m-%d')
+    coach_names = {'assistant': 'Task Assistant'}
+    try:
+        coach_names.update({cid: c.get('name', cid) for cid, c in _coaching_module().COACHES.items()})
+    except Exception:
+        pass
+
+    users = User.query.order_by(User.created_at.desc()).all()
+    counts = UsageCount.query.filter(UsageCount.day >= since).all()
+    per_user = {}
+    modules = {}
+    daily = {}
+    for c in counts:
+        u = per_user.setdefault(c.user_id, {'messages': 0, 'voice_turns': 0, 'active_days': 0,
+                                            'last_active': None, 'modules': {}})
+        if c.feature == 'active':
+            u['active_days'] += 1
+            u['last_active'] = max(u['last_active'] or '', c.day)
+            daily.setdefault(c.day, {'active': 0, 'messages': 0})['active'] += 1
+        elif c.feature == 'voice_mode':
+            u['voice_turns'] += c.count
+        else:
+            mod = c.feature.split(':', 1)[1] if c.feature.startswith('coach:') else c.feature
+            u['messages'] += c.count
+            u['modules'][mod] = u['modules'].get(mod, 0) + c.count
+            m = modules.setdefault(mod, {'id': mod, 'name': coach_names.get(mod, mod),
+                                         'messages': 0, 'users': set(), 'messages_7d': 0})
+            m['messages'] += c.count
+            m['users'].add(c.user_id)
+            if c.day >= week:
+                m['messages_7d'] += c.count
+            daily.setdefault(c.day, {'active': 0, 'messages': 0})['messages'] += c.count
+
+    # Voice audio heard (VoiceMinutes periods are weeks or days, so count by
+    # whole rows whose period falls in range: close enough for testing).
+    voice_rows = VoiceMinutes.query.all()
+    voice = {'studio_minutes': 0.0, 'standard_minutes': 0.0, 'users': set()}
+    voice_by_user = {}
+    since_week = (now - timedelta(days=days)).strftime('%G-W%V')
+    for v in voice_rows:
+        in_range = v.period >= (since_week if v.kind == 'studio' else since)
+        if not in_range:
+            continue
+        mins = (v.seconds or 0) / 60
+        voice[f'{v.kind}_minutes'] = voice.get(f'{v.kind}_minutes', 0) + mins
+        voice['users'].add(v.user_id)
+        voice_by_user[v.user_id] = voice_by_user.get(v.user_id, 0) + mins
+
+    tiers = {}
+    for u in users:
+        tiers[u.tier] = tiers.get(u.tier, 0) + 1
+    active_7d = {uid for uid, u in per_user.items() if (u['last_active'] or '') >= week}
+
+    def iso(d):
+        return d.isoformat() + 'Z' if d else None
+
+    return jsonify({
+        'days': days,
+        'generated_at': iso(now),
+        'tracking_note': 'Coach and activity counts start from when the admin panel was installed.',
+        'summary': {
+            'users': len(users),
+            'new_7d': sum(1 for u in users if u.created_at and u.created_at >= now - timedelta(days=7)),
+            'active_7d': len(active_7d),
+            'tiers': tiers,
+            'on_pass': sum(1 for u in users if u.premium_until),
+            'messages': sum(m['messages'] for m in modules.values()),
+        },
+        'modules': sorted(({**m, 'users': len(m['users'])} for m in modules.values()),
+                          key=lambda m: -m['messages']),
+        'voice': {'studio_minutes': round(voice.get('studio_minutes', 0), 1),
+                  'standard_minutes': round(voice.get('standard_minutes', 0), 1),
+                  'users': len(voice['users']),
+                  'voice_mode_turns': sum(u['voice_turns'] for u in per_user.values())},
+        'daily': [{'day': d, **v} for d, v in sorted(daily.items())],
+        'users': [{
+            'id': u.id, 'email': u.email, 'name': u.name, 'tier': u.tier,
+            'paying': bool(u.stripe_subscription_id),
+            'premium_until': iso(u.premium_until),
+            'trial_emails': (None if u.trial_started_at is None else
+                             {'sent': min(u.trial_step or 0, 11), 'of': 11,
+                              'off': bool(u.trial_emails_off)}),
+            'joined': iso(u.created_at), 'verified': bool(u.email_verified),
+            'last_active': per_user.get(u.id, {}).get('last_active'),
+            'active_days': per_user.get(u.id, {}).get('active_days', 0),
+            'messages': per_user.get(u.id, {}).get('messages', 0),
+            'voice_turns': per_user.get(u.id, {}).get('voice_turns', 0),
+            'voice_minutes': round(voice_by_user.get(u.id, 0), 1),
+            'modules': per_user.get(u.id, {}).get('modules', {}),
+            'tasks': Task.query.filter_by(user_id=u.id).count(),
+            'done': DoneTask.query.filter_by(user_id=u.id).count(),
+        } for u in users],
+    })
+
+
+@app.route('/api/admin/premium-pass', methods=['POST', 'DELETE'])
+@limiter.limit('30 per minute')
+def admin_premium_pass():
+    """POST {email, days=10}: Premium for that many days (adds to a pass
+    already running). DELETE {email}: end the pass now."""
+    if not _admin_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    data = request.get_json(silent=True) or {}
+    email = (data.get('email') or '').strip().lower()
+    user = User.query.filter_by(email=email).first()
+    if not user:
+        return jsonify({'error': f'No account with email: {email}'}), 404
+    if request.method == 'DELETE':
+        if user.premium_until:
+            if user.tier == 'premium':
+                user.tier = user.pass_prev_tier or 'free'
+            user.premium_until = None
+            user.pass_prev_tier = None
+            db.session.commit()
+        return jsonify({'ok': True, 'email': user.email, 'tier': user.tier, 'premium_until': None})
+    try:
+        days = max(1, min(90, int(data.get('days') or 10)))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'days must be a number'}), 400
+    if not _start_premium_pass(user, days):
+        return jsonify({'error': f'{user.email} already has Premium (paid or permanent).'}), 409
+    db.session.commit()
+    return jsonify({'ok': True, 'email': user.email, 'tier': user.tier,
+                    'premium_until': user.premium_until.isoformat() + 'Z'})
+
+
+def _invite_dict(inv):
+    user = User.query.filter_by(email=inv.email).first()
+    if inv.claimed_at:
+        status = 'active' if (user and user.premium_until and user.premium_until > datetime.utcnow()) else 'ended'
+    else:
+        status = 'waiting'
+    iso = lambda d: d.isoformat() + 'Z' if d else None
+    return {'email': inv.email, 'days': inv.days, 'status': status,
+            'has_account': bool(user), 'added_at': iso(inv.created_at),
+            'started_at': iso(inv.claimed_at),
+            'premium_until': iso(user.premium_until) if user else None}
+
+
+@app.route('/api/admin/testers', methods=['GET', 'POST', 'DELETE'])
+@limiter.limit('60 per minute')
+def admin_testers():
+    """The tester list. POST {email, days=10} adds someone: their Premium pass
+    starts the first time they sign up or sign in. DELETE {email} takes them
+    off the list (a pass already running keeps going; end it from Users)."""
+    if not _admin_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    if request.method == 'GET':
+        invites = TesterInvite.query.order_by(TesterInvite.created_at.desc()).all()
+        return jsonify({'testers': [_invite_dict(i) for i in invites]})
+    data = request.get_json(silent=True) or {}
+    email = (data.get('email') or '').strip().lower()
+    if not email or '@' not in email or len(email) > 255:
+        return jsonify({'error': 'Enter a valid email'}), 400
+    if request.method == 'DELETE':
+        inv = TesterInvite.query.filter_by(email=email).first()
+        if inv:
+            db.session.delete(inv)
+            db.session.commit()
+        return jsonify({'ok': True})
+    try:
+        days = max(1, min(90, int(data.get('days') or 10)))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'days must be a number'}), 400
+    inv = TesterInvite.query.filter_by(email=email).first()
+    if inv and inv.claimed_at:
+        return jsonify({'error': f'{email} already used their tester pass. Use +10 days in Users to extend it.'}), 409
+    if inv:
+        inv.days = days
+    else:
+        inv = TesterInvite(email=email, days=days)
+        db.session.add(inv)
+    db.session.commit()
+    return jsonify({'ok': True, 'tester': _invite_dict(inv)})
 
 
 # === Admin endpoint (no Stripe required) ===
@@ -3018,6 +3417,7 @@ def ai_chat():
                              voice=data.get('voice') is True)
         # Incognito turns aren't saved, so they never resume and never appear
         # in another coach's view of the user's conversations.
+        _record_usage(user_id, 'assistant', voice=data.get('voice') is True)
         if not incognito:
             append_chat_thread(user_id, 'assistant', [
                 {'role': 'user', 'content': message},
@@ -3058,6 +3458,18 @@ def ai_chat_undo():
 
 
 # === AI Coaching Hub Endpoints ===
+
+def _coaching_module():
+    """The coaching module, imported the same guarded way as _coaching_service."""
+    try:
+        import coaching as _mod
+    except ImportError:
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location('coaching', os.path.join(BASE_DIR, 'coaching.py'))
+        _mod = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+    return _mod
+
 
 def _coaching_service():
     """Build a CoachingService bound to this app's models/helpers, or None if the
@@ -3113,6 +3525,7 @@ def ai_coach():
                              routine=data.get('routine') if isinstance(data.get('routine'), str) else None)
         # Incognito turns aren't saved, so they never resume and never appear
         # in another coach's view of the user's conversations.
+        _record_usage(user_id, f'coach:{coach_id}', voice=data.get('voice') is True)
         if not incognito:
             append_chat_thread(user_id, coach_id, [
                 {'role': 'user', 'content': message},
@@ -3395,7 +3808,7 @@ def _voice_addon_webhook(event_type, obj):
         if meta.get('kind') != 'voice_addon':
             return False
         tier = meta.get('voice_tier')
-        if meta.get('user_id') and tier in voice_minutes.ADDONS:
+        if tier in voice_minutes.ADDONS and _checkout_user(obj):
             row = _voice_plan_row(int(meta['user_id']), create=True)
             row.addon_tier = tier
             row.addon_subscription_id = obj.get('subscription')
@@ -3894,6 +4307,14 @@ def migrate_db():
             'ALTER TABLE calendar_busy ADD COLUMN editable BOOLEAN DEFAULT FALSE',
             'ALTER TABLE calendar_busy ADD COLUMN has_guests BOOLEAN DEFAULT FALSE',
             'ALTER TABLE calendar_busy ADD COLUMN recurring BOOLEAN DEFAULT FALSE',
+            'ALTER TABLE "user" ADD COLUMN premium_until TIMESTAMP',
+            'ALTER TABLE "user" ADD COLUMN pass_prev_tier VARCHAR(20)',
+            'ALTER TABLE "user" ADD COLUMN trial_started_at TIMESTAMP',
+            'ALTER TABLE "user" ADD COLUMN trial_step INTEGER',
+            'ALTER TABLE "user" ADD COLUMN trial_last_sent VARCHAR(10)',
+            'ALTER TABLE "user" ADD COLUMN trial_emails_off BOOLEAN DEFAULT FALSE',
+            # Encrypted notes are longer than the 500 characters the column allowed.
+            'ALTER TABLE coach_memory ALTER COLUMN content TYPE TEXT',
         ]:
             try:
                 with db.engine.connect() as conn:
@@ -3901,6 +4322,64 @@ def migrate_db():
                     conn.commit()
             except Exception:
                 pass  # column already exists
+        try:
+            _encrypt_existing_rows()
+        except Exception:
+            # Never stop the app starting: unconverted rows are still readable
+            # and the next start tries again.
+            app.logger.exception('[encryption] encrypting existing rows failed')
+
+
+# Columns holding private data. Rows written before encryption existed are
+# plain text; _encrypt_existing_rows() converts them (and re-encrypts rows
+# under an old key after a key rotation).
+_ENCRYPTED_COLUMNS = [
+    ('chat_thread', 'messages'),
+    ('coach_memory', 'content'),
+    ('calendar_connection', 'access_token'),
+    ('calendar_connection', 'refresh_token'),
+]
+
+
+def _encrypt_existing_rows(batch=200):
+    if not field_crypto.enabled():
+        app.logger.warning('[encryption] DATA_ENCRYPTION_KEY is not set: chats, memory notes '
+                           'and calendar tokens are stored unencrypted.')
+        return
+    done = 0
+    for table, column in _ENCRYPTED_COLUMNS:
+        last_id = 0
+        while True:
+            with db.engine.connect() as conn:
+                rows = conn.execute(text(
+                    f'SELECT id, {column} FROM {table} WHERE id > :last AND {column} IS NOT NULL '
+                    f'ORDER BY id LIMIT :n'), {'last': last_id, 'n': batch}).fetchall()
+                if not rows:
+                    break
+                for row_id, value in rows:
+                    last_id = row_id
+                    if field_crypto.is_encrypted(value) and not field_crypto.needs_rotation(value):
+                        continue
+                    try:
+                        new = field_crypto.encrypt(field_crypto.decrypt(value))
+                    except field_crypto.DecryptionError:
+                        app.logger.error('[encryption] %s.%s row %s matches no key; left as is',
+                                         table, column, row_id)
+                        continue
+                    try:
+                        # Only if the row still holds what we read, so a chat
+                        # saved in the meantime is never overwritten.
+                        res = conn.execute(text(f'UPDATE {table} SET {column} = :v '
+                                                f'WHERE id = :id AND {column} = :old'),
+                                           {'v': new, 'id': row_id, 'old': value})
+                        conn.commit()
+                        done += res.rowcount or 0
+                    except Exception as e:
+                        conn.rollback()
+                        app.logger.error('[encryption] %s.%s row %s not encrypted: %s',
+                                         table, column, row_id, type(e).__name__)
+    if done:
+        app.logger.info('[encryption] encrypted %s existing value(s)', done)
 
 
 # === Daily routine reminders ===
@@ -3909,6 +4388,10 @@ try:
     import routines
 except ImportError:  # imported as backend.app (tests, wsgi)
     from backend import routines
+try:
+    import trial_emails
+except ImportError:
+    from backend import trial_emails
 
 _UNSUB_SALT = 'routine-unsubscribe'
 
@@ -4049,6 +4532,108 @@ def send_due_reminders(now_utc=None):
     return sent
 
 
+# === Premium trial emails ===
+
+_TRIAL_UNSUB_SALT = 'trial-unsubscribe'
+
+
+def _trial_unsub_url(user_id):
+    token = URLSafeTimedSerializer(app.config['JWT_SECRET_KEY']).dumps(
+        {'u': user_id}, salt=_TRIAL_UNSUB_SALT)
+    return f"{_reminder_backend_url()}/api/trial-emails/unsubscribe?token={token}"
+
+
+def _trial_tz(user_id):
+    row = RoutineReminder.query.filter_by(user_id=user_id).first()
+    return (row.tz if row and routines.valid_tz(row.tz) else None) or trial_emails.DEFAULT_TZ
+
+
+def send_due_trial_emails(now_utc=None):
+    """Send each person in a trial series the email that is due, if any.
+    Safe to run from several workers at once: each step is claimed with a
+    conditional UPDATE first, so only one worker sends it. Returns the number
+    of emails attempted."""
+    if not os.getenv('RESEND_API_KEY', '').strip():
+        return 0
+    now_utc = now_utc or datetime.utcnow()
+    _last_pass_sweep[0] = 0
+    _expire_premium_passes()          # so a pass that just ended reads as ended
+    sent = 0
+    users = User.query.filter(User.trial_started_at.isnot(None),
+                              User.trial_step < trial_emails.ENDED,
+                              db.or_(User.trial_emails_off.is_(None),
+                                     User.trial_emails_off.is_(False))).all()
+    for user in users:
+        tz = _trial_tz(user.id)
+        step = user.trial_step or 0
+        n = trial_emails.next_email(
+            started_at=user.trial_started_at, step=step, last_sent=user.trial_last_sent,
+            off=bool(user.trial_emails_off), tier=user.tier, premium_until=user.premium_until,
+            now_utc=now_utc, tz=tz)
+        if n is None:
+            continue
+        new_step = trial_emails.ENDED if n == trial_emails.STOP else n
+        claimed = (User.query.filter(User.id == user.id, User.trial_step == step)
+                   .update({User.trial_step: new_step,
+                            User.trial_last_sent: trial_emails.local_date(now_utc, tz)},
+                           synchronize_session=False))
+        db.session.commit()
+        if claimed != 1 or n == trial_emails.STOP:
+            continue
+        unsub = _trial_unsub_url(user.id)
+        subject, html, text_body = trial_emails.render(n, user.name, unsub)
+        # From hello@ (a mailbox people can reply to), not the app's noreply sender.
+        ok, _ = _send_email_result(user.email, subject, html, text_body,
+                                   headers={'List-Unsubscribe': f'<{unsub}>'},
+                                   from_addr=os.getenv('TRIAL_FROM_EMAIL') or 'happen <hello@madehappen.com>')
+        app.logger.info('[trial] email %s to user %s: %s', n, user.id, 'sent' if ok else 'failed')
+        sent += 1
+    return sent
+
+
+@app.route('/api/trial-emails/unsubscribe', methods=['GET', 'POST'])
+def trial_emails_unsubscribe():
+    """"Stop these tips" from the trial email footer. No login: the signed
+    token is the proof, and the only thing it can do is switch the tips off."""
+    token = request.args.get('token') or ''
+    try:
+        data = URLSafeTimedSerializer(app.config['JWT_SECRET_KEY']).loads(
+            token, salt=_TRIAL_UNSUB_SALT, max_age=60 * 60 * 24 * 365)
+        user = User.query.get(int(data['u']))
+    except Exception:
+        user = None
+    if user is None:
+        return Response('<p style="font-family:sans-serif">This link is not valid. '
+                        'Reply to any of our emails and we\'ll stop them for you.</p>',
+                        status=400, mimetype='text/html')
+    user.trial_emails_off = True
+    db.session.commit()
+    return Response(
+        '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:420px;margin:15vh auto;'
+        'padding:0 16px;text-align:center"><h1 style="font-size:22px">No more tips</h1>'
+        '<p style="color:#555">We won’t send you any more Premium trial emails. '
+        'Your Premium trial itself carries on as normal.</p>'
+        f'<p><a href="{_frontend_url()}/app" style="color:#f97316">Open happen</a></p></div>',
+        mimetype='text/html')
+
+
+@app.route('/api/admin/trial-emails', methods=['POST'])
+@limiter.limit('30 per minute')
+def admin_trial_emails():
+    """Turn someone's trial emails off or back on: {email, off: true|false}."""
+    if not _admin_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    data = request.get_json(silent=True) or {}
+    user = User.query.filter(db.func.lower(User.email) == (data.get('email') or '').strip().lower()).first()
+    if not user:
+        return jsonify({'error': 'No account with that email'}), 404
+    user.trial_emails_off = bool(data.get('off', True))
+    db.session.commit()
+    return jsonify({'ok': True, 'email': user.email, 'trial_emails_off': user.trial_emails_off,
+                    'trial_step': user.trial_step})
+
+
 @app.route('/api/admin/send-reminders', methods=['POST'])
 def admin_send_reminders():
     """Run the reminder check now (for an external cron, or to test).
@@ -4056,7 +4641,7 @@ def admin_send_reminders():
     admin_key = os.getenv('ADMIN_SECRET_KEY')
     if not admin_key or request.args.get('key') != admin_key:
         return jsonify({'error': 'Forbidden'}), 403
-    return jsonify({'sent': send_due_reminders()})
+    return jsonify({'sent': send_due_reminders(), 'trial_sent': send_due_trial_emails()})
 
 
 _reminder_thread = None
@@ -4075,16 +4660,17 @@ def start_reminder_loop(interval_seconds=300):
     def loop():
         time.sleep(30)
         while True:
-            try:
-                with app.app_context():
-                    send_due_reminders()
-            except Exception as exc:          # never let the loop die
-                app.logger.error('[reminders] check failed: %s', exc)
+            for job in (send_due_reminders, send_due_trial_emails):
                 try:
                     with app.app_context():
-                        db.session.rollback()
-                except Exception:
-                    pass
+                        job()
+                except Exception as exc:      # never let the loop die
+                    app.logger.error('[reminders] %s failed: %s', job.__name__, exc)
+                    try:
+                        with app.app_context():
+                            db.session.rollback()
+                    except Exception:
+                        pass
             time.sleep(interval_seconds)
 
     _reminder_thread = threading.Thread(target=loop, name='routine-reminders', daemon=True)
@@ -4103,8 +4689,8 @@ def robots_txt():
 
 @app.route('/.well-known/security.txt')
 def security_txt():
-    contact = os.getenv('SECURITY_CONTACT', 'security@madehappen.app')
-    canonical = os.getenv('FRONTEND_URL', 'https://madehappen.app')
+    contact = os.getenv('SECURITY_CONTACT', 'security@madehappen.com')
+    canonical = os.getenv('FRONTEND_URL', 'https://www.madehappen.com')
     body = (
         f'Contact: mailto:{contact}\n'
         f'Canonical: {canonical}/.well-known/security.txt\n'

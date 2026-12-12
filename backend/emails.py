@@ -48,11 +48,11 @@ _BASE = """<!DOCTYPE html>
           <tr>
             <td align="center" style="padding-top:28px;">
               <p style="margin:0;font-size:11px;color:rgba(255,255,255,0.18);line-height:1.6;">
-                © 2026 happen &nbsp;·&nbsp;
-                <a href="{frontend_url}" style="color:rgba(249,115,22,0.4);text-decoration:none;">happen app</a>
+                © {year} happen &nbsp;·&nbsp;
+                <a href="https://www.madehappen.com" style="color:rgba(249,115,22,0.4);text-decoration:none;">madehappen.com</a>
               </p>
               <p style="margin:6px 0 0;font-size:11px;color:rgba(255,255,255,0.12);">
-                You're receiving this because you signed up at happen.
+                You're receiving this because you have a happen account.
               </p>
             </td>
           </tr>
@@ -63,6 +63,11 @@ _BASE = """<!DOCTYPE html>
   </table>
 </body>
 </html>"""
+
+
+def _year() -> int:
+    from datetime import datetime
+    return datetime.utcnow().year
 
 
 def _btn(url: str, label: str) -> str:
@@ -122,7 +127,7 @@ def verify_html(name: str, verify_url: str, frontend_url: str) -> str:
 
       {_fallback_url(verify_url)}
     """
-    return _BASE.format(subject=VERIFY_SUBJECT, body=body, frontend_url=frontend_url)
+    return _BASE.format(year=_year(), subject=VERIFY_SUBJECT, body=body, frontend_url=frontend_url)
 
 
 # ── Welcome email ─────────────────────────────────────────────────────────────
@@ -175,7 +180,7 @@ def welcome_html(name: str, app_url: str, frontend_url: str) -> str:
         Have feedback or hit a snag? Just reply to this email — it goes straight to the team.
       </p>
     """
-    return _BASE.format(subject=WELCOME_SUBJECT, body=body, frontend_url=frontend_url)
+    return _BASE.format(year=_year(), subject=WELCOME_SUBJECT, body=body, frontend_url=frontend_url)
 
 
 # ── Daily routine reminders ───────────────────────────────────────────────────
@@ -220,4 +225,4 @@ def routine_html(kind: str, name: str, open_url: str, unsubscribe_url: str,
         <a href="{unsubscribe_url}" style="color:rgba(249,115,22,0.6);">turn reminders off</a>.
       </p>
     """
-    return _BASE.format(subject=routine_subject(kind), body=body, frontend_url=frontend_url)
+    return _BASE.format(year=_year(), subject=routine_subject(kind), body=body, frontend_url=frontend_url)

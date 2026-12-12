@@ -67,11 +67,11 @@ def trial_days() -> int:
 # Monthly voice add-ons, priced by use. Each needs a recurring Stripe price,
 # set in its own environment variable.
 ADDONS = {
-    "light":   {"name": "Voice Light",   "minutes": 120, "price_label": "$15/month",
+    "light":   {"name": "Voice Light",   "minutes": 120, "price_label": "A$15 a month",
                 "price_env": "STRIPE_VOICE_LIGHT_PRICE_ID"},
-    "regular": {"name": "Voice Regular", "minutes": 300, "price_label": "$35/month",
+    "regular": {"name": "Voice Regular", "minutes": 300, "price_label": "A$35 a month",
                 "price_env": "STRIPE_VOICE_REGULAR_PRICE_ID"},
-    "daily":   {"name": "Voice Daily",   "minutes": 540, "price_label": "$59/month",
+    "daily":   {"name": "Voice Daily",   "minutes": 540, "price_label": "A$59 a month",
                 "price_env": "STRIPE_VOICE_DAILY_PRICE_ID"},
 }
 

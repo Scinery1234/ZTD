@@ -178,7 +178,7 @@
 
     <h2>1. Who We Are</h2>
     <p>happen ("we", "us", or "our") is a personal productivity application that helps you manage tasks, schedule your day, and organise your goals. References to "the Service" mean the happen web application available at this domain.</p>
-    <p>For privacy enquiries, contact us at: <a href="mailto:privacy@happen.app">privacy@happen.app</a></p>
+    <p>For privacy enquiries, contact us at: <a href="mailto:privacy@madehappen.com">privacy@madehappen.com</a></p>
 
     <h2>2. Information We Collect</h2>
 
@@ -192,7 +192,7 @@
 
     <h3>2.2 Information collected automatically</h3>
     <ul>
-      <li><strong>Usage data:</strong> Pomodoro counts, analytics data you generate through the app (task completion rates, etc.), stored server-side and associated with your account.</li>
+      <li><strong>Usage data:</strong> Pomodoro counts, analytics data you generate through the app (task completion rates, etc.), and how often you use each feature (for example, how many messages you send to each coach each day, never what they say), stored server-side and associated with your account.</li>
       <li><strong>Log data:</strong> standard server logs including IP address, browser type, pages visited, and timestamps. Logs are retained for up to 90 days for security and debugging purposes.</li>
       <li><strong>Cookies and local storage:</strong> we use a session cookie to keep you logged in (JWT token). No third-party advertising cookies are set by us.</li>
     </ul>
@@ -279,9 +279,9 @@
       <li><strong>Objection:</strong> object to processing based on legitimate interests.</li>
       <li><strong>Withdrawal of consent:</strong> where processing is based on consent, you may withdraw it at any time.</li>
     </ul>
-    <p>To exercise any of these rights, email <a href="mailto:privacy@happen.app">privacy@happen.app</a>. We will respond within 30 days. If you are unhappy with our response, you have the right to lodge a complaint with the UK Information Commissioner's Office (ICO) or your local supervisory authority.</p>
+    <p>To exercise any of these rights, email <a href="mailto:privacy@madehappen.com">privacy@madehappen.com</a>. We will respond within 30 days. If you are unhappy with our response, you have the right to lodge a complaint with the UK Information Commissioner's Office (ICO) or your local supervisory authority.</p>
 
-    <h2>9. Cookies</h2>
+    <h2 id="cookies">9. Cookies</h2>
     <p>We use the following cookies:</p>
     <ul>
       <li><strong>Authentication cookie (essential):</strong> stores your JWT session token so you stay logged in. This is strictly necessary for the Service to function and cannot be disabled.</li>
@@ -293,10 +293,12 @@
     <ul>
       <li>Passwords stored as salted hashes (never in plain text).</li>
       <li>HTTPS encryption for all data in transit.</li>
+      <li>Coach chats, coach memory notes and calendar connection tokens encrypted when stored (at rest), with the key kept separately from the database.</li>
       <li>JWT tokens with a 30-day expiry for session management.</li>
       <li>Rate limiting on authentication endpoints to prevent brute-force attacks.</li>
     </ul>
-    <p>No system is 100% secure. If you discover a security vulnerability, please report it responsibly by emailing <a href="mailto:security@happen.app">security@happen.app</a>.</p>
+    <p>No person at happen reads your coach chats, unless you ask us to (for example, for support) or it is needed for security or to comply with the law. Messages are still processed by Anthropic to generate coach replies (see section 5).</p>
+    <p>No system is 100% secure. If you discover a security vulnerability, please report it responsibly by emailing <a href="mailto:security@madehappen.com">security@madehappen.com</a>.</p>
 
     <h2>11. Children's Privacy</h2>
     <p>The Service is not directed at children under 16. We do not knowingly collect personal data from children under 16. If you believe a child has provided us with personal data, please contact us and we will delete it promptly.</p>
@@ -310,7 +312,7 @@
     <h2>14. Contact Us</h2>
     <p>For any privacy-related questions or requests:</p>
     <ul>
-      <li>Email: <a href="mailto:privacy@happen.app">privacy@happen.app</a></li>
+      <li>Email: <a href="mailto:privacy@madehappen.com">privacy@madehappen.com</a></li>
     </ul>
 
   </div>

@@ -6,10 +6,10 @@ export const DEFAULT_TIERS = {
     max_tasks: 10,
     features: [
       'Up to 10 active tasks',
-      'Basic categories & priorities',
-      'Drag & drop reordering',
+      'Hats, goals and Timebox',
+      'All AI coaches',
       '3 Loose Threads',
-      '30-day completed history',
+      '30 days of history',
     ],
   },
   pro: {
@@ -18,10 +18,10 @@ export const DEFAULT_TIERS = {
     max_tasks: null,
     features: [
       'Unlimited tasks',
-      'Pomodoro focus timer',
-      'Data export (CSV & JSON)',
+      'Focus timer',
+      'Export to CSV or JSON',
       '10 Loose Threads',
-      '90-day task history',
+      '90 days of history',
     ],
   },
   premium: {
@@ -30,11 +30,11 @@ export const DEFAULT_TIERS = {
     max_tasks: null,
     features: [
       'Everything in Pro',
-      'Task notes (rich text per task)',
-      'Advanced analytics dashboard',
-      'Unlimited Loose Threads',
-      'Full archive — all history',
-      'Priority support',
+      'Natural voice, 1 hour a week',
+      'Calendar sync',
+      'Task notes',
+      "Today's wins and analytics",
+      'Unlimited Loose Threads and full history',
     ],
   },
 };

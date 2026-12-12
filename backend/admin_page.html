@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>happen admin</title>
+<style>
+  :root { --bg:#faf8f5; --card:#fff; --ink:#1c1917; --muted:#78716c; --line:#e7e5e4; --accent:#f97316; --good:#15803d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line); background:var(--card); position:sticky; top:0; z-index:2; }
+  header h1 { font-size:16px; margin:0; } header h1 b { color:var(--accent); }
+  header .sp { flex:1; }
+  main { max-width:1200px; margin:0 auto; padding:20px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:20px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .tile .n { font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .tile .l { color:var(--muted); font-size:12px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:20px; }
+  section h2 { font-size:15px; margin:0 0 12px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; cursor:pointer; user-select:none; white-space:nowrap; }
+  td.num, th.num { text-align:right; }
+  .bar { height:8px; background:#fed7aa; border-radius:4px; }
+  .bar > i { display:block; height:100%; background:var(--accent); border-radius:4px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; border:1px solid var(--line); }
+  .pill.premium { background:#fff7ed; border-color:#fdba74; } .pill.pro { background:#eff6ff; border-color:#93c5fd; }
+  .small { color:var(--muted); font-size:12px; }
+  button, select, input { font:inherit; }
+  button { border:1px solid var(--line); background:#fff; border-radius:8px; padding:5px 10px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  #login { max-width:360px; margin:15vh auto; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:24px; }
+  #login input { width:100%; padding:10px; border:1px solid var(--line); border-radius:8px; margin:10px 0; }
+  .err { color:#b91c1c; } .ok { color:var(--good); }
+  .chart { display:flex; align-items:flex-end; gap:3px; height:90px; }
+  .chart div { flex:1; background:var(--accent); border-radius:3px 3px 0 0; min-height:1px; position:relative; }
+  .chart div:hover::after { content:attr(data-tip); position:absolute; bottom:100%; left:50%; transform:translateX(-50%); background:#1c1917; color:#fff; font-size:11px; padding:3px 6px; border-radius:4px; white-space:nowrap; }
+  .mods { font-size:12px; color:var(--muted); }
+  #filter { padding:6px 10px; border:1px solid var(--line); border-radius:8px; width:220px; }
+  .wrap { overflow-x:auto; }
+</style>
+</head>
+<body>
+<div id="login" hidden>
+  <h1 style="font-size:18px;margin:0">happen admin</h1>
+  <p class="small">Enter your admin key (ADMIN_SECRET_KEY in Railway). It stays in this browser tab only.</p>
+  <form id="loginForm"><input id="key" type="password" autocomplete="current-password" placeholder="Admin key" required>
+  <button class="primary" style="width:100%">Open</button></form>
+  <p id="loginErr" class="err"></p>
+</div>
+
+<div id="app" hidden>
+<header>
+  <h1><b>happen</b> admin</h1>
+  <span class="small" id="gen"></span>
+  <span class="sp"></span>
+  <select id="days"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select>
+  <button id="refresh">Refresh</button>
+  <button id="logout">Lock</button>
+</header>
+<main>
+  <div class="tiles" id="tiles"></div>
+
+  <section><h2>Daily activity <span class="small">(people active · messages to coaches)</span></h2><div class="chart" id="chart"></div></section>
+
+  <section><h2>Coaching modules</h2>
+    <table><thead><tr><th>Module</th><th class="num">Messages</th><th class="num">Last 7 days</th><th class="num">People</th><th style="width:35%"></th></tr></thead><tbody id="mods"></tbody></table>
+    <p class="small" id="note"></p>
+  </section>
+
+  <section><h2>Voice</h2><div class="tiles" id="voice" style="margin:0"></div></section>
+
+  <section><h2>Users</h2>
+    <p><input id="filter" placeholder="Filter by email or name"> <span class="small" id="msg"></span></p>
+    <div class="wrap"><table><thead><tr>
+      <th data-k="email">User</th><th data-k="tier">Plan</th><th data-k="joined">Joined</th><th data-k="last_active">Last active</th>
+      <th class="num" data-k="active_days">Days active</th><th class="num" data-k="messages">Coach msgs</th>
+      <th class="num" data-k="voice_minutes">Voice min</th><th class="num" data-k="voice_turns">Voice turns</th>
+      <th class="num" data-k="tasks">Tasks</th><th class="num" data-k="done">Done</th><th>Premium pass</th>
+    </tr></thead><tbody id="users"></tbody></table></div>
+  </section>
+</main>
+</div>
+
+<script>
+(function () {
+  var KEY = 'mh-admin-key', data = null, sortKey = 'last_active', sortDir = -1;
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, attrs, text) {
+    var e = document.createElement(tag);
+    for (var k in (attrs || {})) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ 'X-Admin-Key': sessionStorage.getItem(KEY) || '', 'Content-Type': 'application/json' }, opts.headers || {});
+    return fetch(path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status }); return j; });
+    });
+  }
+  function date(s) { return s ? new Date(s.length === 10 ? s + 'T00:00:00Z' : s).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '—'; }
+  function showLogin(err) { $('app').hidden = true; $('login').hidden = false; $('loginErr').textContent = err || ''; $('key').focus(); }
+
+  function load() {
+    return api('/api/admin/usage?days=' + $('days').value).then(function (j) {
+      data = j; $('login').hidden = true; $('app').hidden = false; render();
+    }).catch(function (e) {
+      if (e.status === 403) { sessionStorage.removeItem(KEY); showLogin('That key didn’t work.'); }
+      else showLogin('Could not load: ' + e.message);
+    });
+  }
+
+  function tile(parent, n, label) { var t = el('div', { class: 'tile' }); t.appendChild(el('div', { class: 'n' }, n)); t.appendChild(el('div', { class: 'l' }, label)); parent.appendChild(t); }
+
+  function render() {
+    var s = data.summary;
+    $('gen').textContent = 'Updated ' + new Date(data.generated_at).toLocaleTimeString();
+    var tiles = $('tiles'); tiles.textContent = '';
+    tile(tiles, s.users, 'Users'); tile(tiles, s.new_7d, 'New, last 7 days'); tile(tiles, s.active_7d, 'Active, last 7 days');
+    tile(tiles, s.messages, 'Coach messages, last ' + data.days + ' days');
+    tile(tiles, (s.tiers.premium || 0) + ' / ' + (s.tiers.pro || 0) + ' / ' + (s.tiers.free || 0), 'Premium / Pro / Free');
+    tile(tiles, s.on_pass, 'On a Premium pass');
+
+    var chart = $('chart'); chart.textContent = '';
+    var max = Math.max.apply(null, [1].concat(data.daily.map(function (d) { return d.messages; })));
+    data.daily.forEach(function (d) {
+      var b = el('div', { 'data-tip': date(d.day) + ': ' + d.active + ' active, ' + d.messages + ' messages' });
+      b.style.height = Math.max(2, d.messages / max * 100) + '%'; chart.appendChild(b);
+    });
+    if (!data.daily.length) chart.appendChild(el('span', { class: 'small' }, 'No activity recorded yet.'));
+
+    var mods = $('mods'); mods.textContent = '';
+    var mmax = Math.max.apply(null, [1].concat(data.modules.map(function (m) { return m.messages; })));
+    data.modules.forEach(function (m) {
+      var tr = el('tr'); tr.appendChild(el('td', null, m.name));
+      tr.appendChild(el('td', { class: 'num' }, m.messages)); tr.appendChild(el('td', { class: 'num' }, m.messages_7d));
+      tr.appendChild(el('td', { class: 'num' }, m.users));
+      var td = el('td'), bar = el('div', { class: 'bar' }), fill = el('i'); fill.style.width = (m.messages / mmax * 100) + '%';
+      bar.appendChild(fill); td.appendChild(bar); tr.appendChild(td); mods.appendChild(tr);
+    });
+    if (!data.modules.length) { var tr = el('tr'); tr.appendChild(el('td', { colspan: 5, class: 'small' }, 'No coach messages yet.')); mods.appendChild(tr); }
+    $('note').textContent = data.tracking_note + ' Counts include Incognito chats. Chat content is never shown here.';
+
+    var v = $('voice'); v.textContent = '';
+    tile(v, data.voice.studio_minutes, 'Natural voice minutes heard'); tile(v, data.voice.standard_minutes, 'Standard voice minutes heard');
+    tile(v, data.voice.users, 'People who heard voice'); tile(v, data.voice.voice_mode_turns, 'Messages sent in voice mode');
+    renderUsers();
+  }
+
+  function renderUsers() {
+    var q = $('filter').value.trim().toLowerCase();
+    var rows = data.users.filter(function (u) { return !q || (u.email + ' ' + u.name).toLowerCase().indexOf(q) >= 0; });
+    rows.sort(function (a, b) { var x = a[sortKey], y = b[sortKey]; if (x == null) return 1; if (y == null) return -1; return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
+    var tb = $('users'); tb.textContent = '';
+    rows.forEach(function (u) {
+      var tr = el('tr'), who = el('td');
+      who.appendChild(el('div', null, u.name)); who.appendChild(el('div', { class: 'small' }, u.email + (u.verified ? '' : ' · unverified')));
+      var mods = Object.keys(u.modules).sort(function (a, b) { return u.modules[b] - u.modules[a]; }).map(function (k) { return k + ' ' + u.modules[k]; }).join(', ');
+      if (mods) who.appendChild(el('div', { class: 'mods' }, mods));
+      tr.appendChild(who);
+      var plan = el('td'); plan.appendChild(el('span', { class: 'pill ' + u.tier }, u.tier + (u.paying ? ' · paid' : ''))); tr.appendChild(plan);
+      tr.appendChild(el('td', null, date(u.joined))); tr.appendChild(el('td', null, date(u.last_active)));
+      ['active_days', 'messages', 'voice_minutes', 'voice_turns', 'tasks', 'done'].forEach(function (k) { tr.appendChild(el('td', { class: 'num' }, u[k])); });
+      var pass = el('td');
+      if (u.premium_until) pass.appendChild(el('div', { class: 'small' }, 'Until ' + date(u.premium_until)));
+      if (!(u.tier === 'premium' && !u.premium_until)) {
+        var give = el('button', { class: 'primary' }, u.premium_until ? '+10 days' : 'Give 10 days');
+        give.onclick = function () { passAction(u, 'POST', give); }; pass.appendChild(give);
+      }
+      if (u.premium_until) { var end = el('button', null, 'End'); end.style.marginLeft = '6px'; end.onclick = function () { passAction(u, 'DELETE', end); }; pass.appendChild(end); }
+      if (u.tier === 'premium' && !u.premium_until) pass.appendChild(el('span', { class: 'small' }, u.paying ? 'Paying' : 'Permanent'));
+      tr.appendChild(pass); tb.appendChild(tr);
+    });
+  }
+
+  function passAction(u, method, btn) {
+    if (method === 'DELETE' && !confirm('End ' + u.email + '’s Premium pass now?')) return;
+    btn.disabled = true;
+    api('/api/admin/premium-pass', { method: method, body: JSON.stringify({ email: u.email, days: 10 }) })
+      .then(function (r) { $('msg').className = 'small ok'; $('msg').textContent = r.premium_until ? u.email + ' has Premium until ' + date(r.premium_until) : u.email + '’s pass ended (now ' + r.tier + ')'; return load(); })
+      .catch(function (e) { $('msg').className = 'small err'; $('msg').textContent = e.message; btn.disabled = false; });
+  }
+
+  document.querySelectorAll('th[data-k]').forEach(function (th) {
+    th.onclick = function () { var k = th.getAttribute('data-k'); sortDir = sortKey === k ? -sortDir : -1; sortKey = k; renderUsers(); };
+  });
+  $('filter').oninput = renderUsers;
+  $('days').onchange = load; $('refresh').onclick = load;
+  $('logout').onclick = function () { sessionStorage.removeItem(KEY); showLogin(); };
+  $('loginForm').onsubmit = function (e) { e.preventDefault(); sessionStorage.setItem(KEY, $('key').value); load(); };
+  if (sessionStorage.getItem(KEY)) load(); else showLogin();
+})();
+</script>
+</body>
+</html>

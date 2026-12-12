@@ -206,6 +206,22 @@
       }
       if (u.premium_until) { var end = el('button', null, 'End'); end.style.marginLeft = '6px'; end.onclick = function () { passAction(u, 'DELETE', end); }; pass.appendChild(end); }
       if (u.tier === 'premium' && !u.premium_until) pass.appendChild(el('span', { class: 'small' }, u.paying ? 'Paying' : 'Permanent'));
+      if (u.trial_emails) {
+        var te = u.trial_emails, line = el('div', { class: 'small' });
+        line.style.marginTop = '4px';
+        line.appendChild(document.createTextNode('Trial emails: ' + (te.off ? 'stopped at ' + te.sent + '/' + te.of : te.sent >= te.of ? 'done' : te.sent + '/' + te.of + ' sent') + ' '));
+        if (te.sent < te.of) {
+          var tb2 = el('button', null, te.off ? 'Resume' : 'Stop');
+          tb2.onclick = function () {
+            tb2.disabled = true;
+            api('/api/admin/trial-emails', { method: 'POST', body: JSON.stringify({ email: u.email, off: !te.off }) })
+              .then(function (r) { $('msg').className = 'small ok'; $('msg').textContent = 'Trial emails ' + (r.trial_emails_off ? 'stopped' : 'resumed') + ' for ' + u.email; return load(); })
+              .catch(function (e) { $('msg').className = 'small err'; $('msg').textContent = e.message; tb2.disabled = false; });
+          };
+          line.appendChild(tb2);
+        }
+        pass.appendChild(line);
+      }
       tr.appendChild(pass); tb.appendChild(tr);
     });
   }

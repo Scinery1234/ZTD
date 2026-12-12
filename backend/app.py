@@ -204,6 +204,12 @@ class User(db.Model):
     # then back to pass_prev_tier. Cleared when the person pays.
     premium_until = db.Column(db.DateTime, nullable=True)
     pass_prev_tier = db.Column(db.String(20), nullable=True)
+    # Premium trial emails (see trial_emails.py): when the series started, how
+    # many have gone, the local date of the last one, and whether they opted out.
+    trial_started_at = db.Column(db.DateTime, nullable=True)
+    trial_step = db.Column(db.Integer, nullable=True)
+    trial_last_sent = db.Column(db.String(10), nullable=True)
+    trial_emails_off = db.Column(db.Boolean, default=False)
 
     tasks = db.relationship('Task', backref='user', lazy=True, cascade='all, delete-orphan')
     done_tasks = db.relationship('DoneTask', backref='user', lazy=True, cascade='all, delete-orphan')
@@ -789,7 +795,8 @@ def _email_hint(message: str) -> str:
     return ''
 
 
-def _send_email_result(to: str, subject: str, html: str):
+def _send_email_result(to: str, subject: str, html: str, text: str = None, headers: dict = None,
+                       from_addr: str = None):
     """Send via Resend. Returns (ok, reason) where reason is None on success,
     'not_configured' without a key, or the provider's error message."""
     key = os.getenv('RESEND_API_KEY', '').strip()
@@ -797,9 +804,14 @@ def _send_email_result(to: str, subject: str, html: str):
         app.logger.warning('[email] RESEND_API_KEY not set — skipping send to %s', to)
         return False, 'not_configured'
     resend.api_key = key
-    from_addr = _email_from()
+    from_addr = from_addr or _email_from()
     try:
-        resend.Emails.send({'from': from_addr, 'to': [to], 'subject': subject, 'html': html})
+        params = {'from': from_addr, 'to': [to], 'subject': subject, 'html': html}
+        if text:
+            params['text'] = text
+        if headers:
+            params['headers'] = headers
+        resend.Emails.send(params)
         return True, None
     except Exception as exc:
         message = str(getattr(exc, 'message', '') or exc) or exc.__class__.__name__
@@ -2498,6 +2510,12 @@ def _start_premium_pass(user, days):
     else:
         user.pass_prev_tier = user.tier
         user.premium_until = now + timedelta(days=days)
+        if user.trial_started_at is None:
+            # First pass this person has had: start the trial email series.
+            # The background loop sends email 1 within a few minutes.
+            user.trial_started_at = now
+            user.trial_step = 0
+            user.trial_last_sent = None
     user.tier = 'premium'
     return True
 
@@ -2647,6 +2665,9 @@ def admin_usage():
             'id': u.id, 'email': u.email, 'name': u.name, 'tier': u.tier,
             'paying': bool(u.stripe_subscription_id),
             'premium_until': iso(u.premium_until),
+            'trial_emails': (None if u.trial_started_at is None else
+                             {'sent': min(u.trial_step or 0, 11), 'of': 11,
+                              'off': bool(u.trial_emails_off)}),
             'joined': iso(u.created_at), 'verified': bool(u.email_verified),
             'last_active': per_user.get(u.id, {}).get('last_active'),
             'active_days': per_user.get(u.id, {}).get('active_days', 0),
@@ -4170,6 +4191,10 @@ def migrate_db():
             'ALTER TABLE calendar_connection ADD COLUMN prefs TEXT',
             'ALTER TABLE "user" ADD COLUMN premium_until TIMESTAMP',
             'ALTER TABLE "user" ADD COLUMN pass_prev_tier VARCHAR(20)',
+            'ALTER TABLE "user" ADD COLUMN trial_started_at TIMESTAMP',
+            'ALTER TABLE "user" ADD COLUMN trial_step INTEGER',
+            'ALTER TABLE "user" ADD COLUMN trial_last_sent VARCHAR(10)',
+            'ALTER TABLE "user" ADD COLUMN trial_emails_off BOOLEAN DEFAULT FALSE',
             # Encrypted notes are longer than the 500 characters the column allowed.
             'ALTER TABLE coach_memory ALTER COLUMN content TYPE TEXT',
         ]:
@@ -4245,6 +4270,10 @@ try:
     import routines
 except ImportError:  # imported as backend.app (tests, wsgi)
     from backend import routines
+try:
+    import trial_emails
+except ImportError:
+    from backend import trial_emails
 
 _UNSUB_SALT = 'routine-unsubscribe'
 
@@ -4385,6 +4414,108 @@ def send_due_reminders(now_utc=None):
     return sent
 
 
+# === Premium trial emails ===
+
+_TRIAL_UNSUB_SALT = 'trial-unsubscribe'
+
+
+def _trial_unsub_url(user_id):
+    token = URLSafeTimedSerializer(app.config['JWT_SECRET_KEY']).dumps(
+        {'u': user_id}, salt=_TRIAL_UNSUB_SALT)
+    return f"{_reminder_backend_url()}/api/trial-emails/unsubscribe?token={token}"
+
+
+def _trial_tz(user_id):
+    row = RoutineReminder.query.filter_by(user_id=user_id).first()
+    return (row.tz if row and routines.valid_tz(row.tz) else None) or trial_emails.DEFAULT_TZ
+
+
+def send_due_trial_emails(now_utc=None):
+    """Send each person in a trial series the email that is due, if any.
+    Safe to run from several workers at once: each step is claimed with a
+    conditional UPDATE first, so only one worker sends it. Returns the number
+    of emails attempted."""
+    if not os.getenv('RESEND_API_KEY', '').strip():
+        return 0
+    now_utc = now_utc or datetime.utcnow()
+    _last_pass_sweep[0] = 0
+    _expire_premium_passes()          # so a pass that just ended reads as ended
+    sent = 0
+    users = User.query.filter(User.trial_started_at.isnot(None),
+                              User.trial_step < trial_emails.ENDED,
+                              db.or_(User.trial_emails_off.is_(None),
+                                     User.trial_emails_off.is_(False))).all()
+    for user in users:
+        tz = _trial_tz(user.id)
+        step = user.trial_step or 0
+        n = trial_emails.next_email(
+            started_at=user.trial_started_at, step=step, last_sent=user.trial_last_sent,
+            off=bool(user.trial_emails_off), tier=user.tier, premium_until=user.premium_until,
+            now_utc=now_utc, tz=tz)
+        if n is None:
+            continue
+        new_step = trial_emails.ENDED if n == trial_emails.STOP else n
+        claimed = (User.query.filter(User.id == user.id, User.trial_step == step)
+                   .update({User.trial_step: new_step,
+                            User.trial_last_sent: trial_emails.local_date(now_utc, tz)},
+                           synchronize_session=False))
+        db.session.commit()
+        if claimed != 1 or n == trial_emails.STOP:
+            continue
+        unsub = _trial_unsub_url(user.id)
+        subject, html, text_body = trial_emails.render(n, user.name, unsub)
+        # From hello@ (a mailbox people can reply to), not the app's noreply sender.
+        ok, _ = _send_email_result(user.email, subject, html, text_body,
+                                   headers={'List-Unsubscribe': f'<{unsub}>'},
+                                   from_addr=os.getenv('TRIAL_FROM_EMAIL') or 'happen <hello@madehappen.com>')
+        app.logger.info('[trial] email %s to user %s: %s', n, user.id, 'sent' if ok else 'failed')
+        sent += 1
+    return sent
+
+
+@app.route('/api/trial-emails/unsubscribe', methods=['GET', 'POST'])
+def trial_emails_unsubscribe():
+    """"Stop these tips" from the trial email footer. No login: the signed
+    token is the proof, and the only thing it can do is switch the tips off."""
+    token = request.args.get('token') or ''
+    try:
+        data = URLSafeTimedSerializer(app.config['JWT_SECRET_KEY']).loads(
+            token, salt=_TRIAL_UNSUB_SALT, max_age=60 * 60 * 24 * 365)
+        user = User.query.get(int(data['u']))
+    except Exception:
+        user = None
+    if user is None:
+        return Response('<p style="font-family:sans-serif">This link is not valid. '
+                        'Reply to any of our emails and we\'ll stop them for you.</p>',
+                        status=400, mimetype='text/html')
+    user.trial_emails_off = True
+    db.session.commit()
+    return Response(
+        '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:420px;margin:15vh auto;'
+        'padding:0 16px;text-align:center"><h1 style="font-size:22px">No more tips</h1>'
+        '<p style="color:#555">We won’t send you any more Premium trial emails. '
+        'Your Premium trial itself carries on as normal.</p>'
+        f'<p><a href="{_frontend_url()}/app" style="color:#f97316">Open happen</a></p></div>',
+        mimetype='text/html')
+
+
+@app.route('/api/admin/trial-emails', methods=['POST'])
+@limiter.limit('30 per minute')
+def admin_trial_emails():
+    """Turn someone's trial emails off or back on: {email, off: true|false}."""
+    if not _admin_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    data = request.get_json(silent=True) or {}
+    user = User.query.filter(db.func.lower(User.email) == (data.get('email') or '').strip().lower()).first()
+    if not user:
+        return jsonify({'error': 'No account with that email'}), 404
+    user.trial_emails_off = bool(data.get('off', True))
+    db.session.commit()
+    return jsonify({'ok': True, 'email': user.email, 'trial_emails_off': user.trial_emails_off,
+                    'trial_step': user.trial_step})
+
+
 @app.route('/api/admin/send-reminders', methods=['POST'])
 def admin_send_reminders():
     """Run the reminder check now (for an external cron, or to test).
@@ -4392,7 +4523,7 @@ def admin_send_reminders():
     admin_key = os.getenv('ADMIN_SECRET_KEY')
     if not admin_key or request.args.get('key') != admin_key:
         return jsonify({'error': 'Forbidden'}), 403
-    return jsonify({'sent': send_due_reminders()})
+    return jsonify({'sent': send_due_reminders(), 'trial_sent': send_due_trial_emails()})
 
 
 _reminder_thread = None
@@ -4411,16 +4542,17 @@ def start_reminder_loop(interval_seconds=300):
     def loop():
         time.sleep(30)
         while True:
-            try:
-                with app.app_context():
-                    send_due_reminders()
-            except Exception as exc:          # never let the loop die
-                app.logger.error('[reminders] check failed: %s', exc)
+            for job in (send_due_reminders, send_due_trial_emails):
                 try:
                     with app.app_context():
-                        db.session.rollback()
-                except Exception:
-                    pass
+                        job()
+                except Exception as exc:      # never let the loop die
+                    app.logger.error('[reminders] %s failed: %s', job.__name__, exc)
+                    try:
+                        with app.app_context():
+                            db.session.rollback()
+                    except Exception:
+                        pass
             time.sleep(interval_seconds)
 
     _reminder_thread = threading.Thread(target=loop, name='routine-reminders', daemon=True)

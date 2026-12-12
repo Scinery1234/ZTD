@@ -498,6 +498,17 @@ class UsageCount(db.Model):
     __table_args__ = (db.UniqueConstraint('user_id', 'day', 'feature', name='uq_usage_count'),)
 
 
+class TesterInvite(db.Model):
+    """An email added to the tester list. Their free Premium pass starts the
+    first time that person signs up or signs in, not when they're added."""
+    __tablename__ = 'tester_invite'
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(255), unique=True, nullable=False, index=True)
+    days = db.Column(db.Integer, default=10, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    claimed_at = db.Column(db.DateTime, nullable=True)
+
+
 class VoiceUsage(db.Model):
     """Characters of natural (ElevenLabs) voice used per user per month, so
     each Premium user stays inside their allowance."""
@@ -1309,6 +1320,7 @@ def register():
     main_hat = Hat(user_id=user.id, name='Main Hat', emoji='🎩', color='#667eea', position=0)
     db.session.add(main_hat)
     db.session.commit()
+    _claim_tester_pass(user)
 
     # Send email verification
     frontend_url = _frontend_url()
@@ -1336,6 +1348,7 @@ def login():
     if not user or not check_password_hash(user.password_hash, data['password']):
         return jsonify({'error': 'Invalid email or password'}), 401
 
+    _claim_tester_pass(user)
     token = create_access_token(identity=str(user.id))
     # Return both keys for compatibility across mixed frontend/backend deploys.
     return jsonify({'token': token, 'access_token': token, 'user': user.to_dict()})
@@ -1428,6 +1441,7 @@ def verify_email():
         frontend_url = _frontend_url()
         app_url = f"{frontend_url}/app"
         _send_email(email, WELCOME_SUBJECT, welcome_html(user.name, app_url, frontend_url))
+        _claim_tester_pass(user)
         # Sign the person in on the first verification only. The link works
         # for 24 hours and can be clicked again, so later clicks must not hand
         # out a session; they go to sign-in as before. This covers the link
@@ -1471,6 +1485,7 @@ def get_me():
     user = User.query.get(user_id)
     if not user:
         return jsonify({'error': 'User not found'}), 404
+    _claim_tester_pass(user)   # already signed in when added to the tester list
     return jsonify(user.to_dict())
 
 
@@ -2465,6 +2480,37 @@ def _expire_premium_passes():
         db.session.rollback()
 
 
+def _start_premium_pass(user, days):
+    """Premium for `days` days; adds to a pass already running. Returns False
+    if they already have Premium that isn't a pass (paid or permanent)."""
+    if user.tier == 'premium' and not user.premium_until:
+        return False
+    now = datetime.utcnow()
+    if user.premium_until and user.premium_until > now:
+        user.premium_until = user.premium_until + timedelta(days=days)
+    else:
+        user.pass_prev_tier = user.tier
+        user.premium_until = now + timedelta(days=days)
+    user.tier = 'premium'
+    return True
+
+
+def _claim_tester_pass(user):
+    """If this person is on the tester list and hasn't used their pass yet,
+    start it now. Called on sign-up, sign-in and app load."""
+    if not user or not user.email:
+        return
+    try:
+        invite = TesterInvite.query.filter_by(email=user.email.lower(), claimed_at=None).first()
+        if not invite:
+            return
+        _start_premium_pass(user, invite.days or 10)
+        invite.claimed_at = datetime.utcnow()
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+
+
 @app.before_request
 def _usage_before_request():
     if not request.path.startswith('/api/'):
@@ -2631,18 +2677,61 @@ def admin_premium_pass():
         days = max(1, min(90, int(data.get('days') or 10)))
     except (TypeError, ValueError):
         return jsonify({'error': 'days must be a number'}), 400
-    if user.tier == 'premium' and not user.premium_until:
+    if not _start_premium_pass(user, days):
         return jsonify({'error': f'{user.email} already has Premium (paid or permanent).'}), 409
-    now = datetime.utcnow()
-    if user.premium_until and user.premium_until > now:
-        user.premium_until = user.premium_until + timedelta(days=days)
-    else:
-        user.pass_prev_tier = user.tier
-        user.premium_until = now + timedelta(days=days)
-    user.tier = 'premium'
     db.session.commit()
     return jsonify({'ok': True, 'email': user.email, 'tier': user.tier,
                     'premium_until': user.premium_until.isoformat() + 'Z'})
+
+
+def _invite_dict(inv):
+    user = User.query.filter_by(email=inv.email).first()
+    if inv.claimed_at:
+        status = 'active' if (user and user.premium_until and user.premium_until > datetime.utcnow()) else 'ended'
+    else:
+        status = 'waiting'
+    iso = lambda d: d.isoformat() + 'Z' if d else None
+    return {'email': inv.email, 'days': inv.days, 'status': status,
+            'has_account': bool(user), 'added_at': iso(inv.created_at),
+            'started_at': iso(inv.claimed_at),
+            'premium_until': iso(user.premium_until) if user else None}
+
+
+@app.route('/api/admin/testers', methods=['GET', 'POST', 'DELETE'])
+@limiter.limit('60 per minute')
+def admin_testers():
+    """The tester list. POST {email, days=10} adds someone: their Premium pass
+    starts the first time they sign up or sign in. DELETE {email} takes them
+    off the list (a pass already running keeps going; end it from Users)."""
+    if not _admin_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    if request.method == 'GET':
+        invites = TesterInvite.query.order_by(TesterInvite.created_at.desc()).all()
+        return jsonify({'testers': [_invite_dict(i) for i in invites]})
+    data = request.get_json(silent=True) or {}
+    email = (data.get('email') or '').strip().lower()
+    if not email or '@' not in email or len(email) > 255:
+        return jsonify({'error': 'Enter a valid email'}), 400
+    if request.method == 'DELETE':
+        inv = TesterInvite.query.filter_by(email=email).first()
+        if inv:
+            db.session.delete(inv)
+            db.session.commit()
+        return jsonify({'ok': True})
+    try:
+        days = max(1, min(90, int(data.get('days') or 10)))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'days must be a number'}), 400
+    inv = TesterInvite.query.filter_by(email=email).first()
+    if inv and inv.claimed_at:
+        return jsonify({'error': f'{email} already used their tester pass. Use +10 days in Users to extend it.'}), 409
+    if inv:
+        inv.days = days
+    else:
+        inv = TesterInvite(email=email, days=days)
+        db.session.add(inv)
+    db.session.commit()
+    return jsonify({'ok': True, 'tester': _invite_dict(inv)})
 
 
 # === Admin endpoint (no Stripe required) ===

@@ -204,6 +204,12 @@ class User(db.Model):
     # then back to pass_prev_tier. Cleared when the person pays.
     premium_until = db.Column(db.DateTime, nullable=True)
     pass_prev_tier = db.Column(db.String(20), nullable=True)
+    # Premium trial emails (see trial_emails.py): when the series started, how
+    # many have gone, the local date of the last one, and whether they opted out.
+    trial_started_at = db.Column(db.DateTime, nullable=True)
+    trial_step = db.Column(db.Integer, nullable=True)
+    trial_last_sent = db.Column(db.String(10), nullable=True)
+    trial_emails_off = db.Column(db.Boolean, default=False)
 
     tasks = db.relationship('Task', backref='user', lazy=True, cascade='all, delete-orphan')
     done_tasks = db.relationship('DoneTask', backref='user', lazy=True, cascade='all, delete-orphan')
@@ -504,6 +510,17 @@ class UsageCount(db.Model):
     __table_args__ = (db.UniqueConstraint('user_id', 'day', 'feature', name='uq_usage_count'),)
 
 
+class TesterInvite(db.Model):
+    """An email added to the tester list. Their free Premium pass starts the
+    first time that person signs up or signs in, not when they're added."""
+    __tablename__ = 'tester_invite'
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(255), unique=True, nullable=False, index=True)
+    days = db.Column(db.Integer, default=10, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    claimed_at = db.Column(db.DateTime, nullable=True)
+
+
 class VoiceUsage(db.Model):
     """Characters of natural (ElevenLabs) voice used per user per month, so
     each Premium user stays inside their allowance."""
@@ -778,7 +795,8 @@ def _email_hint(message: str) -> str:
     return ''
 
 
-def _send_email_result(to: str, subject: str, html: str):
+def _send_email_result(to: str, subject: str, html: str, text: str = None, headers: dict = None,
+                       from_addr: str = None):
     """Send via Resend. Returns (ok, reason) where reason is None on success,
     'not_configured' without a key, or the provider's error message."""
     key = os.getenv('RESEND_API_KEY', '').strip()
@@ -786,9 +804,14 @@ def _send_email_result(to: str, subject: str, html: str):
         app.logger.warning('[email] RESEND_API_KEY not set — skipping send to %s', to)
         return False, 'not_configured'
     resend.api_key = key
-    from_addr = _email_from()
+    from_addr = from_addr or _email_from()
     try:
-        resend.Emails.send({'from': from_addr, 'to': [to], 'subject': subject, 'html': html})
+        params = {'from': from_addr, 'to': [to], 'subject': subject, 'html': html}
+        if text:
+            params['text'] = text
+        if headers:
+            params['headers'] = headers
+        resend.Emails.send(params)
         return True, None
     except Exception as exc:
         message = str(getattr(exc, 'message', '') or exc) or exc.__class__.__name__
@@ -1315,6 +1338,7 @@ def register():
     main_hat = Hat(user_id=user.id, name='Main Hat', emoji='🎩', color='#667eea', position=0)
     db.session.add(main_hat)
     db.session.commit()
+    _claim_tester_pass(user)
 
     # Send email verification
     frontend_url = _frontend_url()
@@ -1342,6 +1366,7 @@ def login():
     if not user or not check_password_hash(user.password_hash, data['password']):
         return jsonify({'error': 'Invalid email or password'}), 401
 
+    _claim_tester_pass(user)
     token = create_access_token(identity=str(user.id))
     # Return both keys for compatibility across mixed frontend/backend deploys.
     return jsonify({'token': token, 'access_token': token, 'user': user.to_dict()})
@@ -1434,6 +1459,7 @@ def verify_email():
         frontend_url = _frontend_url()
         app_url = f"{frontend_url}/app"
         _send_email(email, WELCOME_SUBJECT, welcome_html(user.name, app_url, frontend_url))
+        _claim_tester_pass(user)
         # Sign the person in on the first verification only. The link works
         # for 24 hours and can be clicked again, so later clicks must not hand
         # out a session; they go to sign-in as before. This covers the link
@@ -1477,6 +1503,7 @@ def get_me():
     user = User.query.get(user_id)
     if not user:
         return jsonify({'error': 'User not found'}), 404
+    _claim_tester_pass(user)   # already signed in when added to the tester list
     return jsonify(user.to_dict())
 
 
@@ -2472,6 +2499,43 @@ def _expire_premium_passes():
         db.session.rollback()
 
 
+def _start_premium_pass(user, days):
+    """Premium for `days` days; adds to a pass already running. Returns False
+    if they already have Premium that isn't a pass (paid or permanent)."""
+    if user.tier == 'premium' and not user.premium_until:
+        return False
+    now = datetime.utcnow()
+    if user.premium_until and user.premium_until > now:
+        user.premium_until = user.premium_until + timedelta(days=days)
+    else:
+        user.pass_prev_tier = user.tier
+        user.premium_until = now + timedelta(days=days)
+        if user.trial_started_at is None:
+            # First pass this person has had: start the trial email series.
+            # The background loop sends email 1 within a few minutes.
+            user.trial_started_at = now
+            user.trial_step = 0
+            user.trial_last_sent = None
+    user.tier = 'premium'
+    return True
+
+
+def _claim_tester_pass(user):
+    """If this person is on the tester list and hasn't used their pass yet,
+    start it now. Called on sign-up, sign-in and app load."""
+    if not user or not user.email:
+        return
+    try:
+        invite = TesterInvite.query.filter_by(email=user.email.lower(), claimed_at=None).first()
+        if not invite:
+            return
+        _start_premium_pass(user, invite.days or 10)
+        invite.claimed_at = datetime.utcnow()
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+
+
 @app.before_request
 def _usage_before_request():
     if not request.path.startswith('/api/'):
@@ -2601,6 +2665,9 @@ def admin_usage():
             'id': u.id, 'email': u.email, 'name': u.name, 'tier': u.tier,
             'paying': bool(u.stripe_subscription_id),
             'premium_until': iso(u.premium_until),
+            'trial_emails': (None if u.trial_started_at is None else
+                             {'sent': min(u.trial_step or 0, 11), 'of': 11,
+                              'off': bool(u.trial_emails_off)}),
             'joined': iso(u.created_at), 'verified': bool(u.email_verified),
             'last_active': per_user.get(u.id, {}).get('last_active'),
             'active_days': per_user.get(u.id, {}).get('active_days', 0),
@@ -2638,18 +2705,61 @@ def admin_premium_pass():
         days = max(1, min(90, int(data.get('days') or 10)))
     except (TypeError, ValueError):
         return jsonify({'error': 'days must be a number'}), 400
-    if user.tier == 'premium' and not user.premium_until:
+    if not _start_premium_pass(user, days):
         return jsonify({'error': f'{user.email} already has Premium (paid or permanent).'}), 409
-    now = datetime.utcnow()
-    if user.premium_until and user.premium_until > now:
-        user.premium_until = user.premium_until + timedelta(days=days)
-    else:
-        user.pass_prev_tier = user.tier
-        user.premium_until = now + timedelta(days=days)
-    user.tier = 'premium'
     db.session.commit()
     return jsonify({'ok': True, 'email': user.email, 'tier': user.tier,
                     'premium_until': user.premium_until.isoformat() + 'Z'})
+
+
+def _invite_dict(inv):
+    user = User.query.filter_by(email=inv.email).first()
+    if inv.claimed_at:
+        status = 'active' if (user and user.premium_until and user.premium_until > datetime.utcnow()) else 'ended'
+    else:
+        status = 'waiting'
+    iso = lambda d: d.isoformat() + 'Z' if d else None
+    return {'email': inv.email, 'days': inv.days, 'status': status,
+            'has_account': bool(user), 'added_at': iso(inv.created_at),
+            'started_at': iso(inv.claimed_at),
+            'premium_until': iso(user.premium_until) if user else None}
+
+
+@app.route('/api/admin/testers', methods=['GET', 'POST', 'DELETE'])
+@limiter.limit('60 per minute')
+def admin_testers():
+    """The tester list. POST {email, days=10} adds someone: their Premium pass
+    starts the first time they sign up or sign in. DELETE {email} takes them
+    off the list (a pass already running keeps going; end it from Users)."""
+    if not _admin_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    if request.method == 'GET':
+        invites = TesterInvite.query.order_by(TesterInvite.created_at.desc()).all()
+        return jsonify({'testers': [_invite_dict(i) for i in invites]})
+    data = request.get_json(silent=True) or {}
+    email = (data.get('email') or '').strip().lower()
+    if not email or '@' not in email or len(email) > 255:
+        return jsonify({'error': 'Enter a valid email'}), 400
+    if request.method == 'DELETE':
+        inv = TesterInvite.query.filter_by(email=email).first()
+        if inv:
+            db.session.delete(inv)
+            db.session.commit()
+        return jsonify({'ok': True})
+    try:
+        days = max(1, min(90, int(data.get('days') or 10)))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'days must be a number'}), 400
+    inv = TesterInvite.query.filter_by(email=email).first()
+    if inv and inv.claimed_at:
+        return jsonify({'error': f'{email} already used their tester pass. Use +10 days in Users to extend it.'}), 409
+    if inv:
+        inv.days = days
+    else:
+        inv = TesterInvite(email=email, days=days)
+        db.session.add(inv)
+    db.session.commit()
+    return jsonify({'ok': True, 'tester': _invite_dict(inv)})
 
 
 # === Admin endpoint (no Stripe required) ===
@@ -4081,6 +4191,10 @@ def migrate_db():
             'ALTER TABLE calendar_connection ADD COLUMN prefs TEXT',
             'ALTER TABLE "user" ADD COLUMN premium_until TIMESTAMP',
             'ALTER TABLE "user" ADD COLUMN pass_prev_tier VARCHAR(20)',
+            'ALTER TABLE "user" ADD COLUMN trial_started_at TIMESTAMP',
+            'ALTER TABLE "user" ADD COLUMN trial_step INTEGER',
+            'ALTER TABLE "user" ADD COLUMN trial_last_sent VARCHAR(10)',
+            'ALTER TABLE "user" ADD COLUMN trial_emails_off BOOLEAN DEFAULT FALSE',
             # Encrypted notes are longer than the 500 characters the column allowed.
             'ALTER TABLE coach_memory ALTER COLUMN content TYPE TEXT',
         ]:
@@ -4156,6 +4270,10 @@ try:
     import routines
 except ImportError:  # imported as backend.app (tests, wsgi)
     from backend import routines
+try:
+    import trial_emails
+except ImportError:
+    from backend import trial_emails
 
 _UNSUB_SALT = 'routine-unsubscribe'
 
@@ -4296,6 +4414,108 @@ def send_due_reminders(now_utc=None):
     return sent
 
 
+# === Premium trial emails ===
+
+_TRIAL_UNSUB_SALT = 'trial-unsubscribe'
+
+
+def _trial_unsub_url(user_id):
+    token = URLSafeTimedSerializer(app.config['JWT_SECRET_KEY']).dumps(
+        {'u': user_id}, salt=_TRIAL_UNSUB_SALT)
+    return f"{_reminder_backend_url()}/api/trial-emails/unsubscribe?token={token}"
+
+
+def _trial_tz(user_id):
+    row = RoutineReminder.query.filter_by(user_id=user_id).first()
+    return (row.tz if row and routines.valid_tz(row.tz) else None) or trial_emails.DEFAULT_TZ
+
+
+def send_due_trial_emails(now_utc=None):
+    """Send each person in a trial series the email that is due, if any.
+    Safe to run from several workers at once: each step is claimed with a
+    conditional UPDATE first, so only one worker sends it. Returns the number
+    of emails attempted."""
+    if not os.getenv('RESEND_API_KEY', '').strip():
+        return 0
+    now_utc = now_utc or datetime.utcnow()
+    _last_pass_sweep[0] = 0
+    _expire_premium_passes()          # so a pass that just ended reads as ended
+    sent = 0
+    users = User.query.filter(User.trial_started_at.isnot(None),
+                              User.trial_step < trial_emails.ENDED,
+                              db.or_(User.trial_emails_off.is_(None),
+                                     User.trial_emails_off.is_(False))).all()
+    for user in users:
+        tz = _trial_tz(user.id)
+        step = user.trial_step or 0
+        n = trial_emails.next_email(
+            started_at=user.trial_started_at, step=step, last_sent=user.trial_last_sent,
+            off=bool(user.trial_emails_off), tier=user.tier, premium_until=user.premium_until,
+            now_utc=now_utc, tz=tz)
+        if n is None:
+            continue
+        new_step = trial_emails.ENDED if n == trial_emails.STOP else n
+        claimed = (User.query.filter(User.id == user.id, User.trial_step == step)
+                   .update({User.trial_step: new_step,
+                            User.trial_last_sent: trial_emails.local_date(now_utc, tz)},
+                           synchronize_session=False))
+        db.session.commit()
+        if claimed != 1 or n == trial_emails.STOP:
+            continue
+        unsub = _trial_unsub_url(user.id)
+        subject, html, text_body = trial_emails.render(n, user.name, unsub)
+        # From hello@ (a mailbox people can reply to), not the app's noreply sender.
+        ok, _ = _send_email_result(user.email, subject, html, text_body,
+                                   headers={'List-Unsubscribe': f'<{unsub}>'},
+                                   from_addr=os.getenv('TRIAL_FROM_EMAIL') or 'happen <hello@madehappen.com>')
+        app.logger.info('[trial] email %s to user %s: %s', n, user.id, 'sent' if ok else 'failed')
+        sent += 1
+    return sent
+
+
+@app.route('/api/trial-emails/unsubscribe', methods=['GET', 'POST'])
+def trial_emails_unsubscribe():
+    """"Stop these tips" from the trial email footer. No login: the signed
+    token is the proof, and the only thing it can do is switch the tips off."""
+    token = request.args.get('token') or ''
+    try:
+        data = URLSafeTimedSerializer(app.config['JWT_SECRET_KEY']).loads(
+            token, salt=_TRIAL_UNSUB_SALT, max_age=60 * 60 * 24 * 365)
+        user = User.query.get(int(data['u']))
+    except Exception:
+        user = None
+    if user is None:
+        return Response('<p style="font-family:sans-serif">This link is not valid. '
+                        'Reply to any of our emails and we\'ll stop them for you.</p>',
+                        status=400, mimetype='text/html')
+    user.trial_emails_off = True
+    db.session.commit()
+    return Response(
+        '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:420px;margin:15vh auto;'
+        'padding:0 16px;text-align:center"><h1 style="font-size:22px">No more tips</h1>'
+        '<p style="color:#555">We won’t send you any more Premium trial emails. '
+        'Your Premium trial itself carries on as normal.</p>'
+        f'<p><a href="{_frontend_url()}/app" style="color:#f97316">Open happen</a></p></div>',
+        mimetype='text/html')
+
+
+@app.route('/api/admin/trial-emails', methods=['POST'])
+@limiter.limit('30 per minute')
+def admin_trial_emails():
+    """Turn someone's trial emails off or back on: {email, off: true|false}."""
+    if not _admin_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    data = request.get_json(silent=True) or {}
+    user = User.query.filter(db.func.lower(User.email) == (data.get('email') or '').strip().lower()).first()
+    if not user:
+        return jsonify({'error': 'No account with that email'}), 404
+    user.trial_emails_off = bool(data.get('off', True))
+    db.session.commit()
+    return jsonify({'ok': True, 'email': user.email, 'trial_emails_off': user.trial_emails_off,
+                    'trial_step': user.trial_step})
+
+
 @app.route('/api/admin/send-reminders', methods=['POST'])
 def admin_send_reminders():
     """Run the reminder check now (for an external cron, or to test).
@@ -4303,7 +4523,7 @@ def admin_send_reminders():
     admin_key = os.getenv('ADMIN_SECRET_KEY')
     if not admin_key or request.args.get('key') != admin_key:
         return jsonify({'error': 'Forbidden'}), 403
-    return jsonify({'sent': send_due_reminders()})
+    return jsonify({'sent': send_due_reminders(), 'trial_sent': send_due_trial_emails()})
 
 
 _reminder_thread = None
@@ -4322,16 +4542,17 @@ def start_reminder_loop(interval_seconds=300):
     def loop():
         time.sleep(30)
         while True:
-            try:
-                with app.app_context():
-                    send_due_reminders()
-            except Exception as exc:          # never let the loop die
-                app.logger.error('[reminders] check failed: %s', exc)
+            for job in (send_due_reminders, send_due_trial_emails):
                 try:
                     with app.app_context():
-                        db.session.rollback()
-                except Exception:
-                    pass
+                        job()
+                except Exception as exc:      # never let the loop die
+                    app.logger.error('[reminders] %s failed: %s', job.__name__, exc)
+                    try:
+                        with app.app_context():
+                            db.session.rollback()
+                    except Exception:
+                        pass
             time.sleep(interval_seconds)
 
     _reminder_thread = threading.Thread(target=loop, name='routine-reminders', daemon=True)

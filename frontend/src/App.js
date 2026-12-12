@@ -398,6 +398,12 @@ function TaskApp() {
   // Calendar OAuth return — detected via #calendar-connected hash
   useEffect(() => {
     const hash = window.location.hash || '';
+    if (hash.startsWith('#calendar-sync')) {
+      // "You're in" beta email: open Calendar Sync so they can connect.
+      window.history.replaceState({}, '', window.location.pathname);
+      setShowCalendarSync(true);
+      return;
+    }
     if (hash.startsWith('#calendar-connected')) {
       const qs = hash.split('?')[1] || '';
       const params = new URLSearchParams(qs);

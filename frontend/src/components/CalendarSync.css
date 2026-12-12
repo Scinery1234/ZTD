@@ -382,3 +382,25 @@
 .cal-sync-provider-row { flex-wrap: wrap; }
 .cal-sync-provider-status { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
 .cal-prefs-field--indent { margin-left: 24px; }
+
+/* Beta: request access */
+.cal-beta {
+  padding: 16px;
+  border-radius: 12px;
+  background: rgba(249, 115, 22, 0.08);
+  border: 1px solid rgba(249, 115, 22, 0.25);
+  margin-bottom: 12px;
+}
+.cal-beta-title {
+  margin: 0 0 6px;
+  font-weight: 700;
+  font-size: 15px;
+}
+.cal-beta-text {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.85;
+  word-break: break-word;
+}
+.cal-beta-text:last-child { margin-bottom: 0; }

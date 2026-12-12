@@ -24,6 +24,10 @@ RAILWAY = {'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'web-production-x.u
 
 class CalendarRedirectTests(unittest.TestCase):
     def setUp(self):
+        # These test settings and redirects, not the beta: let everyone in.
+        _beta = mock.patch.object(appmod, '_calendar_beta_allowed', return_value=True)
+        _beta.start()
+        self.addCleanup(_beta.stop)
         self.ctx = app.app_context()
         self.ctx.push()
         db.drop_all()

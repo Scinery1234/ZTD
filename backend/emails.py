@@ -221,3 +221,54 @@ def routine_html(kind: str, name: str, open_url: str, unsubscribe_url: str,
       </p>
     """
     return _BASE.format(subject=routine_subject(kind), body=body, frontend_url=frontend_url)
+
+
+# ── Calendar beta ─────────────────────────────────────────────────────────────
+
+def beta_request_subject(email: str) -> str:
+    return f"Calendar beta request from {email}"
+
+
+def beta_request_html(name: str, email: str, tier: str, grant_url: str, frontend_url: str) -> str:
+    """To the owner: someone asked for calendar sync."""
+    import html as _html
+    body = f"""
+      <h1 style="margin:0 0 10px;font-size:24px;font-weight:800;color:#ffffff;letter-spacing:-0.4px;">
+        New calendar beta request
+      </h1>
+      <p style="margin:0;font-size:15px;color:rgba(255,255,255,0.6);line-height:1.65;">
+        <strong style="color:rgba(255,255,255,0.85);">{_html.escape(name or '')}</strong>
+        ({_html.escape(email)}, {_html.escape(tier or 'free')} plan) asked to try calendar sync.
+      </p>
+      {_btn(grant_url, "Review and grant access →")}
+      <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.35);text-align:center;line-height:1.6;">
+        The link opens a page with a Grant button. Once you press it they get an
+        email saying they're in. Ignore this email to leave them waiting.
+      </p>
+      {_fallback_url(grant_url)}
+    """
+    return _BASE.format(subject=beta_request_subject(email), body=body, frontend_url=frontend_url)
+
+
+BETA_GRANTED_SUBJECT = "You're in: calendar sync is ready 📅"
+
+
+def beta_granted_html(name: str, open_url: str, frontend_url: str) -> str:
+    """To the person: they've been added to the calendar beta."""
+    import html as _html
+    first = _html.escape((name or '').split(' ')[0] or 'there')
+    body = f"""
+      <h1 style="margin:0 0 10px;font-size:24px;font-weight:800;color:#ffffff;letter-spacing:-0.4px;">
+        You're in, {first} 📅
+      </h1>
+      <p style="margin:0;font-size:15px;color:rgba(255,255,255,0.6);line-height:1.65;">
+        You've been added to the calendar sync beta. Connect Google Calendar and
+        your scheduled tasks show up there as busy blocks, while your meetings
+        show in the timebox so tasks get planned around them.
+      </p>
+      {_btn(open_url, "Connect my calendar →")}
+      <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.35);text-align:center;line-height:1.6;">
+        It's a beta, so it may change as we learn what works.
+      </p>
+    """
+    return _BASE.format(subject=BETA_GRANTED_SUBJECT, body=body, frontend_url=frontend_url)

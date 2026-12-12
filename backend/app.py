@@ -1,4 +1,5 @@
 from flask import Flask, request, jsonify, send_from_directory, Response, redirect, stream_with_context
+from markupsafe import escape
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from flask_limiter import Limiter
@@ -23,6 +24,7 @@ from dotenv import load_dotenv
 try:
     from emails import verify_html, VERIFY_SUBJECT, welcome_html, WELCOME_SUBJECT
     from emails import routine_html, routine_subject
+    import emails as _emails
 except ImportError:
     # When run as `python -m flask --app backend.app`, backend/ isn't on sys.path
     import importlib.util as _ilu, os as _os
@@ -33,6 +35,7 @@ except ImportError:
     verify_html = _mod.verify_html; VERIFY_SUBJECT = _mod.VERIFY_SUBJECT
     welcome_html = _mod.welcome_html; WELCOME_SUBJECT = _mod.WELCOME_SUBJECT
     routine_html = _mod.routine_html; routine_subject = _mod.routine_subject
+    _emails = _mod
 
 load_dotenv()
 
@@ -399,6 +402,17 @@ class CalendarOrphan(db.Model):
     provider   = db.Column(db.String(20), nullable=False)
     event_id   = db.Column(db.String(300), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class CalendarBetaAccess(db.Model):
+    """Calendar sync is in beta: a person asks for access, the owner adds them
+    by hand, and they get an email when they're in. One row per user."""
+    __tablename__ = 'calendar_beta_access'
+    id           = db.Column(db.Integer, primary_key=True)
+    user_id      = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, unique=True, index=True)
+    requested_at = db.Column(db.DateTime, nullable=True)
+    granted_at   = db.Column(db.DateTime, nullable=True)
+    notified_at  = db.Column(db.DateTime, nullable=True)   # "you're in" email sent
 
 
 @sa_event.listens_for(Task, 'before_delete')
@@ -2417,6 +2431,189 @@ def admin_set_tier():
     return jsonify({'ok': True, 'email': user.email, 'tier': user.tier})
 
 
+# === Calendar beta: request access, owner grants by hand ===
+
+_BETA_GRANT_SALT = 'calendar-beta-grant'
+
+
+def _calendar_admin_email() -> str:
+    """Who hears about new beta requests: ADMIN_EMAIL, else the first address
+    in PREMIUM_USERS (the owner's own account)."""
+    raw = os.getenv('ADMIN_EMAIL') or (os.getenv('PREMIUM_USERS') or '').split(',')[0]
+    return raw.strip().lower()
+
+
+def _calendar_beta_open() -> bool:
+    """CALENDAR_BETA_OPEN=1 ends the beta: everyone may connect."""
+    return (os.getenv('CALENDAR_BETA_OPEN') or '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _calendar_beta_row(user_id):
+    return CalendarBetaAccess.query.filter_by(user_id=user_id).first()
+
+
+def _calendar_beta_allowed(user) -> bool:
+    """May connect a calendar. People already connected before the beta keep
+    their access, so a reconnect never locks them out."""
+    if _calendar_beta_open() or (user.email or '').lower() == _calendar_admin_email():
+        return True
+    row = _calendar_beta_row(user.id)
+    if row and row.granted_at:
+        return True
+    return CalendarConnection.query.filter_by(user_id=user.id).first() is not None
+
+
+def _calendar_beta_status(user) -> dict:
+    row = _calendar_beta_row(user.id)
+    if _calendar_beta_allowed(user):
+        status = 'granted'
+    elif row and row.requested_at:
+        status = 'requested'
+    else:
+        status = 'none'
+    return {
+        'status': status,
+        'email': user.email,
+        'requested_at': row.requested_at.isoformat() + 'Z' if row and row.requested_at else None,
+        'granted_at': row.granted_at.isoformat() + 'Z' if row and row.granted_at else None,
+    }
+
+
+@app.route('/api/calendar/beta', methods=['GET'])
+@jwt_required()
+def calendar_beta_status():
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    return jsonify(_calendar_beta_status(user))
+
+
+@app.route('/api/calendar/beta/request', methods=['POST'])
+@jwt_required()
+@limiter.limit('10 per hour')
+def calendar_beta_request():
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    if _calendar_beta_allowed(user):
+        return jsonify(_calendar_beta_status(user))
+    row = _calendar_beta_row(user.id)
+    if row and row.requested_at:          # already asked: don't email the owner again
+        return jsonify(_calendar_beta_status(user))
+    if not row:
+        row = CalendarBetaAccess(user_id=user.id)
+        db.session.add(row)
+    row.requested_at = datetime.utcnow()
+    db.session.commit()
+
+    admin = _calendar_admin_email()
+    if admin and _EMAIL_RE.fullmatch(admin):
+        token = _make_signed_token({'u': user.id}, _BETA_GRANT_SALT)
+        grant_url = f"{_backend_url()}/api/admin/calendar-beta/approve?token={token}"
+        _send_email(admin, _emails.beta_request_subject(user.email),
+                    _emails.beta_request_html(user.name, user.email, user.tier,
+                                             grant_url, _frontend_url()))
+    else:
+        app.logger.warning('[calendar-beta] request from user %s but no ADMIN_EMAIL to tell', user.id)
+    return jsonify(_calendar_beta_status(user))
+
+
+def _grant_calendar_beta(user):
+    """Give access and send the "you're in" email once. Returns (row, emailed)."""
+    row = _calendar_beta_row(user.id)
+    if not row:
+        row = CalendarBetaAccess(user_id=user.id)
+        db.session.add(row)
+    if not row.granted_at:
+        row.granted_at = datetime.utcnow()
+    emailed = False
+    if not row.notified_at:
+        emailed = _send_email(user.email, _emails.BETA_GRANTED_SUBJECT,
+                              _emails.beta_granted_html(user.name, f"{_frontend_url()}/app#calendar-sync",
+                                                       _frontend_url()))
+        if emailed:
+            row.notified_at = datetime.utcnow()
+    db.session.commit()
+    return row, emailed
+
+
+def _beta_page(title, body, status=200):
+    return Response(
+        '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<title>{title}</title>'
+        '<div style="font-family:-apple-system,Segoe UI,sans-serif;max-width:440px;margin:15vh auto;'
+        f'padding:0 16px;text-align:center"><h1 style="font-size:22px">{title}</h1>{body}</div>',
+        status=status, mimetype='text/html')
+
+
+@app.route('/api/admin/calendar-beta/approve', methods=['GET', 'POST'])
+def admin_calendar_beta_approve():
+    """The owner's "Grant access" link from the request email. GET only shows a
+    confirm button, so a mail scanner opening the link grants nothing; the
+    POST grants. The signed token is the proof and can only grant this user."""
+    token = request.values.get('token') or ''
+    try:
+        user_id = int(_load_signed_token(token, _BETA_GRANT_SALT, 60 * 60 * 24 * 60)['u'])
+    except Exception:
+        return _beta_page('Link not valid', '<p style="color:#555">This link is broken or more than '
+                          '60 days old. Grant access with the admin API instead.</p>', 400)
+    user = db.session.get(User, user_id)
+    if not user:
+        return _beta_page('No such account', '<p style="color:#555">That account was deleted.</p>', 404)
+    who = f'{escape(user.name)} ({escape(user.email)})'
+    row = _calendar_beta_row(user.id)
+    if request.method == 'GET':
+        if row and row.granted_at:
+            return _beta_page('Already in', f'<p style="color:#555">{who} already has calendar sync.</p>')
+        return _beta_page(
+            'Add to calendar beta?',
+            f'<p style="color:#555">{who} asked for calendar sync. They’ll get an email '
+            'saying they’re in.</p>'
+            f'<form method="post"><input type="hidden" name="token" value="{escape(token)}">'
+            '<button style="background:#f97316;color:#fff;border:0;border-radius:8px;'
+            'padding:12px 28px;font-size:16px;font-weight:700;cursor:pointer">Grant access</button></form>')
+    _, emailed = _grant_calendar_beta(user)
+    note = ('They’ve been emailed.' if emailed else
+            'They were already emailed.' if (row and row.notified_at) else
+            'The email didn’t send (see /api/health); they can still connect now.')
+    return _beta_page('Access granted', f'<p style="color:#555">{who} can now connect a calendar. {note}</p>')
+
+
+def _admin_key_ok():
+    admin_key = os.getenv('ADMIN_SECRET_KEY')
+    given = request.args.get('key') or (request.get_json(silent=True) or {}).get('admin_key')
+    return bool(admin_key) and given == admin_key
+
+
+@app.route('/api/admin/calendar-beta', methods=['GET'])
+def admin_calendar_beta_list():
+    """Everyone who asked or was added. Needs ADMIN_SECRET_KEY as ?key=..."""
+    if not _admin_key_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    rows = (db.session.query(CalendarBetaAccess, User)
+            .join(User, User.id == CalendarBetaAccess.user_id)
+            .order_by(CalendarBetaAccess.requested_at.desc()).all())
+    iso = lambda d: d.isoformat() + 'Z' if d else None  # noqa: E731
+    return jsonify([{'email': u.email, 'name': u.name, 'tier': u.tier,
+                     'requested_at': iso(r.requested_at), 'granted_at': iso(r.granted_at),
+                     'notified_at': iso(r.notified_at)} for r, u in rows])
+
+
+@app.route('/api/admin/calendar-beta/grant', methods=['POST'])
+def admin_calendar_beta_grant():
+    """Add someone by email (asked or not) and send their "you're in" email.
+    Body: {"admin_key": ..., "email": ...}"""
+    if not _admin_key_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    email = ((request.get_json(silent=True) or {}).get('email') or '').strip().lower()
+    user = User.query.filter_by(email=email).first()
+    if not user:
+        return jsonify({'error': f'No account with email: {email}'}), 404
+    row, emailed = _grant_calendar_beta(user)
+    return jsonify({'ok': True, 'email': user.email, 'emailed': emailed,
+                    'notified_at': row.notified_at.isoformat() + 'Z' if row.notified_at else None})
+
+
 # === Calendar OAuth & Sync Endpoints (premium) ===
 
 @app.route('/api/calendar/auth/<provider>', methods=['POST'])
@@ -2426,6 +2623,9 @@ def calendar_auth_start(provider):
     user = db.session.get(User, user_id)
     if not user or user.tier != 'premium':
         return jsonify({'error': 'Premium subscription required'}), 403
+    if not _calendar_beta_allowed(user):
+        return jsonify({'error': 'Calendar sync is in beta. Request access and we\u2019ll email you when you\u2019re in.',
+                        'beta_required': True}), 403
     if provider not in ('google', 'microsoft'):
         return jsonify({'error': 'Provider must be google or microsoft'}), 400
 

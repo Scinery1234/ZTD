@@ -11,12 +11,14 @@ fix. The server should say it itself, naming the setting.
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 _DB_FD, _DB_PATH = tempfile.mkstemp(suffix='.db')
 os.close(_DB_FD)
 os.environ['DATABASE_URL'] = f'sqlite:///{_DB_PATH}'
 os.environ.setdefault('JWT_SECRET_KEY', 'test-secret')
 
+import backend.app as appmod  # noqa: E402
 from backend.app import app, db, limiter, User  # noqa: E402
 
 limiter.enabled = False
@@ -27,6 +29,10 @@ VARS = ('MICROSOFT_CLIENT_ID', 'MICROSOFT_CLIENT_SECRET',
 
 class CalendarConfigTests(unittest.TestCase):
     def setUp(self):
+        # These test settings and redirects, not the beta: let everyone in.
+        _beta = mock.patch.object(appmod, '_calendar_beta_allowed', return_value=True)
+        _beta.start()
+        self.addCleanup(_beta.stop)
         self.saved = {k: os.environ.get(k) for k in VARS}
         self.ctx = app.app_context()
         self.ctx.push()

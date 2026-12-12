@@ -162,13 +162,30 @@ export default function CalendarSync({ onClose, onSyncComplete, onPrefsChanged, 
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState(null);
   const [disconnecting, setDisconnecting] = useState(null);
+  // Beta access: { status: 'none' | 'requested' | 'granted', email, requested_at }
+  const [beta, setBeta] = useState(null);
+  const [requesting, setRequesting] = useState(false);
+  const [betaError, setBetaError] = useState(null);
 
   useEffect(() => {
-    api.calendarConnections()
-      .then(setConnections)
-      .catch(() => {})
-      .finally(() => setLoadingConns(false));
+    Promise.all([
+      api.calendarConnections().then(setConnections).catch(() => {}),
+      // If the status can't be read, let Connect decide: the server still checks.
+      api.calendarBeta().then(setBeta).catch(() => setBeta({ status: 'granted' })),
+    ]).finally(() => setLoadingConns(false));
   }, []);
+
+  const requestAccess = async () => {
+    setRequesting(true);
+    setBetaError(null);
+    try {
+      setBeta(await api.calendarBetaRequest());
+    } catch (err) {
+      setBetaError(err.message || 'Could not send your request. Please try again.');
+    } finally {
+      setRequesting(false);
+    }
+  };
 
   const isConnected = (id) => connections.some(c => c.provider === id);
   const prefsFor = (id) => connections.find(c => c.provider === id)?.prefs;
@@ -185,7 +202,11 @@ export default function CalendarSync({ onClose, onSyncComplete, onPrefsChanged, 
       const { url } = await api.calendarAuth(provider);
       window.location.href = url;
     } catch (err) {
-      alert(err.message || 'Connection failed. Please try again.');
+      if (err.data?.beta_required) {
+        setBeta(b => ({ ...(b || {}), status: 'none' }));
+      } else {
+        alert(err.message || 'Connection failed. Please try again.');
+      }
       setConnecting(null);
     }
   };
@@ -220,6 +241,7 @@ export default function CalendarSync({ onClose, onSyncComplete, onPrefsChanged, 
   };
 
   const hasConnections = connections.length > 0;
+  const waitingForBeta = !loadingConns && !hasConnections && beta && beta.status !== 'granted';
 
   return (
     <div className="cal-sync-backdrop" onClick={onClose}>
@@ -228,7 +250,7 @@ export default function CalendarSync({ onClose, onSyncComplete, onPrefsChanged, 
           <div className="cal-sync-title-row">
             <span className="cal-sync-icon">📅</span>
             <h3 className="cal-sync-title">Calendar Sync</h3>
-            <span className="cal-sync-badge">Premium</span>
+            <span className="cal-sync-badge">Beta</span>
           </div>
           <button className="cal-sync-close" onClick={onClose} aria-label="Close">✕</button>
         </div>
@@ -241,6 +263,30 @@ export default function CalendarSync({ onClose, onSyncComplete, onPrefsChanged, 
 
         {loadingConns ? (
           <div className="cal-sync-loading">Loading…</div>
+        ) : waitingForBeta ? (
+          <div className="cal-beta">
+            {beta.status === 'requested' ? (
+              <>
+                <p className="cal-beta-title">You're on the list ✓</p>
+                <p className="cal-beta-text">
+                  We're letting people in a few at a time. We'll email{' '}
+                  <strong>{beta.email}</strong> as soon as you're added.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="cal-beta-title">Calendar sync is in beta</p>
+                <p className="cal-beta-text">
+                  We're letting people in a few at a time. Ask for access and we'll
+                  email <strong>{beta.email}</strong> when you've been added.
+                </p>
+                <button className="cal-sync-push-btn" onClick={requestAccess} disabled={requesting}>
+                  {requesting ? 'Sending…' : 'Request access'}
+                </button>
+                {betaError && <p className="cal-sync-result cal-sync-result--error">{betaError}</p>}
+              </>
+            )}
+          </div>
         ) : (
           <div className="cal-sync-providers">
             {PROVIDERS.map(p => (

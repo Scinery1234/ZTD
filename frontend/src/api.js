@@ -268,6 +268,9 @@ export const api = {
   calendarAuth: (provider) =>
     apiFetch(`/calendar/auth/${provider}`, { method: 'POST' }),
   calendarConnections: () => apiFetch('/calendar/connections'),
+  // Calendar sync is in beta: ask for access, see where the request stands.
+  calendarBeta: () => apiFetch('/calendar/beta'),
+  calendarBetaRequest: () => apiFetch('/calendar/beta/request', { method: 'POST' }),
   calendarPush: (timezone, task_ids) =>
     apiFetch('/calendar/push', {
       method: 'POST',

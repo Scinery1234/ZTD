@@ -272,7 +272,24 @@ def beta_granted_html(name: str, open_url: str, frontend_url: str) -> str:
         show in the timebox so tasks get planned around them.
       </p>
       {_btn(open_url, "Connect my calendar →")}
-      <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.35);text-align:center;line-height:1.6;">
+      <table width="100%" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td style="background:rgba(249,115,22,0.07);border:1px solid rgba(249,115,22,0.15);
+                     border-radius:10px;padding:14px 16px;">
+            <p style="margin:0 0 6px;font-size:13px;font-weight:700;color:rgba(255,255,255,0.75);">
+              Heads-up: Google will show a warning
+            </p>
+            <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.5);line-height:1.6;">
+              Google is still reviewing happen, so when you connect it will say it
+              hasn't verified the app yet. That's expected. Click
+              <strong style="color:rgba(255,255,255,0.75);">Advanced</strong>, then
+              <strong style="color:rgba(255,255,255,0.75);">Go to madehappen.com</strong>.
+              The warning goes away once Google's review is done.
+            </p>
+          </td>
+        </tr>
+      </table>
+      <p style="margin:20px 0 0;font-size:13px;color:rgba(255,255,255,0.35);text-align:center;line-height:1.6;">
         It's a beta, so it may change as we learn what works.
       </p>
     """

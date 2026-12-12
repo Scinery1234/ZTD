@@ -292,9 +292,11 @@
     <ul>
       <li>Passwords stored as salted hashes (never in plain text).</li>
       <li>HTTPS encryption for all data in transit.</li>
+      <li>Coach chats, coach memory notes and calendar connection tokens encrypted when stored (at rest), with the key kept separately from the database.</li>
       <li>JWT tokens with a 30-day expiry for session management.</li>
       <li>Rate limiting on authentication endpoints to prevent brute-force attacks.</li>
     </ul>
+    <p>No person at happen reads your coach chats, unless you ask us to (for example, for support) or it is needed for security or to comply with the law. Messages are still processed by Anthropic to generate coach replies (see section 5).</p>
     <p>No system is 100% secure. If you discover a security vulnerability, please report it responsibly by emailing <a href="mailto:security@madehappen.com">security@madehappen.com</a>.</p>
 
     <h2>11. Children's Privacy</h2>

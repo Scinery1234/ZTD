@@ -25,4 +25,6 @@ anthropic>=0.40.0
 google-api-python-client==2.108.0
 google-auth-oauthlib==1.2.0
 msal==1.26.0
+# Encrypts chats, memory notes and calendar tokens at rest (backend/field_crypto.py).
+cryptography>=42
 requests==2.31.0

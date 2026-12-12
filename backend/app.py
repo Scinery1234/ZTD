@@ -41,6 +41,12 @@ try:
 except ImportError:  # imported as backend.app (tests, wsgi)
     from backend import calendar_prefs
 
+try:
+    import field_crypto
+except ImportError:  # imported as backend.app (tests, wsgi)
+    from backend import field_crypto
+EncryptedText = field_crypto.EncryptedText
+
 # static_folder=None: don't let Flask's built-in /static route shadow the
 # React build's /static/* assets, which the SPA catch-all below serves.
 app = Flask(__name__, static_folder=None)
@@ -338,8 +344,8 @@ class CalendarConnection(db.Model):
     id            = db.Column(db.Integer, primary_key=True)
     user_id       = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     provider      = db.Column(db.String(20), nullable=False)   # 'google' | 'microsoft'
-    access_token  = db.Column(db.Text, nullable=False)
-    refresh_token = db.Column(db.Text, nullable=True)
+    access_token  = db.Column(EncryptedText, nullable=False)    # encrypted at rest
+    refresh_token = db.Column(EncryptedText, nullable=True)
     expires_at    = db.Column(db.DateTime, nullable=True)
     calendar_id   = db.Column(db.String(200), default='primary')
     prefs         = db.Column(db.Text, nullable=True)   # JSON; see calendar_prefs.py
@@ -435,7 +441,7 @@ class ChatThread(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     tool_id = db.Column(db.String(20), nullable=False)   # 'assistant' | coach id
-    messages = db.Column(db.Text, default='[]')          # JSON list of message dicts
+    messages = db.Column(EncryptedText, default='[]')    # JSON list of message dicts, encrypted at rest
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     __table_args__ = (db.UniqueConstraint('user_id', 'tool_id', name='uq_thread_user_tool'),)
 
@@ -613,7 +619,7 @@ class CoachMemory(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     coach_id = db.Column(db.String(20), default='')   # which tool saved it ('' = assistant)
-    content = db.Column(db.String(500), nullable=False)
+    content = db.Column(EncryptedText, nullable=False)   # encrypted at rest; memory_notes caps it at 500 chars
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     # Set when a note is rewritten. Without it a corrected note ("user has
     # recovered from the flu") kept the date of the stale one it replaced, so
@@ -2367,7 +2373,8 @@ def health():
         'ready': natural_voice.configured(),
     }
     return jsonify({'status': 'ok', 'ai': ai_info, 'email': _email_diagnostics(),
-                    'natural_voice': voice_info, 'calendar': _calendar_diagnostics()})
+                    'natural_voice': voice_info, 'calendar': _calendar_diagnostics(),
+                    'encryption': field_crypto.diagnostics()})
 
 
 @app.route('/api/admin/test-email', methods=['POST'])
@@ -3805,6 +3812,8 @@ def migrate_db():
             'ALTER TABLE task ADD COLUMN gcal_synced_slot VARCHAR(40)',
             'ALTER TABLE task ADD COLUMN ms_synced_slot VARCHAR(40)',
             'ALTER TABLE calendar_connection ADD COLUMN prefs TEXT',
+            # Encrypted notes are longer than the 500 characters the column allowed.
+            'ALTER TABLE coach_memory ALTER COLUMN content TYPE TEXT',
         ]:
             try:
                 with db.engine.connect() as conn:
@@ -3812,6 +3821,51 @@ def migrate_db():
                     conn.commit()
             except Exception:
                 pass  # column already exists
+        _encrypt_existing_rows()
+
+
+# Columns holding private data. Rows written before encryption existed are
+# plain text; _encrypt_existing_rows() converts them (and re-encrypts rows
+# under an old key after a key rotation).
+_ENCRYPTED_COLUMNS = [
+    ('chat_thread', 'messages'),
+    ('coach_memory', 'content'),
+    ('calendar_connection', 'access_token'),
+    ('calendar_connection', 'refresh_token'),
+]
+
+
+def _encrypt_existing_rows(batch=200):
+    if not field_crypto.enabled():
+        app.logger.warning('[encryption] DATA_ENCRYPTION_KEY is not set: chats, memory notes '
+                           'and calendar tokens are stored unencrypted.')
+        return
+    done = 0
+    for table, column in _ENCRYPTED_COLUMNS:
+        last_id = 0
+        while True:
+            with db.engine.connect() as conn:
+                rows = conn.execute(text(
+                    f'SELECT id, {column} FROM {table} WHERE id > :last AND {column} IS NOT NULL '
+                    f'ORDER BY id LIMIT :n'), {'last': last_id, 'n': batch}).fetchall()
+                if not rows:
+                    break
+                for row_id, value in rows:
+                    last_id = row_id
+                    if field_crypto.is_encrypted(value) and not field_crypto.needs_rotation(value):
+                        continue
+                    try:
+                        new = field_crypto.encrypt(field_crypto.decrypt(value))
+                    except field_crypto.DecryptionError:
+                        app.logger.error('[encryption] %s.%s row %s matches no key; left as is',
+                                         table, column, row_id)
+                        continue
+                    conn.execute(text(f'UPDATE {table} SET {column} = :v WHERE id = :id'),
+                                 {'v': new, 'id': row_id})
+                    done += 1
+                conn.commit()
+    if done:
+        app.logger.info('[encryption] encrypted %s existing value(s)', done)
 
 
 # === Daily routine reminders ===

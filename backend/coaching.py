@@ -26,6 +26,7 @@ Design notes:
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime
 
@@ -100,6 +101,18 @@ except ImportError:  # loaded standalone (no backend/ on sys.path)
     _tc = _ilu5.module_from_spec(_spec5)
     _spec5.loader.exec_module(_tc)
     thread_context_block = _tc.thread_context_block
+
+try:
+    from charge_insight import INJECTION as CHARGE_INSIGHT_INJECTION
+except ImportError:  # loaded standalone (no backend/ on sys.path)
+    import importlib.util as _ilu6
+    import os as _os6
+    _spec6 = _ilu6.spec_from_file_location(
+        'charge_insight', _os6.path.join(_os6.path.dirname(__file__), 'charge_insight.py')
+    )
+    _ci = _ilu6.module_from_spec(_spec6)
+    _spec6.loader.exec_module(_ci)
+    CHARGE_INSIGHT_INJECTION = _ci.INJECTION
 
 # Coaches reuse the task assistant's tools (and its undo plumbing) so a
 # session can also change or remove tasks — never just pile new ones on.
@@ -761,7 +774,7 @@ class CoachingService:
 
     def __init__(self, db, Task, Hat, check_task_limit, CoachMemory=None,
                  ChatUndo=None, Goal=None, GoalMilestone=None, ChatThread=None,
-                 CalendarBusy=None):
+                 CalendarBusy=None, charge_insights=None):
         self.db = db
         self.Task = Task
         self.Hat = Hat
@@ -772,6 +785,8 @@ class CoachingService:
         self.GoalMilestone = GoalMilestone
         self.ChatThread = ChatThread     # cross-conversation awareness
         self.CalendarBusy = CalendarBusy  # meetings read from the user's calendars
+        # Occasional CURBy-chosen insights for the charge coach (charge_insight.py).
+        self.charge_insights = charge_insights
         # Task edits are delegated to the task assistant's handlers so coaches
         # share its clash checks, field rules and undo snapshots.
         self._editor = _ai_chat.TaskChatService(db, Task, Hat, ChatUndo,
@@ -816,6 +831,13 @@ class CoachingService:
 
         system = self._system_prompt(user, coach, coach_id)
         messages = self._build_messages(history, message)
+        if coach_id == "charge" and not crisis:
+            insight = self._charge_insight(user, history, message)
+            if insight:
+                # A mid-conversation system message, for this reply only: the
+                # coach's own instructions stay exactly as they are.
+                messages.append({"role": "system",
+                                 "content": CHARGE_INSIGHT_INJECTION.format(insight=insight)})
 
         added_tasks = []      # {description} of tasks saved this turn (for the UI)
         undo_ops = []         # inverse operations for this turn (shared format
@@ -888,6 +910,22 @@ class CoachingService:
         }
 
     # ---- internals ----
+    def _charge_insight(self, user, history, message):
+        """The insight to weave into this charge reply, or None. Any failure
+        just means no insight this turn; the coaching itself never breaks."""
+        if self.charge_insights is None:
+            return None
+        try:
+            return self.charge_insights.for_turn(user.id, history, message,
+                                                 incognito=self._incognito)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("[charge-insight] skipped: %s", exc)
+            try:
+                self.db.session.rollback()
+            except Exception:
+                pass
+            return None
+
     def _resolve_default_hat(self, user_id, hat_id, hats):
         if hat_id:
             hat = next((h for h in hats if h.id == hat_id), None)

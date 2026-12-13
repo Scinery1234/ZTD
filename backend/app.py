@@ -475,6 +475,17 @@ class ChatThread(db.Model):
             return []
 
 
+class ChargeInsight(db.Model):
+    """Candidate insights waiting for the next "Reducing the Charge" message
+    (see charge_insight.py). One row per user, encrypted, short-lived: the
+    candidates are deleted once one is delivered or they go stale."""
+    __tablename__ = 'charge_insight'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, unique=True)
+    state = db.Column(EncryptedText, default='{}')   # JSON, encrypted at rest
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 MAX_THREAD_MESSAGES = 200  # per tool; oldest turns are trimmed
 
 
@@ -1618,7 +1629,7 @@ def delete_account():
     # Every table that carries user data. Milestones go before goals so the
     # child rows never outlive their parent.
     for model in (GoalMilestone, Goal, CoachMemory, TimeboxDismissed,
-                  ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarBusy, CalendarOrphan,
+                  ChatThread, ChargeInsight, ChatUndo, DoneTask, Task, Hat, CalendarBusy, CalendarOrphan,
                   CalendarConnection,
                   VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder, VoicePlan):
         model.query.filter_by(user_id=user_id).delete(synchronize_session=False)
@@ -3489,7 +3500,66 @@ def _coaching_service():
     return CoachingService(db, Task, Hat, check_task_limit,
                            CoachMemory=CoachMemory, ChatUndo=ChatUndo,
                            Goal=Goal, GoalMilestone=GoalMilestone,
-                           ChatThread=ChatThread, CalendarBusy=CalendarBusy)
+                           ChatThread=ChatThread, CalendarBusy=CalendarBusy,
+                           charge_insights=_charge_insights_engine())
+
+
+try:
+    import charge_insight as _charge_insight_mod
+except ImportError:  # imported as backend.app (tests, wsgi)
+    from backend import charge_insight as _charge_insight_mod
+
+_charge_engine = None
+
+
+def _charge_insights_engine():
+    """The per-process CURBy insight engine for the charge coach, or None when
+    it's switched off (CHARGE_INSIGHTS=off) or there's no API key. One per
+    worker, so incognito candidates held in memory survive between turns."""
+    global _charge_engine
+    if not _charge_insight_mod.enabled():
+        return None
+    if _charge_engine is None:
+        try:
+            import anthropic
+            from ai_chat import api_key
+        except ImportError:
+            try:
+                import anthropic
+                from backend.ai_chat import api_key
+            except ImportError:
+                return None
+        key = api_key()
+        if not key:
+            return None
+        _charge_engine = _charge_insight_mod.ChargeInsights(
+            anthropic.Anthropic(api_key=key),
+            _charge_insight_mod.DbStore(db, ChargeInsight))
+    return _charge_engine
+
+
+def _refresh_charge_insight_later(user_id, history, message, reply, incognito):
+    """After a charge turn, look for a new understanding in the background so
+    the user never waits on it."""
+    engine = _charge_insights_engine()
+    if engine is None:
+        return
+    import threading
+
+    def work():
+        try:
+            with app.app_context():
+                engine.refresh_after_turn(user_id, history, message, reply,
+                                          incognito=incognito)
+        except Exception as exc:   # never surfaces to the user
+            app.logger.warning('[charge-insight] refresh failed: %s', exc)
+            try:
+                with app.app_context():
+                    db.session.rollback()
+            except Exception:
+                pass
+
+    threading.Thread(target=work, name='charge-insight', daemon=True).start()
 
 
 @app.route('/api/coach', methods=['POST'])
@@ -3535,6 +3605,9 @@ def ai_coach():
                  'moduleSuggestions': result.get('module_suggestions') or [],
                  'goalActions': result.get('goal_actions') or []},
             ])
+        if coach_id == 'charge' and not result.get('crisis'):
+            _refresh_charge_insight_later(user_id, history, message,
+                                          result.get('reply') or '', incognito)
         result['incognito'] = incognito
         return jsonify(result)
     except ValueError as e:
@@ -4032,6 +4105,13 @@ def chat_thread_clear(tool_id):
     user_id = int(get_jwt_identity())
     ChatThread.query.filter_by(user_id=user_id, tool_id=tool_id[:20]).delete()
     db.session.commit()
+    if tool_id == 'charge':
+        # A fresh conversation starts with nothing waiting from the old one.
+        ChargeInsight.query.filter_by(user_id=user_id).delete()
+        db.session.commit()
+        engine = _charge_insights_engine()
+        if engine is not None:
+            engine.memory_store.clear(user_id)
     return jsonify({'cleared': True})
 
 

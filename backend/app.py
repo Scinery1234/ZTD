@@ -1903,14 +1903,11 @@ def delete_task(task_id):
     return jsonify({'message': 'Task deleted', 'task': task_dict})
 
 
-@app.route('/api/tasks/<int:task_id>/done', methods=['POST'])
-@jwt_required()
-def mark_task_done(task_id):
-    user_id = int(get_jwt_identity())
-    task = Task.query.filter_by(id=task_id, user_id=user_id).first()
-    if not task:
-        return jsonify({'error': 'Task not found'}), 404
-
+def _complete_task(user_id, task):
+    """Move a task to Done, exactly as ticking it in the app does: keep its
+    calendar event, tick off a finished milestone, and bring a repeating task
+    back with its next due date. Returns (done_task, respawned_task_or_None).
+    Doesn't commit."""
     today = datetime.today().date()
 
     done_task = DoneTask(
@@ -1982,7 +1979,42 @@ def mark_task_done(task_id):
             position=max_pos + 1,
         )
         db.session.add(new_task)
+        db.session.flush()
+        return done_task, new_task
+    db.session.flush()
+    return done_task, None
 
+
+def _complete_task_by_id(user_id, task_id):
+    """For the AI: mark one task done. Returns what undo needs, or None."""
+    task = Task.query.filter_by(id=task_id, user_id=user_id).first()
+    if not task:
+        return None
+    before = task.to_dict()
+    done_task, respawn = _complete_task(user_id, task)
+    db.session.commit()
+    return {'task': before, 'done_id': done_task.id,
+            'respawn_id': respawn.id if respawn else None}
+
+
+def _uncomplete_task(user_id, done_id, respawn_id):
+    """Undo for _complete_task_by_id: drop the Done entry and any respawned
+    repeat (the caller recreates the original task)."""
+    if done_id:
+        DoneTask.query.filter_by(id=done_id, user_id=user_id).delete()
+    if respawn_id:
+        Task.query.filter_by(id=respawn_id, user_id=user_id).delete()
+
+
+@app.route('/api/tasks/<int:task_id>/done', methods=['POST'])
+@jwt_required()
+def mark_task_done(task_id):
+    user_id = int(get_jwt_identity())
+    task = Task.query.filter_by(id=task_id, user_id=user_id).first()
+    if not task:
+        return jsonify({'error': 'Task not found'}), 404
+
+    done_task, _ = _complete_task(user_id, task)
     db.session.commit()
     return jsonify(done_task.to_dict())
 
@@ -3385,7 +3417,9 @@ def _chat_service():
     return TaskChatService(db, Task, Hat, ChatUndo, check_task_limit,
                            CoachMemory=CoachMemory, ChatThread=ChatThread,
                            Goal=Goal, GoalMilestone=GoalMilestone,
-                           CalendarBusy=CalendarBusy)
+                           CalendarBusy=CalendarBusy,
+                           complete_task=_complete_task_by_id,
+                           uncomplete_task=_uncomplete_task)
 
 
 @app.route('/api/chat', methods=['POST'])
@@ -3489,7 +3523,9 @@ def _coaching_service():
     return CoachingService(db, Task, Hat, check_task_limit,
                            CoachMemory=CoachMemory, ChatUndo=ChatUndo,
                            Goal=Goal, GoalMilestone=GoalMilestone,
-                           ChatThread=ChatThread, CalendarBusy=CalendarBusy)
+                           ChatThread=ChatThread, CalendarBusy=CalendarBusy,
+                           complete_task=_complete_task_by_id,
+                           uncomplete_task=_uncomplete_task)
 
 
 @app.route('/api/coach', methods=['POST'])

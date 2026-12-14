@@ -105,13 +105,13 @@ except ImportError:  # loaded standalone (no backend/ on sys.path)
 # session can also change or remove tasks — never just pile new ones on.
 _TASK_EDIT_TOOLS = [t for t in _ai_chat.TOOLS
                     if t["name"] in ("list_tasks", "update_tasks", "delete_tasks",
-                                     "manage_subtasks", "combine_tasks")]
+                                     "complete_tasks", "manage_subtasks", "combine_tasks")]
 
 MODEL = "claude-opus-4-8"
 MAX_MESSAGE_CHARS = 4000
 MAX_HISTORY_TURNS = 24        # coaching conversations run longer than task edits
 MAX_TOOL_ITERATIONS = 6      # room for list_tasks → update/delete chains
-MAX_TASKS_IN_CONTEXT = 40    # cap the task snapshot injected into the prompt
+MAX_TASKS_IN_CONTEXT = 150   # cap the task snapshot injected into the prompt
 
 # Crisis keywords, mirrored from the original hub. Detection is intentionally
 # broad — a false positive just shows help resources, which is harmless.
@@ -228,12 +228,16 @@ _TASK_AWARENESS = (
     "\n\nTASK AWARENESS: This user is inside happen, their planner app. Their "
     "current tasks (with real ids) are provided below for gentle context — do not "
     "read them back as a list unless it genuinely helps.\n"
-    "You can save new tasks (save_tasks), change existing ones (update_tasks) and "
-    "remove them (delete_tasks). OFFER FIRST: never call these tools until the "
+    "You can save new tasks (save_tasks), change existing ones (update_tasks), "
+    "mark them done (complete_tasks) and remove them (delete_tasks). OFFER FIRST: never call these tools until the "
     "user clearly agrees or explicitly asks. When a concrete next step surfaces, "
     "ask something like \"Would you like me to add that to your list?\" and act "
-    "only on a yes. The one exception is a direct instruction (\"add X\", "
-    "\"delete my dentist task\", \"move that to tomorrow\") — do that right away. "
+    "only on a yes. The exceptions are a direct instruction (\"add X\", "
+    "\"delete my dentist task\", \"move that to tomorrow\") — do that right away "
+    "— and DONE MEANS DONE: when the user says they've done, finished or "
+    "completed a task, mark it done with complete_tasks straight away, without "
+    "asking, and never offer to delete or 'clear' it instead (only ask if it's "
+    "unclear which task they mean). Celebrate it briefly. "
     "Use the real ids from the task list below (or list_tasks) when changing or "
     "deleting; never guess ids, and only delete what the user clearly asked to "
     "remove. Save at most a few clear, self-contained tasks; never save vague "
@@ -761,7 +765,7 @@ class CoachingService:
 
     def __init__(self, db, Task, Hat, check_task_limit, CoachMemory=None,
                  ChatUndo=None, Goal=None, GoalMilestone=None, ChatThread=None,
-                 CalendarBusy=None):
+                 CalendarBusy=None, complete_task=None, uncomplete_task=None):
         self.db = db
         self.Task = Task
         self.Hat = Hat
@@ -776,7 +780,9 @@ class CoachingService:
         # share its clash checks, field rules and undo snapshots.
         self._editor = _ai_chat.TaskChatService(db, Task, Hat, ChatUndo,
                                                 check_task_limit,
-                                                CalendarBusy=CalendarBusy)
+                                                CalendarBusy=CalendarBusy,
+                                                complete_task=complete_task,
+                                                uncomplete_task=uncomplete_task)
         self.client = (anthropic.Anthropic(api_key=_ai_chat.api_key())
                        if anthropic is not None else None)
         # (description, hat_id) saved during the current turn — duplicate guard.
@@ -902,9 +908,11 @@ class CoachingService:
         """A compact, read-only view of the user's active tasks for the prompt."""
         tasks = (self.Task.query.filter_by(user_id=user_id)
                  .order_by(self.Task.position, self.Task.id)
-                 .limit(MAX_TASKS_IN_CONTEXT).all())
+                 .limit(MAX_TASKS_IN_CONTEXT + 1).all())
         if not tasks:
             return "  (no tasks yet)"
+        truncated = len(tasks) > MAX_TASKS_IN_CONTEXT
+        tasks = tasks[:MAX_TASKS_IN_CONTEXT]
         hat_names = {h.id: h.name for h in self.Hat.query.filter_by(user_id=user_id).all()}
         lines = []
         for t in tasks:
@@ -921,6 +929,16 @@ class CoachingService:
                     when += f" on {t.scheduled_date}"
                 bits.append(f"scheduled: {when}")
             lines.append("  - " + " · ".join(bits))
+        if truncated:
+            # Say so plainly, with real per-hat totals, so a hat whose tasks
+            # fall past the cut-off never looks empty.
+            counts = dict(self.db.session.query(self.Task.hat_id, self.db.func.count(self.Task.id))
+                          .filter(self.Task.user_id == user_id)
+                          .group_by(self.Task.hat_id).all())
+            per_hat = ", ".join(f"{hat_names.get(h, 'no hat')}: {n}" for h, n in counts.items())
+            lines.append(f"  … only the first {MAX_TASKS_IN_CONTEXT} are shown. Tasks per hat: "
+                         f"{per_hat}. Call list_tasks (with hat_id for a whole hat) before "
+                         "saying a task or hat is missing or empty.")
         return "\n".join(lines)
 
     def _hats_block(self, user_id):
@@ -1038,6 +1056,8 @@ class CoachingService:
                 return self._editor._update_tasks(user.id, args, undo_ops, actions)
             if name == "delete_tasks":
                 return self._editor._delete_tasks(user.id, args, undo_ops, actions)
+            if name == "complete_tasks":
+                return self._editor._complete_tasks(user.id, args, undo_ops, actions)
             if name == "manage_subtasks":
                 return self._editor._manage_subtasks(user.id, args, undo_ops, actions)
             if name == "combine_tasks":

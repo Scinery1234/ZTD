@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { api } from '../api';
 import { useKeyboardViewport } from '../hooks/useKeyboardViewport';
 import { useVoice } from '../hooks/useVoice';
-import { ROUTINES, routineForNow, startRoutine } from '../routines';
+import { ROUTINES, routineForNow, routineWindowStart, startRoutine } from '../routines';
 import './AIHub.css';
 
 /*
@@ -1049,20 +1049,31 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
         <button onClick={() => send()} disabled={busy || !input.trim() || messages === null} aria-label="Send">➤</button>
       </div>
 
-      {onSelectModule && <RoutineBar disabled={busy || messages === null} />}
+      {onSelectModule && <RoutineBar messages={messages} disabled={busy || messages === null} />}
       {onSelectModule && <ModuleStrip onSelect={onSelectModule} />}
     </div>
   );
 }
 
 // The daily routine that fits the time of day, under the main coach: only
-// one shows, and it switches over by itself as the day goes on.
-function RoutineBar({ disabled }) {
-  const [kind, setKind] = useState(() => routineForNow());
+// one shows, and it switches over by itself as the day goes on. Once the
+// person has written in this chat during the current window (morning 4am-3pm,
+// evening 3pm-4am), it steps aside so it doesn't take up room; "New" or the
+// next window brings it back.
+function RoutineBar({ messages, disabled }) {
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const t = setInterval(() => setKind(routineForNow()), 60 * 1000);
+    const t = setInterval(() => setNow(new Date()), 60 * 1000);
     return () => clearInterval(t);
   }, []);
+  const kind = routineForNow(now);
+  const since = routineWindowStart(now).getTime();
+  const chatted = (messages || []).some((m) => {
+    if (m.role !== 'user') return false;
+    const t = parseTs(m.ts);
+    return t && t.getTime() >= since;
+  });
+  if (chatted) return null;
   const r = ROUTINES[kind];
   return (
     <div className="aih-routines" role="group" aria-label="Daily routine">

@@ -193,6 +193,10 @@ TOOLS = [
                     "description": "Optional case-insensitive substring to match in the description.",
                 },
                 "category": {"type": "string", "description": "Optional exact category filter."},
+                "hat_id": {
+                    "type": "integer",
+                    "description": "Optional: only tasks in this hat (an id from the user's hats list). Use it to see every task in a hat.",
+                },
                 "priority": {
                     "type": "string",
                     "description": "Optional priority filter.",
@@ -341,6 +345,25 @@ TOOLS = [
         },
     },
     {
+        "name": "complete_tasks",
+        "description": (
+            "Mark tasks as done (moves them to Done, like ticking them off in the "
+            "app; repeating tasks come back with their next due date). Use this "
+            "straight away, without asking, when the user says they have done, "
+            "finished or completed a task. Never delete a task the user says is "
+            "done. Get ids from the task list or list_tasks first."
+        ),
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "ids": {"type": "array", "items": {"type": "integer"}},
+            },
+            "required": ["ids"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "manage_subtasks",
         "description": (
             "Add, rename, check off / uncheck, or remove the subtasks (checklist "
@@ -434,7 +457,7 @@ class TaskChatService:
     """Runs the chat loop and executes task mutations for one request."""
 
     def __init__(self, db, Task, Hat, ChatUndo, check_task_limit, CoachMemory=None,
-                 ChatThread=None, Goal=None, GoalMilestone=None, CalendarBusy=None):
+                 ChatThread=None, Goal=None, GoalMilestone=None, CalendarBusy=None, complete_task=None, uncomplete_task=None):
         self.db = db
         self.Task = Task
         self.Hat = Hat
@@ -445,6 +468,8 @@ class TaskChatService:
         self.Goal = Goal                 # goals: set/update from chat too
         self.GoalMilestone = GoalMilestone
         self.CalendarBusy = CalendarBusy  # meetings read from the user's calendars
+        self.complete_task = complete_task      # app's "mark done" (fn(user_id, id))
+        self.uncomplete_task = uncomplete_task  # and its undo
         self.client = anthropic.Anthropic(api_key=api_key()) if anthropic is not None else None
         # (description, hat_id) pairs created during the current run — guards
         # against the model re-issuing an identical add later in the tool loop.
@@ -563,7 +588,7 @@ class TaskChatService:
         main = next((h for h in hats if h.name == "Main Hat"), None)
         return main.id if main else None
 
-    def _task_snapshot(self, user_id, limit=40):
+    def _task_snapshot(self, user_id, limit=150):
         """Compact current-task view (with ids) so the assistant starts every
         conversation already aware of the list; list_tasks stays available for
         fresh or filtered reads."""
@@ -595,7 +620,8 @@ class TaskChatService:
                 bits.append(when)
             lines.append("  " + " · ".join(bits))
         if truncated:
-            lines.append("  … (more tasks exist — use list_tasks for the full view)")
+            lines.append("  … (more tasks exist — use list_tasks, with hat_id for a "
+                         "whole hat, before saying a task or hat is missing)")
         return "\n".join(lines)
 
     def _system_prompt(self, user, hats, default_hat_id):
@@ -648,6 +674,10 @@ class TaskChatService:
             "clearly overlap), review the list, point out the likely duplicates, "
             "and offer to combine them (combine_tasks) or delete the extras. Flag "
             "only genuine overlaps, and confirm before merging or deleting.\n"
+            "- DONE MEANS DONE. When the user says they've done, finished or "
+            "completed a task, mark it done with complete_tasks straight away — "
+            "don't ask first, and never offer to delete or 'clear' it instead. "
+            "Only ask if it's unclear which task they mean.\n"
             "- CONFIRM BEFORE CHANGING EXISTING TASKS. Adding brand-new tasks can "
             "go straight through, but before you edit, reschedule, change a due "
             "date, move, reprioritise, combine, delete, or alter subtasks on tasks "
@@ -706,6 +736,8 @@ class TaskChatService:
                 return self._update_tasks(user.id, args, undo_ops, actions)
             if name == "delete_tasks":
                 return self._delete_tasks(user.id, args, undo_ops, actions)
+            if name == "complete_tasks":
+                return self._complete_tasks(user.id, args, undo_ops, actions)
             if name == "manage_subtasks":
                 return self._manage_subtasks(user.id, args, undo_ops, actions)
             if name == "combine_tasks":
@@ -739,6 +771,8 @@ class TaskChatService:
             q = q.filter(self.Task.category == category)
         if priority:
             q = q.filter(self.Task.priority == priority)
+        if isinstance(args.get("hat_id"), int):
+            q = q.filter(self.Task.hat_id == args["hat_id"])
         tasks = q.order_by(self.Task.position, self.Task.id).all()
         query = (args.get("query") or "").strip().lower()
         rows = []
@@ -958,6 +992,21 @@ class TaskChatService:
             actions.append({"action": "deleted", "count": len(removed)})
         return {"content": {"deleted_count": len(removed)}}
 
+    def _complete_tasks(self, user_id, args, undo_ops, actions):
+        if self.complete_task is None:
+            return {"content": {"error": "Marking tasks done isn't available here."},
+                    "is_error": True}
+        finished = []
+        for tid in args.get("ids") or []:
+            res = self.complete_task(user_id, tid)
+            if res:
+                finished.append(res)
+        if finished:
+            undo_ops.append({"type": "completed", "items": finished})
+            actions.append({"action": "completed", "count": len(finished)})
+        return {"content": {"completed_count": len(finished),
+                            "completed": [f["task"].get("description") for f in finished]}}
+
     def _manage_subtasks(self, user_id, args, undo_ops, actions):
         task = self.Task.query.filter_by(id=args.get("task_id"), user_id=user_id).first()
         if not task:
@@ -1062,6 +1111,13 @@ class TaskChatService:
             # Undo a delete → recreate the tasks (new ids).
             for d in op.get("tasks", []):
                 self.db.session.add(self._task_from_dict(user_id, d))
+        elif kind == "completed":
+            # Undo "mark done" → bring the task back, drop its Done entry and
+            # any repeat that was created for next time.
+            for item in op.get("items", []):
+                if self.uncomplete_task is not None:
+                    self.uncomplete_task(user_id, item.get("done_id"), item.get("respawn_id"))
+                self.db.session.add(self._task_from_dict(user_id, item.get("task") or {}))
         elif kind == "updated":
             # Undo an edit → restore prior field values (recreate if since deleted).
             for d in op.get("before", []):

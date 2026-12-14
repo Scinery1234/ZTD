@@ -43,3 +43,14 @@ export function routineForNow(date = new Date()) {
   const h = date.getHours();
   return h >= 4 && h < 15 ? 'morning' : 'evening';
 }
+
+// When the current routine's window began: 4am today for the morning,
+// 3pm (today, or yesterday if it's past midnight) for the evening.
+export function routineWindowStart(date = new Date()) {
+  const d = new Date(date);
+  const h = d.getHours();
+  if (h >= 4 && h < 15) { d.setHours(4, 0, 0, 0); return d; }
+  if (h < 4) d.setDate(d.getDate() - 1);
+  d.setHours(15, 0, 0, 0);
+  return d;
+}

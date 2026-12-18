@@ -6,7 +6,7 @@
 const url = (process.env.REACT_APP_API_URL || '').trim();
 
 function fail(msg) {
-  console.error(`\n✖ ${msg}\n\n  Example:\n    REACT_APP_API_URL=https://www.madehappen.com/api npm run build:web\n`);
+  console.error(`\n✖ ${msg}\n\n  Example:\n    REACT_APP_API_URL=https://api.madehappen.com/api npm run build:web\n`);
   process.exit(1);
 }
 

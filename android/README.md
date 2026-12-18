@@ -33,7 +33,7 @@ android/                     the Android Studio project (committed)
 
 1. **Settings → Secrets and variables → Actions → Variables**: add
    `REACT_APP_API_URL` = your production API, ending in `/api`
-   (e.g. `https://www.madehappen.com/api`).
+   (e.g. `https://api.madehappen.com/api`).
 2. **Actions → Android → Run workflow.** It also runs on every push to `main`
    that touches the app.
 3. Download **madehappen-debug-apk** from the run's *Artifacts* and install it on
@@ -49,7 +49,7 @@ You need **Node 24+**, **Android Studio** (it brings the SDK and Java), then:
 
 ```bash
 npm install
-export REACT_APP_API_URL=https://www.madehappen.com/api
+export REACT_APP_API_URL=https://api.madehappen.com/api
 npm run android:sync          # build the web app and copy it into android/
 npm run android:open          # open in Android Studio → ▶ to run on a device/emulator
 npm run android:bundle        # signed release .aab → android/app/build/outputs/bundle/release/

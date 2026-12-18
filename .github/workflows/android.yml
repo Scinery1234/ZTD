@@ -5,7 +5,7 @@
 # upload to Google Play. Setup is in android/README.md.
 #
 # Repository settings this uses:
-#   Variables: REACT_APP_API_URL         e.g. https://www.madehappen.com/api
+#   Variables: REACT_APP_API_URL         e.g. https://api.madehappen.com/api
 #   Secrets:   ANDROID_KEYSTORE_BASE64   base64 of the upload keystore (.jks)
 #              ANDROID_KEYSTORE_PASSWORD
 #              ANDROID_KEY_ALIAS

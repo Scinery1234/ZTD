@@ -33,7 +33,6 @@ TOOL_LABELS = {
     "exec": "Executive Function Coach",
     "charge": "Reducing the Charge",
     "clarity": "Clarity Compass",
-    "newyear": "Fresh Start (New Year)",
     "recovery": "Recovery Coach",
 }
 

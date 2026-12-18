@@ -106,7 +106,27 @@ const TOOLS = [
     steps: ['Ground', 'Values', 'Aspiration', 'Barriers', 'Strategy', 'Tooling', 'Decision', 'Plan', 'Resistance', 'Break Down', 'Visualise', 'Schedule', 'First Action'],
     marker: 'Phase',
   },
+  {
+    // Bonus, seasonal: listed in the Spaces strip from mid-November to the
+    // end of February; a direct link (/app?coach=newyear) works all year.
+    id: 'newyear',
+    kind: 'coach',
+    bonus: true,
+    icon: '🎆',
+    accent: '#db2777',
+    name: 'Fresh Start',
+    tagline: 'New Year resolutions that stick',
+    desc: 'A bonus New Year session: look back, choose just a few resolutions, turn them into goals with a tiny first step, and plan for the February dip.',
+    steps: ['Look Back', 'What Matters', 'Choose', 'Make It Real', 'Tiny Start', 'Plan for the Dip'],
+    marker: 'Step',
+  },
 ];
+
+// Seasonal bonus modules show in the strip only around the New Year.
+function bonusInSeason(date = new Date()) {
+  const m = date.getMonth(); // 0 = Jan
+  return m === 0 || m === 1 || m === 11 || (m === 10 && date.getDate() >= 15);
+}
 
 // The guide fronts the hub: a general coach that chats, helps set and chase
 // goals (task- and memory-aware), and hands off to the modules above when
@@ -128,6 +148,7 @@ const COACH_OPENERS = {
   charge: 'Welcome. Whenever you’re ready: on a scale of 1 to 10, how would you rate the emotional charge you’re carrying right now?',
   recovery: 'I’m glad you’re here, and I’ll keep this light. Two quick things to start: on a scale of 0 to 10, how much is left in the tank right now — and is this more of a today thing, or a months thing?',
   clarity: 'Hi, I’m glad you’re here. Let’s find some clarity together — shall we begin?',
+  newyear: 'Welcome to Fresh Start! 🎆 Let’s make your resolutions the kind that last: just a few, made real. First, a quick look back: what’s one thing from this past year you’re glad you did, however small?',
 };
 
 const ASSISTANT_WELCOME =
@@ -376,16 +397,17 @@ function ModuleStrip({ onSelect }) {
     <div className="aih-modules">
       <span className="aih-modules__label">Spaces</span>
       <div className="aih-modules__row">
-        {TOOLS.map((t) => (
+        {TOOLS.filter((t) => !t.bonus || bonusInSeason()).map((t) => (
           <button
             key={t.id}
-            className="aih-module-chip"
+            className={`aih-module-chip${t.bonus ? ' aih-module-chip--bonus' : ''}`}
             style={{ '--accent': t.accent }}
             onClick={() => onSelect(t)}
             title={t.desc}
           >
             <span className="aih-module-chip__icon">{t.icon}</span>
             {t.name}
+            {t.bonus && <span className="aih-module-chip__badge">Bonus</span>}
           </button>
         ))}
       </div>
@@ -1159,6 +1181,11 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
       // { coach, send, routine } opens that coach instead and sends at once
       // (the daily routines: Plan my day, Evening reflection, I'm stuck).
       const d = e && e.detail;
+      if (d && d.coach && !(typeof d.draft === 'string' && d.draft.trim())) {
+        // Just open that coach (e.g. a link from an email).
+        const target = d.coach !== 'guide' ? TOOLS.find((t) => t.id === d.coach) : null;
+        setActive(target || null);
+      }
       if (d && typeof d.draft === 'string' && d.draft.trim()) {
         const target = d.coach && d.coach !== 'guide' ? TOOLS.find((t) => t.id === d.coach) : null;
         setActive(target || null);

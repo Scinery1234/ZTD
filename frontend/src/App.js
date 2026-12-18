@@ -395,6 +395,19 @@ function TaskApp() {
     return () => clearTimeout(timer);
   }, []);
 
+  // Links like /app?coach=newyear (e.g. from an email) open that coach.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const coach = params.get('coach');
+    if (!coach || !/^[a-z]{2,20}$/.test(coach)) return undefined;
+    params.delete('coach');
+    const qs = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+    const timer = setTimeout(() => window.dispatchEvent(
+      new CustomEvent('mh-open-ai-hub', { detail: { coach } })), 700);
+    return () => clearTimeout(timer);
+  }, []);
+
   // Calendar OAuth return — detected via #calendar-connected hash
   useEffect(() => {
     const hash = window.location.hash || '';

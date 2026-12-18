@@ -168,6 +168,18 @@ class CoachingServiceTests(unittest.TestCase):
         self.assertIn('DONE MEANS DONE', prompt)
         self.assertIn('Lifeline 13 11 14', prompt)
 
+    def test_fresh_start_new_year_module(self):
+        self.assertIn('newyear', COACHES)
+        prompt = self.svc._system_prompt(self.user, COACHES['newyear'], 'newyear')
+        for step in ('1 – Look Back', '3 – Choose', '4 – Make It Real', '5 – Tiny Start',
+                     '6 – Plan for the Dip'):
+            self.assertIn(step, prompt)
+        self.assertIn('AT MOST THREE', prompt)
+        self.assertIn('set_goal', prompt)
+        from backend import coaching as c
+        self.assertIn('newyear', c.MODULE_IDS)          # the main coach can suggest it
+        self.assertIn('newyear —', c.COACHES['guide']['system'])
+
     def test_other_coaches_keep_shared_rules(self):
         for cid in ('action', 'charge', 'guide'):
             prompt = self.svc._system_prompt(self.user, COACHES[cid], cid)

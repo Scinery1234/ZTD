@@ -1079,3 +1079,11 @@
   color: #1c1209;
 }
 [data-theme="light"] .aih-routine:hover:not(:disabled) { color: #1c1209; }
+
+/* Seasonal bonus module chip (Fresh Start) */
+.aih-module-chip--bonus { border-style: dashed; }
+.aih-module-chip__badge {
+  margin-left: 6px; padding: 1px 6px; border-radius: 999px;
+  font-size: 9px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+  background: var(--accent); color: #fff;
+}

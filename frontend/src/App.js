@@ -807,7 +807,7 @@ function TaskApp() {
   return (
     <div className="app">
       <Header
-        onShowPricing={openPricing}
+        onShowPricing={nativeApp ? null : openPricing}
         onShowAccount={() => setShowAccount(true)}
         onTogglePomodoro={() => setPomodoroOpen(o => !o)}
         pomodoroOpen={pomodoroOpen}
@@ -844,7 +844,7 @@ function TaskApp() {
           {limitError && (
             <div className="limit-banner">
               {limitError}{' '}
-              <button className="limit-upgrade-btn" onClick={openPricing}>Upgrade now</button>
+              {!nativeApp && <button className="limit-upgrade-btn" onClick={openPricing}>Upgrade now</button>}
             </div>
           )}
 
@@ -904,7 +904,7 @@ function TaskApp() {
               {atLimit ? (
                 <div className="limit-banner">
                   Task limit reached.{' '}
-                  <button className="limit-upgrade-btn" onClick={openPricing}>Upgrade to add more</button>
+                  {!nativeApp && <button className="limit-upgrade-btn" onClick={openPricing}>Upgrade to add more</button>}
                 </div>
               ) : (
                 <TaskForm onAdd={addTask} categories={getCategories()} hats={hats} />
@@ -986,7 +986,7 @@ function TaskApp() {
           )}
 
           {viewMode === 'analytics' && (
-            <AnalyticsView onShowPricing={openPricing} />
+            <AnalyticsView onShowPricing={nativeApp ? null : openPricing} />
           )}
           </div>{/* end view-content */}
           </>

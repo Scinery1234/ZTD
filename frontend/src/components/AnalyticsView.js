@@ -51,7 +51,9 @@ export default function AnalyticsView({ onShowPricing }) {
           Unlock deep productivity insights — completion trends, category and priority breakdowns,
           active days, and more.
         </p>
-        <button className="av-upgrade-btn" onClick={onShowPricing}>Upgrade to Premium</button>
+        {onShowPricing && (
+          <button className="av-upgrade-btn" onClick={onShowPricing}>Upgrade to Premium</button>
+        )}
       </div>
     );
   }

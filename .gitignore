@@ -41,7 +41,8 @@ backend/.env
 # from a fresh clone; only build artefacts and per-developer state are ignored.
 node_modules/
 ios/App/Pods/
-ios/App/App/public/          # web build copied in by `cap sync` — regenerated
+# web build copied in by `cap sync` — regenerated (git has no trailing comments)
+ios/App/App/public/
 ios/App/build/
 ios/DerivedData/
 *.xcuserstate

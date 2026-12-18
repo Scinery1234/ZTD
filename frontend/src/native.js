@@ -1,7 +1,7 @@
 /**
- * Native (iOS/iPadOS) integration for the Capacitor shell.
+ * Native (iOS/iPadOS and Android) integration for the Capacitor shell.
  *
- * The same React bundle runs on the web and inside the native WKWebView, so
+ * The same React bundle runs on the web and inside the native webview, so
  * everything here is optional and guarded: on the web `isNative()` is false and
  * every call becomes a no-op. Capacitor packages are resolved lazily so the web
  * build never has to bundle them.
@@ -48,6 +48,24 @@ export function hapticNotify(type = 'SUCCESS') {
 // a web page cannot have.
 
 const REMINDER_TAG = 40000;   // id offset so we only ever clear our own alarms
+const REMINDER_CHANNEL = 'reminders';
+
+// Android 8+ files every notification under a channel the user can mute or
+// tune in system settings; a named one reads better there than "Default".
+let channelReady = null;
+function ensureReminderChannel(ln) {
+  if (nativePlatform() !== 'android') return Promise.resolve();
+  if (!channelReady) {
+    channelReady = Promise.resolve(ln.createChannel?.({
+      id: REMINDER_CHANNEL,
+      name: 'Task reminders',
+      description: 'Nudges before a scheduled task starts or on the day it is due',
+      importance: 4,            // high: heads-up, with sound
+      visibility: 1,            // public on the lock screen
+    })).catch(() => { channelReady = null; });
+  }
+  return channelReady;
+}
 
 /** Ask once, the first time we actually have something to schedule. */
 export async function ensureNotificationPermission() {
@@ -102,12 +120,20 @@ export async function syncReminders(tasks, { leadMinutes = 10, max = 32 } = {}) 
       .slice(0, max);          // iOS caps pending local notifications at 64
 
     if (!due.length) return 0;
+    await ensureReminderChannel(ln);
     await ln.schedule({
       notifications: due.map(({ task, at }, i) => ({
         id: REMINDER_TAG + i,
         title: task.scheduled_time ? 'Starting soon' : 'Due today',
         body: task.description,
-        schedule: { at },
+        // Android: inexact alarms that still fire in Doze. Exact alarms need a
+        // special permission that Android 14+ denies by default, and asking for
+        // it makes the plugin open system settings on every schedule() — which
+        // this function calls on every task change. A reminder that already
+        // leads the task by `leadMinutes` doesn't need to-the-second timing.
+        schedule: { at, allowWhileIdle: true },
+        isExactNotification: false,
+        channelId: REMINDER_CHANNEL,
         extra: { taskId: task.id },
       })),
     });
@@ -145,13 +171,38 @@ export function initNativeShell() {
     document.documentElement.classList.add('is-native', `is-${nativePlatform()}`);
   } catch { /* non-fatal */ }
 
-  // iOS has no hardware back button, but iPadOS keyboards and Android do —
-  // exit gracefully instead of dead-ending on the first screen.
+  // Android's back button/gesture. The app rewrites its URL with replaceState,
+  // so there is rarely any history to go back through — back should first
+  // close whatever dialog is open (they all close on Escape), then go back,
+  // and only then leave the app. Leaving minimises rather than exits, as
+  // Android apps do, so returning doesn't cold-start and reload everything.
   const app = plugin('App');
   try {
     app?.addListener?.('backButton', ({ canGoBack }) => {
+      if (closeTopDialog()) return;
       if (canGoBack) window.history.back();
+      else if (app?.minimizeApp) app.minimizeApp();
       else app?.exitApp?.();
     });
   } catch { /* non-fatal */ }
+}
+
+/**
+ * Close the open dialog, if any, by sending it the Escape key every dialog in
+ * the app already handles. Returns true when there was a dialog to close.
+ */
+function closeTopDialog() {
+  try {
+    const dialogs = document.querySelectorAll('[role="dialog"]');
+    if (!dialogs.length) return false;
+    const target = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement
+      : document;
+    target.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true,
+    }));
+    return true;
+  } catch {
+    return false;
+  }
 }

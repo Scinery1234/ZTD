@@ -27,7 +27,8 @@ ios/                      generated Xcode project (created by `cap add ios`)
 
 ## 1. One-time: what you need
 
-- A Mac with **Xcode 15+** (App Store, free)
+- A Mac with a current **Xcode** (App Store, free); Capacitor 9 needs a recent one
+- **Node 24+**, which Capacitor 9's CLI requires
 - **CocoaPods** — `sudo gem install cocoapods`
 - An **Apple Developer account** ($99/yr) — required to test on a physical
   device and to submit to the App Store. The simulator works without one.

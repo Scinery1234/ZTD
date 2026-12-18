@@ -54,7 +54,7 @@ const Header = ({ onShowPricing, onShowAccount, onTogglePomodoro, pomodoroOpen, 
               >
                 {tier}
               </span>
-              {atLimit && (
+              {atLimit && onShowPricing && (
                 <button className="upgrade-nudge" onClick={onShowPricing}>
                   Upgrade for more tasks
                 </button>

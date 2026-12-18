@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MadeHappen</string>
+    <string name="title_activity_main">MadeHappen</string>
+    <string name="package_name">com.madehappen.app</string>
+    <string name="custom_url_scheme">com.madehappen.app</string>
+</resources>

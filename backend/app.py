@@ -55,13 +55,14 @@ EncryptedText = field_crypto.EncryptedText
 app = Flask(__name__, static_folder=None)
 
 # Restrict CORS to the known frontend origin in production.
-# The iOS/iPadOS shell (Capacitor) serves the same web build from a native
-# WKWebView, so its requests arrive from capacitor://localhost rather than the
-# web origin — without these the mobile app can't reach the API at all.
+# The native shells (Capacitor) serve the same web build from a local webview,
+# so their requests arrive from a localhost origin rather than the web origin —
+# without these the mobile apps can't reach the API at all.
 _NATIVE_ORIGINS = [
     'capacitor://localhost',   # iOS
     'ionic://localhost',       # iOS (older webview scheme)
-    'http://localhost',        # Android / live-reload during development
+    'https://localhost',       # Android (Capacitor's default androidScheme)
+    'http://localhost',        # Android with androidScheme 'http' / live-reload
 ]
 
 

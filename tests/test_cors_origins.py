@@ -44,6 +44,12 @@ class OriginTests(unittest.TestCase):
         for want in ('https://ztd.vercel.app', 'https://other.example', 'capacitor://localhost'):
             self.assertIn(want, o)
 
+    def test_android_shell_origin_allowed(self):
+        # Capacitor on Android serves the app from https://localhost; missing it
+        # means every API call from the Android app fails CORS in production.
+        o = _allowed_origins('https://www.madehappen.com')
+        self.assertIn('https://localhost', o)
+
 
 if __name__ == '__main__':
     unittest.main()

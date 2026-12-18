@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app's dark chrome (frontend/src/index.css) and brand orange. -->
+    <color name="app_background">#141008</color>
+    <color name="brand_orange">#F97316</color>
+</resources>

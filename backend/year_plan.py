@@ -229,9 +229,10 @@ def clean_plan(payload: dict) -> dict:
 
 
 AREA_EMOJI = {
-    "work": "💼", "study": "📚", "studies": "📚", "health": "💪", "home": "🏡",
-    "people": "🤝", "relationships": "🤝", "family": "👪", "money": "💰",
-    "creativity": "🎨", "rest": "🌙", "fun": "🎉", "growth": "🌱",
+    "work": "💼", "career": "💼", "study": "📚", "studies": "📚", "health": "💪", "home": "🏡",
+    "people": "🤝", "friends": "🤝", "relationships": "❤️", "family": "👪", "money": "💰",
+    "finances": "💰", "finance": "💰", "creativity": "🎨", "rest": "🌙", "fun": "🎉",
+    "growth": "🌱", "personal": "🌱",
 }
 
 

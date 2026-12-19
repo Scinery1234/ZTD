@@ -1471,6 +1471,114 @@ def login():
     return jsonify({'token': token, 'access_token': token, 'user': user.to_dict()})
 
 
+# === Continue with Google (sign in / sign up) ===
+# Its own OAuth flow (openid, email, profile only), separate from calendar.
+# Uses the same Google client as calendar sync; the callback address must be
+# listed in that client's "Authorized redirect URIs" in Google Cloud.
+
+_GOOGLE_NEXT = {'/app', '/plan', '/coach'}
+
+
+def _google_login_redirect_uri():
+    return f"{_backend_url()}/api/auth/google/callback"
+
+
+@app.route('/api/auth/google/start', methods=['GET'])
+@limiter.limit('20 per minute')
+def google_login_start():
+    next_path = request.args.get('next') or '/app'
+    if next_path not in _GOOGLE_NEXT:
+        next_path = '/app'
+    front = _frontend_url()
+    client_id = (os.getenv('GOOGLE_CLIENT_ID') or '').strip()
+    if not client_id or not (os.getenv('GOOGLE_CLIENT_SECRET') or '').strip():
+        return redirect(f"{front}{next_path}?google_error=not_configured")
+    import secrets
+    from urllib.parse import urlencode
+    state = _make_signed_token(json.dumps({'next': next_path, 'n': secrets.token_urlsafe(8),
+                                           'src': normalize_source(request.args.get('src'))
+                                           if request.args.get('src') else ''}), 'google-login-state')
+    params = {
+        'client_id': client_id, 'redirect_uri': _google_login_redirect_uri(),
+        'response_type': 'code', 'scope': 'openid email profile',
+        'state': state, 'prompt': 'select_account', 'access_type': 'online',
+    }
+    return redirect('https://accounts.google.com/o/oauth2/v2/auth?' + urlencode(params))
+
+
+def _google_identity(code):
+    """Swap the code for Google's signed ID token and check it. Returns
+    (email, name) for a verified Google email, or raises."""
+    import requests as req
+    from google.oauth2 import id_token as g_id_token
+    from google.auth.transport.requests import Request as GRequest
+    r = req.post('https://oauth2.googleapis.com/token', data={
+        'code': code, 'client_id': os.getenv('GOOGLE_CLIENT_ID', ''),
+        'client_secret': os.getenv('GOOGLE_CLIENT_SECRET', ''),
+        'redirect_uri': _google_login_redirect_uri(), 'grant_type': 'authorization_code',
+    }, timeout=15)
+    r.raise_for_status()
+    info = g_id_token.verify_oauth2_token(r.json()['id_token'], GRequest(), os.getenv('GOOGLE_CLIENT_ID', ''))
+    if not info.get('email') or not info.get('email_verified'):
+        raise ValueError('Google account has no verified email')
+    return info['email'].strip().lower(), (info.get('name') or info.get('given_name') or '').strip()
+
+
+@app.route('/api/auth/google/callback', methods=['GET'])
+def google_login_callback():
+    front = _frontend_url()
+    try:
+        st = json.loads(_load_signed_token(request.args.get('state', ''), 'google-login-state', 900))
+    except Exception:
+        return redirect(f"{front}/app?google_error=expired")
+    next_path = st.get('next') if st.get('next') in _GOOGLE_NEXT else '/app'
+    if request.args.get('error') or not request.args.get('code'):
+        return redirect(f"{front}{next_path}?google_error=cancelled")
+    try:
+        email, name = _google_identity(request.args['code'])
+        email = email.strip().lower()
+    except Exception as exc:
+        app.logger.error('[google-login] %s', exc)
+        return redirect(f"{front}{next_path}?google_error=failed")
+    user = User.query.filter_by(email=email).first()
+    if user is None:
+        import secrets
+        user = User(email=email, name=(name or email.split('@')[0])[:100],
+                    password_hash=generate_password_hash(secrets.token_urlsafe(32)),
+                    email_verified=True, signup_source=st.get('src') or 'google sign-in')
+        db.session.add(user)
+        db.session.flush()
+        db.session.add(Hat(user_id=user.id, name='Main Hat', emoji='🎩', color='#667eea', position=0))
+        db.session.commit()
+        _claim_tester_pass(user)
+        try:
+            _send_email(email, WELCOME_SUBJECT, welcome_html(user.name, f'{front}/app', front))
+        except Exception:
+            pass
+    elif not user.email_verified:
+        user.email_verified = True        # Google has confirmed the address
+        db.session.commit()
+        _claim_tester_pass(user)
+    code = _make_signed_token(str(user.id), 'google-login-code')
+    return redirect(f"{front}{next_path}?google_code={code}")
+
+
+@app.route('/api/auth/google/exchange', methods=['POST'])
+@limiter.limit('20 per minute')
+def google_login_exchange():
+    """The page swaps the short-lived code from the callback for a sign-in token."""
+    code = ((request.json or {}).get('code') or '').strip()
+    try:
+        user_id = int(_load_signed_token(code, 'google-login-code', 120))
+    except Exception:
+        return jsonify({'error': 'That Google sign-in link has expired. Please try again.'}), 400
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({'error': 'Account not found.'}), 404
+    token = create_access_token(identity=str(user.id))
+    return jsonify({'token': token, 'access_token': token, 'user': user.to_dict()})
+
+
 @app.route('/api/auth/forgot-password', methods=['POST'])
 @limiter.limit('3 per minute; 10 per hour')
 def forgot_password():

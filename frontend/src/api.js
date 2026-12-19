@@ -156,8 +156,14 @@ export function firstSource() {
   } catch { return 'direct'; }
 }
 
+/** Where "Continue with Google" starts (a full-page redirect to Google). */
+export function googleStartUrl(next = '/app') {
+  return `${API_URL}/auth/google/start?next=${encodeURIComponent(next)}&src=${encodeURIComponent(firstSource())}`;
+}
+
 export const api = {
   // Auth
+  googleExchange: (code) => apiFetch('/auth/google/exchange', { method: 'POST', body: JSON.stringify({ code }), skipAuth: true }),
   register: (name, email, password) =>
     apiFetch('/auth/register', {
       method: 'POST',

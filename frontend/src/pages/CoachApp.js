@@ -1,3 +1,4 @@
+import GoogleButton, { googleErrorMessage } from '../components/GoogleButton';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api';
@@ -15,7 +16,7 @@ import './CoachApp.css';
  */
 
 // Also used by /plan, with its own heading and starting on sign-up.
-export function CoachAuth({ logo = '🧭', title = 'AI Coach', tagline = 'Coaching, resilience & focus — by happen', startMode = 'login', initialName = '', initialEmail = '', embedded = false } = {}) {
+export function CoachAuth({ logo = '🧭', title = 'AI Coach', tagline = 'Coaching, resilience & focus — by happen', startMode = 'login', initialName = '', initialEmail = '', embedded = false, onBeforeGoogle } = {}) {
   const { login, register } = useAuth();
   const [mode, setMode] = useState(startMode); // 'login' | 'register' | 'forgot'
   const [form, setForm] = useState({ name: initialName, email: initialEmail, password: '' });
@@ -63,8 +64,13 @@ export function CoachAuth({ logo = '🧭', title = 'AI Coach', tagline = 'Coachi
           {mode === 'forgot' && 'Reset your password'}
         </h2>
 
-        {error && <div className="coach-auth__error">{error}</div>}
+        {(error || googleErrorMessage()) && <div className="coach-auth__error">{error || googleErrorMessage()}</div>}
         {notice && <div className="coach-auth__notice">{notice}</div>}
+
+        {mode !== 'forgot' && (
+          <GoogleButton next={embedded ? '/plan' : '/coach'} onBeforeLeave={onBeforeGoogle}
+            label={mode === 'register' ? 'Sign up with Google' : 'Continue with Google'} />
+        )}
 
         <form onSubmit={submit} className="coach-auth__form">
           {mode === 'register' && (

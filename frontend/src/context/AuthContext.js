@@ -29,7 +29,32 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  // Back from "Continue with Google": swap the one-time code for a sign-in.
+  const [googleDone, setGoogleDone] = useState(() => {
+    try { return !new URLSearchParams(window.location.search).get('google_code'); } catch { return true; }
+  });
   useEffect(() => {
+    if (googleDone) return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('google_code');
+    params.delete('google_code');
+    const qs = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+    api.googleExchange(code)
+      .then((res) => {
+        const tok = res?.token || res?.access_token;
+        if (tok) { localStorage.setItem('mh_token', tok); sessionStorage.removeItem('mh_token'); }
+      })
+      .catch(() => {
+        const p2 = new URLSearchParams(window.location.search);
+        p2.set('google_error', 'expired');
+        window.history.replaceState({}, '', `${window.location.pathname}?${p2}${window.location.hash}`);
+      })
+      .finally(() => setGoogleDone(true));
+  }, [googleDone]);
+
+  useEffect(() => {
+    if (!googleDone) return undefined;
     const token = localStorage.getItem('mh_token') || sessionStorage.getItem('mh_token');
     if (!token) {
       setLoading(false);
@@ -71,7 +96,7 @@ export function AuthProvider({ children }) {
       done = true;
       window.clearTimeout(t);
     };
-  }, [loadSubscription]);
+  }, [loadSubscription, googleDone]);
 
   // Handle token expiry mid-session
   useEffect(() => {

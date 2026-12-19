@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, firstSource } from '../api';
+import GoogleButton from '../components/GoogleButton';
 import { useAuth } from '../context/AuthContext';
 import { CoachAuth } from './CoachApp';
 import './PlanYourYear.css';
@@ -125,6 +126,20 @@ const track = (event) => {
   tracked.add(event);
   try { api.planEvent(event, run.id ? { run: run.id, name: run.name } : null); } catch { /* never block the activity */ }
 };
+
+// Going to Google to sign in leaves the page, so keep what's needed to finish
+// (set the plan up, and start the free month if that's what they chose).
+const RESUME_KEY = 'mh_plan_resume';
+function stashResume(obj) {
+  try { localStorage.setItem(RESUME_KEY, JSON.stringify({ ...obj, at: Date.now() })); } catch { /* ignore */ }
+}
+function takeResume() {
+  try {
+    const v = JSON.parse(localStorage.getItem(RESUME_KEY) || 'null');
+    localStorage.removeItem(RESUME_KEY);
+    return v && Date.now() - v.at < 30 * 60 * 1000 ? v : null;
+  } catch { return null; }
+}
 
 function Tip({ id, saved, onToggle, children }) {
   const tip = TIPS[id];
@@ -694,6 +709,7 @@ export function PlanYourYear({ user }) {
               : (user
                 ? <p className="pyy-muted">Setting it up…</p>
                 : <CoachAuth embedded logo="🎯" title="Set up your plan" tagline="Create a free account, or sign in if you have one."
+                    onBeforeGoogle={() => stashResume({ intent: 'setup', plan: result.plan, claimToken: result.claimToken, morning })}
                     startMode="register" initialName={name} initialEmail={result.emailedTo || email} />)}
           </section>
         )}
@@ -794,6 +810,8 @@ function TrialOffer({ offer, user, name, email: givenEmail, plan, claimToken, mo
         </ul>
         {!signedIn && (
           <>
+            <GoogleButton next="/plan" label="Continue with Google"
+              onBeforeLeave={() => { track('trial_checkout'); stashResume({ intent: 'trial', plan, claimToken, morning, name }); }} />
             <label className="pyy-label" htmlFor="pyy-trial-email">Your email</label>
             <input id="pyy-trial-email" className="pyy-input" type="email" autoComplete="email" required
               value={email} onChange={(e) => { setEmail(e.target.value); setSignIn(false); }} placeholder="you@example.com" />
@@ -820,6 +838,54 @@ function TrialOffer({ offer, user, name, email: givenEmail, plan, claimToken, mo
         <button type="button" className="pyy-link pyy-modal__no" onClick={onClose}>No thanks</button>
       </form>
     </div>
+  );
+}
+
+// Back from Google sign-in: set the plan up in their account, then (if they
+// chose the free month) go straight on to checkout.
+function ResumeAfterGoogle({ resume }) {
+  const [state, setState] = useState({ msg: 'Setting up your plan…', err: '', res: null });
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    (async () => {
+      let res = null;
+      try {
+        if (resume.claimToken) res = await api.claimPlan(resume.claimToken);
+        else if (resume.plan) res = await api.savePlan({ areas: resume.plan.areas, focuses: resume.plan.focuses, morning_reminder: !!resume.morning });
+        track('account_created');
+      } catch (e) {
+        if (e.status !== 409) { setState({ msg: '', err: e.message || 'Couldn’t set up your plan.', res: null }); return; }
+      }
+      if (resume.intent === 'trial') {
+        setState({ msg: 'Opening checkout for your free month…', err: '', res });
+        try {
+          const t = await api.planTrial({ areas: resume.plan?.areas || [], focuses: resume.plan?.focuses || [],
+            claim_token: resume.claimToken || '', morning_reminder: !!resume.morning, name: resume.name || '' });
+          window.location.href = t.url;
+          return;
+        } catch (e) {
+          setState({ msg: '', err: e.message || 'Couldn’t open checkout.', res });
+          return;
+        }
+      }
+      setState({ msg: '', err: '', res });
+    })();
+  }, [resume]);
+  const c = state.res?.created || {};
+  return (
+    <div className="pyy-wrap"><main className="pyy-main pyy-intro">
+      {state.msg && <p className="pyy-lead">{state.msg}</p>}
+      {state.err && <p className="pyy-error">{state.err}</p>}
+      {!state.msg && (
+        <>
+          {state.res && <h1>Your plan is set up</h1>}
+          {state.res?.created && <p className="pyy-muted">Added to happen: {c.goals?.length || 0} goal{c.goals?.length === 1 ? '' : 's'} and {c.tasks?.length || 0} task{c.tasks?.length === 1 ? '' : 's'}.</p>}
+          <div className="pyy-nav pyy-nav--center"><a className="pyy-btn" href="/app">Open happen</a></div>
+        </>
+      )}
+    </main></div>
   );
 }
 
@@ -862,7 +928,8 @@ function ClaimPlan({ token, user }) {
     return (
       <div className="pyy-wrap"><main className="pyy-main">
         <CoachAuth embedded logo="🎯" title="Set up your plan in happen"
-          tagline="Create a free account, or sign in if you have one, and we’ll set up the plan you made." startMode="register" />
+          tagline="Create a free account, or sign in if you have one, and we’ll set up the plan you made." startMode="register"
+          onBeforeGoogle={() => stashResume({ intent: 'setup', claimToken: token })} />
       </main></div>
     );
   }
@@ -889,6 +956,10 @@ export default function PlanPage() {
   const claim = useMemo(() => {
     try { return new URLSearchParams(window.location.search).get('claim') || ''; } catch { return ''; }
   }, []);
+  const [resume] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(RESUME_KEY) || 'null'); } catch { return null; }
+  });
+  const resumeNow = useMemo(() => (user && resume ? takeResume() : null), [user, resume]);
   const trialBack = useMemo(() => {
     try { return new URLSearchParams(window.location.search).get('trial') || ''; } catch { return ''; }
   }, []);
@@ -924,7 +995,8 @@ export default function PlanPage() {
             : <a href="/app">Sign in</a>}
         </span>
       </header>
-      {trialBack ? <TrialReturn ok={trialBack === 'success'} user={user} />
+      {resumeNow ? <ResumeAfterGoogle resume={resumeNow} />
+        : trialBack ? <TrialReturn ok={trialBack === 'success'} user={user} />
         : claim ? <ClaimPlan token={claim} user={user} /> : <PlanYourYear user={user} />}
       <footer className="pyy-footer">
         <a href="/privacy.html#plan">Privacy</a>

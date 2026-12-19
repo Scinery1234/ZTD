@@ -83,6 +83,9 @@
     <div class="tiles" id="planTiles" style="margin:0 0 12px"></div>
     <table><thead><tr><th>Step</th><th class="num">Visits</th><th class="num">Of starts</th><th style="width:40%"></th></tr></thead><tbody id="planFunnel"></tbody></table>
     <table style="margin-top:12px"><thead><tr><th>Along the way</th><th class="num">Visits</th><th class="num">Signed-in people</th></tr></thead><tbody id="planExtra"></tbody></table>
+    <h3 style="margin:18px 0 6px;font-size:15px">Who used it</h3>
+    <p class="small" style="margin:0 0 6px">The name each person gave and how far they got. Kept for 60 days. Never what they wrote.</p>
+    <table><thead><tr><th>Name</th><th>Got to</th><th>Then</th><th>Started</th><th>Last seen</th></tr></thead><tbody id="planRuns"></tbody></table>
     <p class="small">Each step is counted once per visit. Most people do this without an account, so there are no names here, just counts.</p>
   </section>
 
@@ -218,6 +221,19 @@
       var tr = el('tr'); tr.appendChild(el('td', null, f.label));
       tr.appendChild(el('td', { class: 'num' }, f.total)); tr.appendChild(el('td', { class: 'num' }, f.people)); ex.appendChild(tr);
     });
+    var rb = $('planRuns'); rb.textContent = '';
+    var when = function (iso) { return iso ? new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—'; };
+    (p.runs || []).forEach(function (r) {
+      var tr = el('tr'), who = el('td', null, r.name);
+      if (r.signed_in) who.appendChild(el('div', { class: 'small' }, 'signed in'));
+      tr.appendChild(who);
+      tr.appendChild(el('td', null, r.furthest + ' (' + r.step + ' of ' + r.of + ')'));
+      var then = [r.emailed && 'emailed plan', r.signed_up && 'set up in happen'].filter(Boolean).join(', ');
+      tr.appendChild(el('td', null, then || '—'));
+      tr.appendChild(el('td', null, when(r.started))); tr.appendChild(el('td', null, when(r.last_seen)));
+      rb.appendChild(tr);
+    });
+    if (!(p.runs || []).length) { var tr = el('tr'), td = el('td', null, 'Nobody yet in this period.'); td.setAttribute('colspan', '5'); tr.appendChild(td); rb.appendChild(tr); }
   }
 
   function renderUsers() {

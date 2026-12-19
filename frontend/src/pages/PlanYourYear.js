@@ -103,13 +103,20 @@ function parkInLooseThreads(lines) {
   } catch { return false; }
 }
 
-// Counts for the admin panel's funnel: which steps people reach. No content.
-// Each event is counted once per visit, so the funnel reads like people.
+// For the admin panel: which steps people reach, and (from Start on) the
+// name they gave and how far they got. Never what they wrote.
+// Each event is counted once per go, so the funnel reads like people.
 const tracked = new Set();
+const run = { id: null, name: '' };
+const newRun = () => {
+  run.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+  tracked.forEach((e) => { if (e !== 'view') tracked.delete(e); });
+  return run.id;
+};
 const track = (event) => {
   if (tracked.has(event)) return;
   tracked.add(event);
-  try { api.planEvent(event); } catch { /* never block the activity */ }
+  try { api.planEvent(event, run.id ? { run: run.id, name: run.name } : null); } catch { /* never block the activity */ }
 };
 
 function Tip({ id, saved, onToggle, children }) {
@@ -191,6 +198,8 @@ export function PlanYourYear({ user }) {
   const [customArea, setCustomArea] = useState('');
   const [result, setResult] = useState(null);
   const [name, setName] = useState(draft?.name || '');
+  run.name = name.trim();
+  if (!run.id && draft?.run) run.id = draft.run;
   const [email, setEmail] = useState('');
   const [wantSetup, setWantSetup] = useState(false);   // signed out, chose "set it up in happen"
 
@@ -206,7 +215,7 @@ export function PlanYourYear({ user }) {
   // Keep progress so leaving and coming back resumes where they were.
   useEffect(() => {
     if (step === 'done' || step === 'intro') return;
-    saveDraft({ step, areas, focuses, f, tried, morning, parked, ideas, name });
+    saveDraft({ step, areas, focuses, f, tried, morning, parked, ideas, name, run: run.id });
   }, [step, areas, focuses, f, tried, morning, parked, ideas, name]);
 
   // Signed out and chose "Set it up in happen": once they've signed up or
@@ -344,6 +353,7 @@ export function PlanYourYear({ user }) {
   };
 
   const restart = () => {
+    newRun();
     track('start');
     clearDraft();
     setFocuses([]); setF(emptyFocus(meta?.first_step_date)); setIdeas(null); setParked([]);
@@ -402,8 +412,8 @@ export function PlanYourYear({ user }) {
         <div className="pyy-nav pyy-nav--center">
           {draft && draft.step && draft.step !== 'intro'
             ? (<><button type="button" className="pyy-btn pyy-btn--quiet" onClick={restart} disabled={!name.trim()}>Start over</button>
-                <button type="button" className="pyy-btn" disabled={!name.trim()} onClick={() => { track('resume'); go(draft.step); }}>Carry on where I left off</button></>)
-            : <button type="button" className="pyy-btn" disabled={!name.trim()} onClick={() => { track('start'); go('areas'); }}>{meta.saved ? 'Make a new plan' : 'Start'}</button>}
+                <button type="button" className="pyy-btn" disabled={!name.trim()} onClick={() => { if (!run.id) newRun(); track('resume'); go(draft.step); }}>Carry on where I left off</button></>)
+            : <button type="button" className="pyy-btn" disabled={!name.trim()} onClick={() => { newRun(); track('start'); go('areas'); }}>{meta.saved ? 'Make a new plan' : 'Start'}</button>}
         </div>
       </div>
     );
@@ -743,6 +753,13 @@ export default function PlanPage() {
         </span>
       </header>
       {claim ? <ClaimPlan token={claim} user={user} /> : <PlanYourYear user={user} />}
+      <footer className="pyy-footer">
+        <a href="/privacy.html#plan">Privacy</a>
+        <span aria-hidden="true">·</span>
+        <a href="/terms.html">Terms</a>
+        <span aria-hidden="true">·</span>
+        <a href="/help.html">Help</a>
+      </footer>
     </div>
   );
 }

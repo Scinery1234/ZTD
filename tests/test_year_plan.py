@@ -8,7 +8,7 @@ import json
 import os
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -189,11 +189,35 @@ class PlanStatsTests(PlanRouteTests):
         self.assertEqual(d['plan']['started'], 1)
         self.assertEqual(steps['finish']['people'], 1)
 
+    def test_who_used_it_name_and_how_far(self):
+        from backend.app import PlanRun
+        anon = app.test_client()
+        for e in ('start', 'step:areas', 'step:aspiration', 'step:areas', 'emailed'):
+            anon.post('/api/plan/event', json={'event': e, 'run': 'abc12345xyz', 'name': '  Sam  '})
+        anon.post('/api/plan/event', json={'event': 'start', 'run': 'BAD id!', 'name': 'x'})
+        anon.post('/api/plan/event', json={'event': 'start', 'run': 'old00000run', 'name': 'Old'})
+        old = PlanRun.query.filter_by(run_id='old00000run').first()
+        old.updated_at = old.started_at = datetime.utcnow() - timedelta(days=61)
+        db.session.commit()
+        anon.post('/api/plan/event', json={'event': 'view'})             # no run: counts only
+        anon.post('/api/plan/event', json={'event': 'step:habit', 'run': 'abc12345xyz'})
+        self.assertIsNone(PlanRun.query.filter_by(run_id='old00000run').first())   # 60 days
+        self.assertEqual(PlanRun.query.count(), 1)
+        with mock.patch.dict(os.environ, {'ADMIN_SECRET_KEY': 'k'}):
+            d = self.client.get('/api/admin/usage', headers={'X-Admin-Key': 'k'}).get_json()
+        r = d['plan']['runs'][0]
+        self.assertEqual(r['name'], 'Sam')
+        self.assertEqual(r['furthest'], 'Habit')                  # furthest, not latest
+        self.assertTrue(r['emailed'])
+        self.assertFalse(r['signed_in'])
+
     def test_deleting_account_removes_their_counts(self):
         from backend.app import PlanStat
-        self.client.post('/api/plan/event', headers=self.auth, json={'event': 'start'})
+        self.client.post('/api/plan/event', headers=self.auth, json={'event': 'start', 'run': 'mine0000run', 'name': 'Me'})
         self.client.delete('/api/auth/me', headers=self.auth, json={'password': 'password123'})
         self.assertEqual(PlanStat.query.filter(PlanStat.user_id != 0).count(), 0)
+        from backend.app import PlanRun
+        self.assertEqual(PlanRun.query.count(), 0)
 
     # Don't re-run the parent's tests here.
     test_get_gives_defaults_and_obstacles = None

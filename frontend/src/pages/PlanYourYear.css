@@ -12,6 +12,8 @@
 .pyy-topbar__actions a:hover, .pyy-topbar__actions button:hover { opacity: 1; }
 
 .pyy-wrap { max-width: 640px; margin: 0 auto; padding: 8px 16px 64px; }
+.pyy-footer { display: flex; justify-content: center; gap: 10px; padding: 0 16px 28px; font-size: 13px; opacity: 0.7; }
+.pyy-footer a { color: inherit; }
 .pyy-main h1 { font-size: 26px; line-height: 1.25; letter-spacing: -0.4px; margin: 18px 0 8px; }
 .pyy-muted { opacity: 0.7; line-height: 1.55; margin: 0 0 14px; }
 .pyy-small { font-size: 13px; }
@@ -161,6 +163,6 @@
 [data-theme="light"] .pyy-link, [data-theme="light"] .pyy-tip__kicker, [data-theme="light"] .pyy-try a, [data-theme="light"] .pyy-card__area { color: #c2410c; }
 
 @media print {
-  .pyy-topbar, .pyy-nav, .pyy-tip, .pyy-progress { display: none !important; }
+  .pyy-topbar, .pyy-nav, .pyy-tip, .pyy-progress, .pyy-footer { display: none !important; }
   body { background: #fff !important; color: #000 !important; }
 }

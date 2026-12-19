@@ -241,7 +241,7 @@ class Hat(db.Model):
     """A workspace / area of life that groups tasks."""
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
-    name = db.Column(db.String(100), nullable=False)
+    name = db.Column(EncryptedText, nullable=False)   # encrypted at rest
     emoji = db.Column(db.String(10), default='🎩')
     color = db.Column(db.String(20), default='#667eea')
     position = db.Column(db.Integer, default=0)
@@ -263,19 +263,19 @@ class Task(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     hat_id = db.Column(db.Integer, db.ForeignKey('hat.id'), nullable=True)
-    description = db.Column(db.String(500), nullable=False)
+    description = db.Column(EncryptedText, nullable=False)   # encrypted at rest
     category = db.Column(db.String(100), default='')
     priority = db.Column(db.String(50), default='')
     recurring = db.Column(db.String(50), default='')
     due = db.Column(db.String(20), nullable=True)
     position = db.Column(db.Integer, default=0)
-    subtasks = db.Column(db.Text, default='[]')   # JSON: [{id, text, done}]
+    subtasks = db.Column(EncryptedText, default='[]')   # JSON: [{id, text, done}]
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     duration = db.Column(db.Integer, default=30)           # minutes
     scheduled_time = db.Column(db.String(5), nullable=True)  # HH:MM
     scheduled_date = db.Column(db.String(10), nullable=True) # YYYY-MM-DD
     locked = db.Column(db.Boolean, default=False)            # locked in timebox
-    notes = db.Column(db.Text, nullable=True)                # rich notes (premium)
+    notes = db.Column(EncryptedText, nullable=True)                # rich notes (premium)
     pomodoro_count = db.Column(db.Integer, default=0)        # focus sessions logged (premium)
     gcal_event_id = db.Column(db.String(200), nullable=True) # Google Calendar event id
     ms_event_id   = db.Column(db.String(200), nullable=True) # Microsoft Outlook event id
@@ -324,15 +324,15 @@ class DoneTask(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     hat_id = db.Column(db.Integer, db.ForeignKey('hat.id'), nullable=True)
-    description = db.Column(db.String(500), nullable=False)
+    description = db.Column(EncryptedText, nullable=False)   # encrypted at rest
     category = db.Column(db.String(100), default='')
     priority = db.Column(db.String(50), default='')
     recurring = db.Column(db.String(50), default='')
     due = db.Column(db.String(20), nullable=True)
     last_done = db.Column(db.String(20), nullable=True)
-    subtasks = db.Column(db.Text, default='[]')
+    subtasks = db.Column(EncryptedText, default='[]')
     completed_at = db.Column(db.DateTime, default=datetime.utcnow)
-    notes = db.Column(db.Text, nullable=True)
+    notes = db.Column(EncryptedText, nullable=True)
 
     def subtasks_list(self):
         try:
@@ -599,7 +599,7 @@ class YearPlan(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, unique=True)
     year = db.Column(db.Integer, nullable=False)
-    data = db.Column(db.Text, nullable=False, default='{}')
+    data = db.Column(EncryptedText, nullable=False, default='{}')   # encrypted at rest
     updated_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
@@ -611,8 +611,8 @@ class PendingPlan(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     token = db.Column(db.String(64), nullable=False, unique=True)
     email = db.Column(db.String(120), nullable=False, index=True)
-    name = db.Column(db.String(60), default='')
-    data = db.Column(db.Text, nullable=False, default='{}')
+    name = db.Column(EncryptedText, default='')
+    data = db.Column(EncryptedText, nullable=False, default='{}')   # encrypted at rest
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     claimed_by = db.Column(db.Integer, nullable=True)
 
@@ -638,7 +638,7 @@ class PlanRun(db.Model):
     __tablename__ = 'plan_run'
     id = db.Column(db.Integer, primary_key=True)
     run_id = db.Column(db.String(40), unique=True, nullable=False, index=True)
-    name = db.Column(db.String(40), nullable=True)
+    name = db.Column(EncryptedText, nullable=True)   # encrypted at rest
     user_id = db.Column(db.Integer, nullable=True, index=True)
     furthest = db.Column(db.String(30), nullable=True)
     furthest_rank = db.Column(db.Integer, default=0, nullable=False)
@@ -781,13 +781,13 @@ class Goal(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     hat_id = db.Column(db.Integer, db.ForeignKey('hat.id'), nullable=True)
-    title = db.Column(db.String(200), nullable=False)
-    why = db.Column(db.String(500), default='')
+    title = db.Column(EncryptedText, nullable=False)   # encrypted at rest
+    why = db.Column(EncryptedText, default='')
     target_date = db.Column(db.String(10), nullable=True)      # YYYY-MM-DD
     status = db.Column(db.String(10), default='active')        # active|achieved|archived
     checkin_every_days = db.Column(db.Integer, default=goals_mod.DEFAULT_CHECKIN_DAYS)
     last_checkin_at = db.Column(db.DateTime, default=datetime.utcnow)
-    last_checkin_note = db.Column(db.String(500), default='')
+    last_checkin_note = db.Column(EncryptedText, default='')
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     achieved_at = db.Column(db.DateTime, nullable=True)
     milestones = db.relationship(
@@ -805,7 +805,7 @@ class GoalMilestone(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     goal_id = db.Column(db.Integer, db.ForeignKey('goal.id'), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
-    title = db.Column(db.String(200), nullable=False)
+    title = db.Column(EncryptedText, nullable=False)   # encrypted at rest
     position = db.Column(db.Integer, default=0)
     done = db.Column(db.Boolean, default=False)
     done_at = db.Column(db.DateTime, nullable=True)
@@ -4801,6 +4801,16 @@ def migrate_db():
             'ALTER TABLE "user" ADD COLUMN signup_source VARCHAR(40)',
             # Encrypted notes are longer than the 500 characters the column allowed.
             'ALTER TABLE coach_memory ALTER COLUMN content TYPE TEXT',
+            # Encrypted values are longer than the old column limits.
+            'ALTER TABLE task ALTER COLUMN description TYPE TEXT',
+            'ALTER TABLE done_task ALTER COLUMN description TYPE TEXT',
+            'ALTER TABLE goal ALTER COLUMN title TYPE TEXT',
+            'ALTER TABLE goal ALTER COLUMN why TYPE TEXT',
+            'ALTER TABLE goal ALTER COLUMN last_checkin_note TYPE TEXT',
+            'ALTER TABLE goal_milestone ALTER COLUMN title TYPE TEXT',
+            'ALTER TABLE hat ALTER COLUMN name TYPE TEXT',
+            'ALTER TABLE pending_plan ALTER COLUMN name TYPE TEXT',
+            'ALTER TABLE plan_run ALTER COLUMN name TYPE TEXT',
         ]:
             try:
                 with db.engine.connect() as conn:
@@ -4824,13 +4834,29 @@ _ENCRYPTED_COLUMNS = [
     ('coach_memory', 'content'),
     ('calendar_connection', 'access_token'),
     ('calendar_connection', 'refresh_token'),
+    # What people write: tasks, notes, goals, hats and plans.
+    ('task', 'description'),
+    ('task', 'subtasks'),
+    ('task', 'notes'),
+    ('done_task', 'description'),
+    ('done_task', 'subtasks'),
+    ('done_task', 'notes'),
+    ('goal', 'title'),
+    ('goal', 'why'),
+    ('goal', 'last_checkin_note'),
+    ('goal_milestone', 'title'),
+    ('hat', 'name'),
+    ('year_plan', 'data'),
+    ('pending_plan', 'name'),
+    ('pending_plan', 'data'),
+    ('plan_run', 'name'),
 ]
 
 
 def _encrypt_existing_rows(batch=200):
     if not field_crypto.enabled():
-        app.logger.warning('[encryption] DATA_ENCRYPTION_KEY is not set: chats, memory notes '
-                           'and calendar tokens are stored unencrypted.')
+        app.logger.warning('[encryption] DATA_ENCRYPTION_KEY is not set: chats, memory notes, '
+                           'calendar tokens, tasks, goals and plans are stored unencrypted.')
         return
     done = 0
     for table, column in _ENCRYPTED_COLUMNS:

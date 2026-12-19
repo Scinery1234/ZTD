@@ -123,3 +123,42 @@ class EncryptionTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ContentEncryptionTests(EncryptionTests):
+    """Tasks, notes, goals, hats and plans are encrypted too, through the real
+    API, and read back normally."""
+    test_database_holds_only_ciphertext = None
+    test_app_reads_it_back_normally = None
+    test_rows_saved_before_encryption_are_read_then_converted = None
+    test_key_rotation_re_encrypts_under_the_new_key = None
+    test_wrong_key_fails_loudly_not_silently = None
+    test_without_a_key_nothing_is_encrypted_and_health_says_so = None
+    test_long_notes_fit = None
+
+    def test_tasks_goals_hats_and_plans_stored_encrypted(self):
+        from flask_jwt_extended import create_access_token
+        from backend.app import Task, Goal, GoalMilestone, Hat, YearPlan
+        auth = {'Authorization': f'Bearer {create_access_token(identity=str(self.user.id))}'}
+        c = app.test_client()
+        r = c.post('/api/plan', headers=auth, json={'areas': ['Therapy'], 'focuses': [{
+            'area': 'Therapy', 'aspiration': 'Feel steadier', 'why': 'For my kids', 'focus': 'See my psychologist',
+            'kind': 'goal', 'milestones': ['Book first session'], 'habit': 'Journal for 5 minutes',
+            'frequency': 'daily', 'small': 'One line', 'obstacle': '', 'if_then': '',
+            'first_step': {'text': 'Call the clinic', 'date': '2027-01-04', 'time': ''}}]})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        for table, column, plain in [('task', 'description', 'clinic'), ('task', 'notes', 'One line'),
+                                     ('goal', 'title', 'psychologist'), ('goal', 'why', 'kids'),
+                                     ('goal_milestone', 'title', 'session'), ('hat', 'name', 'Therapy'),
+                                     ('year_plan', 'data', 'psychologist')]:
+            values = [v for v in self.raw(table, column) if v]
+            self.assertTrue(values, f'{table}.{column} empty')
+            for v in values:
+                self.assertTrue(v.startswith('enc1:'), f'{table}.{column} not encrypted')
+                self.assertNotIn(plain, v)
+        db.session.expire_all()
+        tasks = c.get('/api/tasks?view_date=2027-01-04', headers=auth).get_json()
+        tasks = tasks.get('tasks', tasks) if isinstance(tasks, dict) else tasks
+        self.assertIn('Call the clinic', [t['description'] for t in tasks])
+        self.assertEqual(Goal.query.first().title, 'See my psychologist')
+        self.assertIn('Therapy', [h.name for h in Hat.query.all()])

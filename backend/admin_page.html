@@ -290,6 +290,17 @@
       who.appendChild(el('div', null, u.name)); who.appendChild(el('div', { class: 'small' }, u.email + (u.verified ? '' : ' · unverified')));
       if (u.source) who.appendChild(el('div', { class: 'small' }, 'Came from: ' + u.source));
       if (u.card_trial_ends) who.appendChild(el('div', { class: 'small' }, 'Free month until ' + date(u.card_trial_ends)));
+      var nc = el('button', { class: 'small' }, u.not_counted ? 'Count again' : 'Don’t count');
+      nc.style.marginTop = '4px';
+      nc.title = u.not_counted ? 'This account is left out of every total on this page.' : 'Leave this account (e.g. your own testing) out of every total on this page.';
+      nc.onclick = function () {
+        nc.disabled = true;
+        api('/api/admin/exclude', { method: 'POST', body: JSON.stringify({ email: u.email, exclude: !u.not_counted }) })
+          .then(function (r) { $('msg').className = 'small ok'; $('msg').textContent = r.email + (r.not_counted ? ' is no longer counted' : ' is counted again'); return load(); })
+          .catch(function (e) { nc.disabled = false; $('msg').className = 'small err'; $('msg').textContent = e.message; });
+      };
+      if (u.not_counted) { who.appendChild(el('div', { class: 'small' }, 'Not counted in totals')); tr.style.opacity = '0.55'; }
+      who.appendChild(nc);
       var mods = Object.keys(u.modules).sort(function (a, b) { return u.modules[b] - u.modules[a]; }).map(function (k) { return k + ' ' + u.modules[k]; }).join(', ');
       if (mods) who.appendChild(el('div', { class: 'mods' }, mods));
       tr.appendChild(who);

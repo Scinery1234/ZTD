@@ -219,6 +219,8 @@ class User(db.Model):
     card_trial_reminded = db.Column(db.Boolean, default=False)
     # Where they first came from before signing up (google, instagram, plan...).
     signup_source = db.Column(db.String(40), nullable=True)
+    # Left out of the admin panel's counts (the owner's own testing).
+    exclude_from_stats = db.Column(db.Boolean, default=False)
 
     tasks = db.relationship('Task', backref='user', lazy=True, cascade='all, delete-orphan')
     done_tasks = db.relationship('DoneTask', backref='user', lazy=True, cascade='all, delete-orphan')
@@ -234,6 +236,7 @@ class User(db.Model):
             'created_at': self.created_at.isoformat(),
             'email_verified': bool(self.email_verified),
             'premium_until': self.premium_until.isoformat() + 'Z' if self.premium_until else None,
+            'no_stats': bool(self.exclude_from_stats),
         }
 
 
@@ -3001,6 +3004,10 @@ _RUN_ID_RE = re.compile(r'^[a-z0-9]{8,40}$')
 
 def _record_plan_run(data, event, user_id):
     """Keep one row per go at /plan: their name and the furthest step."""
+    if user_id:
+        u = db.session.get(User, user_id)
+        if u and u.exclude_from_stats:
+            return
     run_id = str(data.get('run') or '')
     if not _RUN_ID_RE.match(run_id):
         return
@@ -3031,10 +3038,12 @@ def _record_plan_run(data, event, user_id):
         db.session.rollback()
 
 
-def _plan_stats(since):
+def _plan_stats(since, excluded=frozenset()):
     rows = PlanStat.query.filter(PlanStat.day >= since).all()
     agg = {}
     for r in rows:
+        if r.user_id in excluded:
+            continue
         a = agg.setdefault(r.event, {'total': 0, 'people': set()})
         a['total'] += r.count or 0
         if r.user_id:
@@ -3046,21 +3055,23 @@ def _plan_stats(since):
     # Most people do this signed out, so funnel rates use visits (the page
     # counts each step once per visit), not signed-in people.
     started = agg.get('start', {}).get('total', 0)
-    plans = YearPlan.query.filter(YearPlan.updated_at >= datetime.strptime(since, '%Y-%m-%d')).count()
+    plans = YearPlan.query.filter(YearPlan.updated_at >= datetime.strptime(since, '%Y-%m-%d'),
+                                  ~YearPlan.user_id.in_(excluded or [0])).count()
     return {
         'funnel': [line(e, l) for e, l in PLAN_FUNNEL],
         'extra': [line(e, l) for e, l in PLAN_EXTRA],
         'started': started,
         'plans_saved': plans,
-        'plans_total': YearPlan.query.count(),
-        'runs': _plan_runs(since),
+        'plans_total': YearPlan.query.filter(~YearPlan.user_id.in_(excluded or [0])).count(),
+        'runs': _plan_runs(since, excluded=excluded),
     }
 
 
-def _plan_runs(since, limit=100):
+def _plan_runs(since, limit=100, excluded=frozenset()):
     labels = dict(PLAN_FUNNEL)
     rows = (PlanRun.query.filter(PlanRun.started_at >= datetime.strptime(since, '%Y-%m-%d'))
             .order_by(PlanRun.started_at.desc()).limit(limit).all())
+    rows = [r for r in rows if not (r.user_id and r.user_id in excluded)]
     return [{'name': r.name or '—', 'furthest': labels.get(r.furthest, '—'),
              'step': r.furthest_rank or 0, 'of': len(PLAN_FUNNEL) - 1,
              'finished': r.finished, 'emailed': r.emailed, 'signed_up': r.signed_up,
@@ -3087,8 +3098,10 @@ def admin_usage():
     except Exception:
         pass
 
-    users = User.query.order_by(User.created_at.desc()).all()
-    counts = UsageCount.query.filter(UsageCount.day >= since).all()
+    all_users = User.query.order_by(User.created_at.desc()).all()
+    excluded = frozenset(u.id for u in all_users if u.exclude_from_stats)
+    users = [u for u in all_users if u.id not in excluded]      # what the totals count
+    counts = [c for c in UsageCount.query.filter(UsageCount.day >= since).all() if c.user_id not in excluded]
     per_user = {}
     modules = {}
     daily = {}
@@ -3120,6 +3133,8 @@ def admin_usage():
     voice_by_user = {}
     since_week = (now - timedelta(days=days)).strftime('%G-W%V')
     for v in voice_rows:
+        if v.user_id in excluded:
+            continue
         in_range = v.period >= (since_week if v.kind == 'studio' else since)
         if not in_range:
             continue
@@ -3155,7 +3170,7 @@ def admin_usage():
                   'users': len(voice['users']),
                   'voice_mode_turns': sum(u['voice_turns'] for u in per_user.values())},
         'daily': [{'day': d, **v} for d, v in sorted(daily.items())],
-        'plan': _plan_stats(since),
+        'plan': _plan_stats(since, excluded),
         'site': _site_stats(since, users),
         'users': [{
             'id': u.id, 'email': u.email, 'name': u.name, 'tier': u.tier,
@@ -3167,6 +3182,7 @@ def admin_usage():
             'joined': iso(u.created_at), 'verified': bool(u.email_verified),
             'source': u.signup_source or '',
             'card_trial_ends': iso(u.card_trial_ends) if u.card_trial_ends else None,
+            'not_counted': bool(u.exclude_from_stats),
             'last_active': per_user.get(u.id, {}).get('last_active'),
             'active_days': per_user.get(u.id, {}).get('active_days', 0),
             'messages': per_user.get(u.id, {}).get('messages', 0),
@@ -3175,7 +3191,7 @@ def admin_usage():
             'modules': per_user.get(u.id, {}).get('modules', {}),
             'tasks': Task.query.filter_by(user_id=u.id).count(),
             'done': DoneTask.query.filter_by(user_id=u.id).count(),
-        } for u in users],
+        } for u in all_users],
     })
 
 
@@ -4799,6 +4815,7 @@ def migrate_db():
             'ALTER TABLE "user" ADD COLUMN card_trial_ends TIMESTAMP',
             'ALTER TABLE "user" ADD COLUMN card_trial_reminded BOOLEAN DEFAULT FALSE',
             'ALTER TABLE "user" ADD COLUMN signup_source VARCHAR(40)',
+            'ALTER TABLE "user" ADD COLUMN exclude_from_stats BOOLEAN DEFAULT FALSE',
             # Encrypted notes are longer than the 500 characters the column allowed.
             'ALTER TABLE coach_memory ALTER COLUMN content TYPE TEXT',
             # Encrypted values are longer than the old column limits.
@@ -5128,6 +5145,22 @@ def trial_emails_unsubscribe():
         'Your Premium trial itself carries on as normal.</p>'
         f'<p><a href="{_frontend_url()}/app" style="color:#f97316">Open happen</a></p></div>',
         mimetype='text/html')
+
+
+@app.route('/api/admin/exclude', methods=['POST'])
+@limiter.limit('30 per minute')
+def admin_exclude():
+    """Leave someone out of the admin counts (or count them again):
+    {email, exclude: true|false}."""
+    if not _admin_ok():
+        return jsonify({'error': 'Invalid admin key'}), 403
+    data = request.get_json(silent=True) or {}
+    user = User.query.filter(db.func.lower(User.email) == (data.get('email') or '').strip().lower()).first()
+    if not user:
+        return jsonify({'error': 'No account with that email'}), 404
+    user.exclude_from_stats = bool(data.get('exclude', True))
+    db.session.commit()
+    return jsonify({'ok': True, 'email': user.email, 'not_counted': user.exclude_from_stats})
 
 
 @app.route('/api/admin/trial-emails', methods=['POST'])

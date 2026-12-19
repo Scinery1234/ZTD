@@ -84,3 +84,40 @@ class SiteStatsTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ExcludeFromStatsTests(SiteStatsTests):
+    """The owner's own account can be left out of every admin total."""
+    test_sources_are_tidied = None
+    test_visits_clicks_and_signups_by_source = None
+    test_nothing_personal_stored = None
+
+    def test_excluded_account_is_left_out_and_can_be_counted_again(self):
+        from flask_jwt_extended import create_access_token
+        from backend.app import UsageCount
+        for e in ('me@x.co', 'them@x.co'):
+            self.client.post('/api/auth/register', json={'name': e[:2], 'email': e, 'password': 'password123'})
+        me = User.query.filter_by(email='me@x.co').first()
+        them = User.query.filter_by(email='them@x.co').first()
+        day = __import__('datetime').datetime.utcnow().strftime('%Y-%m-%d')
+        for u in (me, them):
+            db.session.add(UsageCount(user_id=u.id, day=day, feature='coach:cbt', count=3))
+            db.session.add(UsageCount(user_id=u.id, day=day, feature='active', count=1))
+        db.session.commit()
+        auth = {'Authorization': f'Bearer {create_access_token(identity=str(me.id))}'}
+        self.client.post('/api/plan/event', headers=auth, json={'event': 'start', 'run': 'myrun00001', 'name': 'Vik'})
+        with mock.patch.dict(os.environ, {'ADMIN_SECRET_KEY': 'k'}):
+            r = self.client.post('/api/admin/exclude', headers={'X-Admin-Key': 'k'}, json={'email': 'ME@x.co'})
+        self.assertTrue(r.get_json()['not_counted'])
+        d = self.admin()
+        self.assertEqual(d['summary']['users'], 1)
+        self.assertEqual(d['summary']['messages'], 3)
+        self.assertEqual(d['site']['signups'], 1)
+        self.assertEqual([x for x in d['plan']['funnel'] if x['event'] == 'start'][0]['total'], 0)
+        self.assertEqual(d['plan']['runs'], [])
+        rows = {u['email']: u for u in d['users']}
+        self.assertTrue(rows['me@x.co']['not_counted'])           # still listed, marked
+        self.assertTrue(self.client.get('/api/auth/me', headers=auth).get_json()['no_stats'])
+        with mock.patch.dict(os.environ, {'ADMIN_SECRET_KEY': 'k'}):
+            self.client.post('/api/admin/exclude', headers={'X-Admin-Key': 'k'}, json={'email': 'me@x.co', 'exclude': False})
+        self.assertEqual(self.admin()['summary']['users'], 2)

@@ -4,6 +4,7 @@
 (function () {
   var API = '__MH_API__';
   if (!API || API.indexOf('__') === 0) return;
+  try { if (window.localStorage.getItem('mh_no_stats')) return; } catch (e) { /* ignore */ }
   var me = document.currentScript;
   var page = (me && me.getAttribute('data-page')) || 'home';
   var ss = window.sessionStorage, ls = window.localStorage;

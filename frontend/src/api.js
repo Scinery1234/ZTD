@@ -341,6 +341,7 @@ export const api = {
   planHabitHelp: (body) => apiFetch('/plan/habit-help', { method: 'POST', timeoutMs: AI_TIMEOUT_MS, body: JSON.stringify(body) }),
   savePlan: (body) => apiFetch('/plan', { method: 'POST', body: JSON.stringify({ ...body, timezone: userTimezone() }) }),
   emailPlan: (body) => apiFetch('/plan/email', { method: 'POST', body: JSON.stringify({ ...body, timezone: userTimezone() }) }),
+  planTrial: (body) => apiFetch('/plan/trial', { method: 'POST', body: JSON.stringify({ ...body, timezone: userTimezone() }) }),
   claimPlan: (token) => apiFetch('/plan/claim', { method: 'POST', body: JSON.stringify({ token }) }),
 
   // Daily routine reminder emails (morning plan / evening wind-down)

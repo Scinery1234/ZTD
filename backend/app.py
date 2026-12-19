@@ -26,6 +26,7 @@ from dotenv import load_dotenv
 try:
     from emails import verify_html, VERIFY_SUBJECT, welcome_html, WELCOME_SUBJECT
     from emails import routine_html, routine_subject, plan_email_html
+    import emails as emails_mod
 except ImportError:
     # When run as `python -m flask --app backend.app`, backend/ isn't on sys.path
     import importlib.util as _ilu, os as _os
@@ -37,6 +38,7 @@ except ImportError:
     welcome_html = _mod.welcome_html; WELCOME_SUBJECT = _mod.WELCOME_SUBJECT
     routine_html = _mod.routine_html; routine_subject = _mod.routine_subject
     plan_email_html = _mod.plan_email_html
+    emails_mod = _mod
 
 load_dotenv()
 
@@ -211,6 +213,10 @@ class User(db.Model):
     trial_step = db.Column(db.Integer, nullable=True)
     trial_last_sent = db.Column(db.String(10), nullable=True)
     trial_emails_off = db.Column(db.Boolean, default=False)
+    # The 30-day Premium trial with a card, started from /plan. One per person.
+    card_trial_at = db.Column(db.DateTime, nullable=True)
+    card_trial_ends = db.Column(db.DateTime, nullable=True)
+    card_trial_reminded = db.Column(db.Boolean, default=False)
 
     tasks = db.relationship('Task', backref='user', lazy=True, cascade='all, delete-orphan')
     done_tasks = db.relationship('DoneTask', backref='user', lazy=True, cascade='all, delete-orphan')
@@ -1499,7 +1505,13 @@ def reset_password():
     except SignatureExpired:
         return jsonify({'error': 'Reset link has expired. Please request a new one.'}), 400
     except BadSignature:
-        return jsonify({'error': 'Invalid reset link.'}), 400
+        # "Set your password" links from the Premium trial email last 14 days.
+        try:
+            email = s.loads(token, salt='pw-set', max_age=14 * 24 * 3600)
+        except SignatureExpired:
+            return jsonify({'error': 'That link has expired. Use "Forgot password" to get a new one.'}), 400
+        except BadSignature:
+            return jsonify({'error': 'Invalid reset link.'}), 400
 
     user = User.query.filter_by(email=email).first()
     if not user:
@@ -2435,6 +2447,9 @@ def stripe_webhook():
                 user.premium_until = None        # paying ends any free pass
                 user.pass_prev_tier = None
                 db.session.commit()
+                if (session.get('metadata') or {}).get('kind') == 'plan_trial':
+                    _start_card_trial(user, subscription_id,
+                                      (session.get('metadata') or {}).get('new_account') == '1')
 
     elif event_type in ('customer.subscription.deleted', 'customer.subscription.paused'):
         subscription = event['data']['object']
@@ -2707,6 +2722,10 @@ PLAN_EXTRA = [
     ('account_created', 'Signed up or signed in on /plan'),
     ('claimed', 'Set up an emailed plan in happen'),
     ('open_app', 'Opened happen from the plan'),
+    ('trial_offer', 'Saw the free Premium month offer'),
+    ('trial_checkout', 'Went to checkout for the free month'),
+    ('trial_started', 'Started the free Premium month (card added)'),
+    ('trial_cancelled', 'Left checkout without starting'),
 ]
 PLAN_EVENTS = {e for e, _ in PLAN_FUNNEL + PLAN_EXTRA}
 
@@ -2769,7 +2788,7 @@ def _record_plan_run(data, event, user_id):
             row.finished = True
         elif event == 'emailed':
             row.emailed = True
-        elif event in ('account_created', 'claimed'):
+        elif event in ('account_created', 'claimed', 'trial_checkout'):
             row.signed_up = True
         row.updated_at = now
         db.session.commit()
@@ -4538,6 +4557,9 @@ def migrate_db():
             'ALTER TABLE "user" ADD COLUMN trial_step INTEGER',
             'ALTER TABLE "user" ADD COLUMN trial_last_sent VARCHAR(10)',
             'ALTER TABLE "user" ADD COLUMN trial_emails_off BOOLEAN DEFAULT FALSE',
+            'ALTER TABLE "user" ADD COLUMN card_trial_at TIMESTAMP',
+            'ALTER TABLE "user" ADD COLUMN card_trial_ends TIMESTAMP',
+            'ALTER TABLE "user" ADD COLUMN card_trial_reminded BOOLEAN DEFAULT FALSE',
             # Encrypted notes are longer than the 500 characters the column allowed.
             'ALTER TABLE coach_memory ALTER COLUMN content TYPE TEXT',
         ]:
@@ -4885,7 +4907,7 @@ def start_reminder_loop(interval_seconds=300):
     def loop():
         time.sleep(30)
         while True:
-            for job in (send_due_reminders, send_due_trial_emails):
+            for job in (send_due_reminders, send_due_trial_emails, send_card_trial_reminders):
                 try:
                     with app.app_context():
                         job()
@@ -4954,6 +4976,7 @@ def plan_get():
         'ai': _plan_ai_client() is not None,
         'saved': json.loads(saved.data) if saved else None,
         'saved_at': (saved.updated_at.isoformat() + 'Z') if saved else None,
+        'trial_offer': _trial_offer(user),
     })
 
 
@@ -5095,6 +5118,180 @@ def _apply_plan(user, plan, morning_reminder=False, tz_name=None):
     saved.updated_at = datetime.utcnow()
     db.session.commit()
     return {'saved': True, 'year': year, 'created': created, 'notes': notes, 'plan': plan}
+
+
+# === 30-day Premium trial (card required) from /plan ===
+
+CARD_TRIAL_DAYS = 30
+_price_text_cache = {}
+
+
+def _premium_price_text():
+    """'A$19 a month' from Stripe, cached; falls back to the plan table."""
+    price_id = os.getenv('STRIPE_PREMIUM_PRICE_ID')
+    if price_id in _price_text_cache:
+        return _price_text_cache[price_id]
+    text_ = f"${TIERS['premium']['price']} a month"
+    try:
+        if stripe.api_key and price_id:
+            pr = stripe.Price.retrieve(price_id)
+            amount = (pr.get('unit_amount') or 0) / 100
+            cur = (pr.get('currency') or '').upper()
+            symbol = {'AUD': 'A$', 'USD': 'US$', 'GBP': '£', 'EUR': '€', 'NZD': 'NZ$'}.get(cur, cur + ' ')
+            per = (pr.get('recurring') or {}).get('interval') or 'month'
+            amt = f'{amount:.0f}' if amount == int(amount) else f'{amount:.2f}'
+            text_ = f'{symbol}{amt} a {per}'
+    except Exception as exc:
+        app.logger.warning('[trial] price lookup failed: %s', exc)
+        return text_
+    _price_text_cache[price_id] = text_
+    return text_
+
+
+def _trial_ineligible(user):
+    """Why this person can't start the card trial, or None if they can.
+    Everyone who isn't paying now can, once."""
+    if user is None:
+        return None
+    if user.card_trial_at:
+        return 'You’ve already had your free Premium month.'
+    if user.stripe_subscription_id and user.tier in ('pro', 'premium'):
+        return 'You’re already on a paid plan.'
+    if user.tier == 'premium' and not user.premium_until:
+        return 'You already have Premium.'
+    return None
+
+
+def _trial_offer(user):
+    ready = bool(stripe.api_key and os.getenv('STRIPE_PREMIUM_PRICE_ID'))
+    if not ready or _trial_ineligible(user):
+        return {'available': False}
+    return {'available': True, 'days': CARD_TRIAL_DAYS, 'price': _premium_price_text(),
+            'features': TIER_FEATURES['premium'][1:]}
+
+
+def _new_plan_account(email, name):
+    import secrets
+    user = User(email=email, name=(name or email.split('@')[0])[:100],
+                password_hash=generate_password_hash(secrets.token_urlsafe(32)))
+    db.session.add(user)
+    db.session.flush()
+    db.session.add(Hat(user_id=user.id, name='Main Hat', emoji='🎩', color='#667eea', position=0))
+    db.session.commit()
+    return user
+
+
+@app.route('/api/plan/trial', methods=['POST'])
+@limiter.limit('5 per minute; 20 per hour')
+def plan_trial():
+    """Start the 30-day Premium trial from /plan: make the account if
+    needed (signed out), set the plan up in it, and open Stripe Checkout
+    with a 30-day trial. Returns the Checkout URL and a sign-in token."""
+    if not (stripe.api_key and os.getenv('STRIPE_PREMIUM_PRICE_ID')):
+        return jsonify({'error': 'The free month isn’t available just now.'}), 503
+    body = request.json or {}
+    user_id = _optional_user_id()
+    user = db.session.get(User, user_id) if user_id else None
+    new_account = False
+    if user is None:
+        email = (body.get('email') or '').strip().lower()
+        if not _EMAIL_RE.fullmatch(email) or len(email) > 120:
+            return jsonify({'error': 'Please enter a valid email address.'}), 400
+        if User.query.filter_by(email=email).first():
+            return jsonify({'error': 'You already have a happen account with that email. '
+                                     'Sign in to start your free month.', 'sign_in': True}), 409
+    why_not = _trial_ineligible(user)
+    if why_not:
+        return jsonify({'error': why_not}), 409
+    if user is None:
+        user = _new_plan_account(email, (body.get('name') or '').strip())
+        new_account = True
+        # Their plan goes into the new account now, card or not.
+        token = (body.get('claim_token') or '').strip()
+        row = PendingPlan.query.filter_by(token=token, claimed_by=None).first() if token else None
+        plan = year_plan_mod.clean_plan(json.loads(row.data) if row else body)
+        if plan['focuses']:
+            _apply_plan(user, plan, body.get('morning_reminder') is True, body.get('timezone'))
+            if row:
+                row.claimed_by = user.id
+                db.session.commit()
+    try:
+        if not user.stripe_customer_id:
+            customer = stripe.Customer.create(email=user.email, name=user.name)
+            user.stripe_customer_id = customer.id
+            db.session.commit()
+        front = _frontend_url()
+        meta = {'user_id': str(user.id), 'tier': 'premium', 'kind': 'plan_trial',
+                'new_account': '1' if new_account else '0'}
+        session = stripe.checkout.Session.create(
+            customer=user.stripe_customer_id,
+            mode='subscription',
+            line_items=[{'price': os.getenv('STRIPE_PREMIUM_PRICE_ID'), 'quantity': 1}],
+            payment_method_collection='always',
+            subscription_data={'trial_period_days': CARD_TRIAL_DAYS, 'metadata': meta},
+            success_url=f'{front}/plan?trial=success',
+            cancel_url=f'{front}/plan?trial=cancel',
+            metadata=meta,
+        )
+    except stripe.error.StripeError as e:
+        app.logger.error('[trial] checkout failed: %s', e)
+        return jsonify({'error': 'Couldn’t open checkout just now. Please try again.',
+                        'token': create_access_token(identity=str(user.id))}), 502
+    return jsonify({'url': session.url, 'token': create_access_token(identity=str(user.id)),
+                    'user': user.to_dict(), 'new_account': new_account})
+
+
+def _start_card_trial(user, subscription_id, new_account):
+    """Checkout done: note the trial, and email the pass (with a set-password
+    link if we made the account for them)."""
+    if user.card_trial_at:
+        return
+    now = datetime.utcnow()
+    ends = now + timedelta(days=CARD_TRIAL_DAYS)
+    try:
+        sub = stripe.Subscription.retrieve(subscription_id) if subscription_id else None
+        if sub and sub.get('trial_end'):
+            ends = datetime.utcfromtimestamp(sub['trial_end'])
+    except Exception:
+        pass
+    user.card_trial_at, user.card_trial_ends, user.card_trial_reminded = now, ends, False
+    db.session.commit()
+    front = _frontend_url()
+    set_url = None
+    if new_account:
+        tok = URLSafeTimedSerializer(app.config['JWT_SECRET_KEY']).dumps(user.email, salt='pw-set')
+        set_url = f'{front}/app#reset-password?token={tok}'
+    ok = _send_email(user.email, emails_mod.TRIAL_PASS_SUBJECT,
+                     emails_mod.trial_pass_html(user.name, ends, _premium_price_text(),
+                                                set_url, f'{front}/app', front))
+    app.logger.info('[trial] pass email to user %s: %s', user.id, 'sent' if ok else 'failed')
+
+
+def send_card_trial_reminders(now_utc=None):
+    """Three days before the first charge, remind people it's coming and how
+    to cancel. Once each."""
+    now_utc = now_utc or datetime.utcnow()
+    sent = 0
+    users = User.query.filter(User.card_trial_ends.isnot(None),
+                              User.card_trial_ends > now_utc,
+                              User.card_trial_ends <= now_utc + timedelta(days=3),
+                              User.stripe_subscription_id.isnot(None),
+                              db.or_(User.card_trial_reminded.is_(None),
+                                     User.card_trial_reminded.is_(False))).all()
+    front = _frontend_url()
+    for user in users:
+        claimed = (User.query.filter(User.id == user.id,
+                                     db.or_(User.card_trial_reminded.is_(None),
+                                            User.card_trial_reminded.is_(False)))
+                   .update({User.card_trial_reminded: True}, synchronize_session=False))
+        db.session.commit()
+        if claimed != 1:
+            continue
+        _send_email(user.email, emails_mod.TRIAL_REMINDER_SUBJECT,
+                    emails_mod.trial_reminder_html(user.name, user.card_trial_ends, _premium_price_text(),
+                                                   f'{front}/app', front))
+        sent += 1
+    return sent
 
 
 @app.route('/api/plan/email', methods=['POST'])

@@ -209,6 +209,8 @@ export function PlanYourYear({ user }) {
   if (!run.id && draft?.run) run.id = draft.run;
   const [email, setEmail] = useState('');
   const [wantSetup, setWantSetup] = useState(false);   // signed out, chose "set it up in happen"
+  const [trialOpen, setTrialOpen] = useState(false);
+  const trialShown = useRef(false);
 
   useEffect(() => {
     api.getPlan().then((m) => {
@@ -218,6 +220,14 @@ export function PlanYourYear({ user }) {
       setName((cur) => cur || m.first_name || '');
     }).catch((e) => setLoadError(e.message || 'Couldn’t load. Please refresh.'));
   }, []);
+
+  // At the end, offer a free month of Premium once (a pop-up over the plan).
+  useEffect(() => {
+    if (step !== 'done' || !result || trialShown.current || !meta?.trial_offer?.available) return undefined;
+    trialShown.current = true;
+    const t = setTimeout(() => { setTrialOpen(true); track('trial_offer'); }, 700);
+    return () => clearTimeout(t);
+  }, [step, result, meta]);
 
   // Keep progress so leaving and coming back resumes where they were.
   useEffect(() => {
@@ -714,7 +724,105 @@ export function PlanYourYear({ user }) {
     <div className="pyy-wrap">
       {header}
       <main className="pyy-main">{body}</main>
+      {trialOpen && result && (
+        <TrialOffer offer={meta.trial_offer} user={user} name={name}
+          email={result.emailedTo || email} plan={result.plan} claimToken={result.claimToken}
+          morning={morning} onClose={() => setTrialOpen(false)} />
+      )}
     </div>
+  );
+}
+
+// The free Premium month: a pop-up at the end of the activity. Card through
+// Stripe; nothing is charged for 30 days; renews unless cancelled.
+function TrialOffer({ offer, user, name, email: givenEmail, plan, claimToken, morning, onClose }) {
+  const [email, setEmail] = useState(givenEmail || '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [signIn, setSignIn] = useState(false);
+  const ends = new Date(Date.now() + (offer.days || 30) * 864e5)
+    .toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const keepToken = (t) => {
+    if (!t) return;
+    try { localStorage.setItem('mh_token', t); sessionStorage.removeItem('mh_token'); } catch { /* ignore */ }
+  };
+  const start = async (e) => {
+    e.preventDefault();
+    setBusy(true); setErr(''); setSignIn(false);
+    try {
+      const res = await api.planTrial({ email: email.trim(), name, areas: plan.areas, focuses: plan.focuses,
+        claim_token: claimToken || '', morning_reminder: morning });
+      keepToken(res.token);
+      track('trial_checkout');
+      window.location.href = res.url;
+    } catch (ex) {
+      keepToken(ex.data?.token);
+      setSignIn(!!ex.data?.sign_in);
+      setErr(ex.message || 'Something went wrong. Please try again.');
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="pyy-modal" role="dialog" aria-modal="true" aria-labelledby="pyy-trial-title"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <form className="pyy-modal__card" onSubmit={start}>
+        <button type="button" className="pyy-modal__close" aria-label="Close" onClick={onClose}>×</button>
+        <p className="pyy-tip__kicker">A gift for finishing</p>
+        <h2 id="pyy-trial-title">Try happen Premium free for {offer.days || 30} days</h2>
+        <p className="pyy-muted">We’ll set your plan up in happen, with everything Premium has:</p>
+        <ul className="pyy-modal__list">
+          <li>Your plan in happen: hats, goals, habits and first steps</li>
+          {(offer.features || []).slice(0, 4).map((x) => <li key={x}>{x}</li>)}
+        </ul>
+        {!user && (
+          <>
+            <label className="pyy-label" htmlFor="pyy-trial-email">Your email</label>
+            <input id="pyy-trial-email" className="pyy-input" type="email" autoComplete="email" required
+              value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+          </>
+        )}
+        {err && (
+          <p className="pyy-error">{err}{signIn && <> <a href="/app#login">Sign in</a></>}</p>
+        )}
+        <button type="submit" className="pyy-btn pyy-modal__go" disabled={busy || (!user && !email.trim())}>
+          {busy ? 'Opening checkout…' : 'Start my free month'}
+        </button>
+        <p className="pyy-modal__fine">
+          Free until {ends}, then {offer.price || '$19 a month'}. Add a card now; you won’t be charged until then.
+          We’ll email you 3 days before. Cancel any time in Account → Manage billing.
+        </p>
+        <button type="button" className="pyy-link pyy-modal__no" onClick={onClose}>No thanks</button>
+      </form>
+    </div>
+  );
+}
+
+// Back from Stripe after starting (or not starting) the free month.
+function TrialReturn({ ok, user }) {
+  useEffect(() => { track(ok ? 'trial_started' : 'trial_cancelled'); }, [ok]);
+  const ends = new Date(Date.now() + 30 * 864e5).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  return (
+    <div className="pyy-wrap"><main className="pyy-main pyy-intro">
+      <div className="pyy-hero" aria-hidden="true">{ok ? '🎉' : '🎯'}</div>
+      {ok ? (
+        <>
+          <h1>Premium is yours until {ends}</h1>
+          <p className="pyy-lead">Your plan is set up in happen. We’ve emailed you the details
+            {user ? '' : ', with a link to set your password'}.</p>
+        </>
+      ) : (
+        <>
+          <h1>No problem</h1>
+          <p className="pyy-lead">Your plan is still saved in happen, on the free plan. You can try Premium any time from your account.</p>
+        </>
+      )}
+      <div className="pyy-nav pyy-nav--center"><a className="pyy-btn" href="/app">Open happen</a></div>
+    </main></div>
   );
 }
 
@@ -760,6 +868,9 @@ export default function PlanPage() {
   const claim = useMemo(() => {
     try { return new URLSearchParams(window.location.search).get('claim') || ''; } catch { return ''; }
   }, []);
+  const trialBack = useMemo(() => {
+    try { return new URLSearchParams(window.location.search).get('trial') || ''; } catch { return ''; }
+  }, []);
   // One "opened /plan" per page load.
   const seen = useRef(false);
   useEffect(() => {
@@ -776,7 +887,8 @@ export default function PlanPage() {
             : <a href="/app">Sign in</a>}
         </span>
       </header>
-      {claim ? <ClaimPlan token={claim} user={user} /> : <PlanYourYear user={user} />}
+      {trialBack ? <TrialReturn ok={trialBack === 'success'} user={user} />
+        : claim ? <ClaimPlan token={claim} user={user} /> : <PlanYourYear user={user} />}
       <footer className="pyy-footer">
         <a href="/privacy.html#plan">Privacy</a>
         <span aria-hidden="true">·</span>

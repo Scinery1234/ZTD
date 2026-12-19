@@ -66,6 +66,7 @@ class FakeMessages:
 class FakeClient:
     def __init__(self, script):
         self.messages = FakeMessages(script)
+        self.beta = type('Beta', (), {'messages': self.messages})()  # client.beta.messages
 
 
 class GoalsBase(unittest.TestCase):
@@ -290,13 +291,22 @@ class GuideGoalToolTests(GoalsBase):
         s.client = FakeClient(script)
         return s
 
-    def test_every_coach_gets_goal_tools(self):
-        for coach_id in ('guide', 'cbt', 'action', 'recovery'):
+    def test_goal_tools_where_the_method_uses_goals(self):
+        # Coaches whose work is goals and next steps get them; Recovery and
+        # Reducing the Charge don't (their method keeps goal work out).
+        for coach_id in ('guide', 'cbt', 'action', 'exec', 'clarity'):
             s = self.svc([final_response('Hi.')])
             s.run(self.user, coach_id, 'hello', [])
             names = {t['name'] for t in s.client.messages.calls[0]['tools']}
             self.assertTrue({'set_goal', 'update_goal', 'checkin_goal',
                              'update_milestones'} <= names, coach_id)
+
+    def test_regulating_coaches_have_no_goal_tools(self):
+        for coach_id in ('recovery', 'charge'):
+            s = self.svc([final_response('Hi.')])
+            s.run(self.user, coach_id, 'hello', [])
+            names = {t['name'] for t in s.client.messages.calls[0]['tools']}
+            self.assertNotIn('set_goal', names, coach_id)
 
     def test_specialist_coaches_get_light_goal_guidance(self):
         s = self.svc([final_response('Hi.')])

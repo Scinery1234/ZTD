@@ -48,7 +48,8 @@ def _parse_ts(value):
         return None
 
 
-def thread_context_block(ChatThread, user_id, exclude_tool_id, tz_name=None, now_utc=None):
+def thread_context_block(ChatThread, user_id, exclude_tool_id, tz_name=None, now_utc=None,
+                         max_threads=MAX_THREADS, max_msgs=MAX_MSGS_PER_THREAD):
     """Digest of the user's other conversations for a tool's system prompt.
     Returns "" when there is nothing to share.
 
@@ -61,12 +62,12 @@ def thread_context_block(ChatThread, user_id, exclude_tool_id, tz_name=None, now
     """
     threads = (ChatThread.query.filter_by(user_id=user_id)
                .order_by(ChatThread.updated_at.desc())
-               .limit(MAX_THREADS + 1).all())
+               .limit(max_threads + 1).all())
     sections = []
     for t in threads:
-        if t.tool_id == exclude_tool_id or len(sections) >= MAX_THREADS:
+        if t.tool_id == exclude_tool_id or len(sections) >= max_threads:
             continue
-        msgs = t.messages_list()[-MAX_MSGS_PER_THREAD:]
+        msgs = t.messages_list()[-max_msgs:]
         lines = []
         last_said = None
         for m in msgs:

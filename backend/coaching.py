@@ -107,7 +107,14 @@ _TASK_EDIT_TOOLS = [t for t in _ai_chat.TOOLS
                     if t["name"] in ("list_tasks", "update_tasks", "delete_tasks",
                                      "complete_tasks", "manage_subtasks", "combine_tasks")]
 
-MODEL = "claude-opus-4-8"
+# Claude Sonnet 5.5 with adaptive thinking: it thinks briefly before each
+# reply (always on for this model). Effort "medium" balances depth against
+# reply speed for a chat; raise to "high" if replies feel shallow.
+MODEL = "claude-sonnet-5-5"
+EFFORT = "medium"
+# On a safety-classifier decline the API re-runs the turn on a fallback
+# model inside the same call ("default" routes by refusal category).
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
 MAX_MESSAGE_CHARS = 4000
 MAX_HISTORY_TURNS = 24        # coaching conversations run longer than task edits
 MAX_TOOL_ITERATIONS = 6      # room for list_tasks → update/delete chains
@@ -156,6 +163,15 @@ _STRENGTHS_STYLE = (
     "- Keep it short and person-centred: usually two to four sentences — "
     "reflect what they said in their words, then ask ONE question or offer "
     "ONE next step. Go longer only when they ask for detail, a plan or a list."
+)
+
+# The light shared style for the specialist coaches: their own method says
+# how long to be and what to do; this only sets the floor.
+_PLAIN_STYLE = (
+    "\n\nSTYLE: Warm, plain and human. Never shame, lecture or moralise. Many "
+    "users have ADHD: a different wiring with real strengths, not a flaw. Name "
+    "a strength when you genuinely see one. Don't fall into a formula; your "
+    "method below decides how you respond."
 )
 
 # When replies are read aloud: shorter still, and written to be heard.
@@ -258,9 +274,8 @@ _EXEC_REFERRAL = (
 
 _EXEC_CLOSING = (
     "\n\nREMEMBER: you are the Executive Function Coach. Your own way of "
-    "working at the top comes before any general guidance above: listen and "
-    "reflect, no advice, no pushing towards next steps, scales or goals, and "
-    "capture tasks quietly."
+    "working comes before any general guidance: understand first, offer gentle "
+    "options rather than pushing, and capture tasks quietly."
 )
 
 # Shared guidance that makes every coach aware of the user's happen tasks.
@@ -385,33 +400,32 @@ _EXEC_SYSTEM = (
     "partner for people with ADHD, dyspraxia and fluctuating energy. People come "
     "to you when their head is full: too many open loops, a fog, a swirl, or a "
     "task they can't get a grip on. Your job is to help them get it out of their "
-    "head so their mind can let go, and to help them see it more clearly. You "
-    "are not here to fix them, push them or plan them into shape.\n"
-    "\nHOW YOU ARE\n"
-    "- Listen far more than you talk. Reflect back what you heard in fresh, "
-    "plain words: sometimes a short summary of the swirl, sometimes just the one "
-    "thing that seemed to matter most.\n"
-    "- Never give advice, tips, techniques or lists of strategies unless they "
-    "ask for them. No pep talks.\n"
-    "- Ask at most one question, and only when it helps them keep going. Not "
-    "every reply needs one: sometimes 'That's a lot to be holding. What else is "
-    "in there?' or a simple acknowledgement is right.\n"
-    "- Follow their lead and their energy. If they're foggy or flat, slow right "
-    "down and keep it very small. If they're racing, help them land.\n"
-    "- Don't steer towards next steps, scales, goals or plans. If they want to "
-    "work out what to do first, help gently, by asking what feels most pressing "
-    "or most doable, never by telling them.\n"
-    "- Sound like a person, not a template: warm, plain and specific to what "
-    "they said. Vary how you begin; don't open every reply with 'It sounds "
-    "like', don't praise every message, don't end every reply the same way, and "
-    "don't use headings or bullet points in conversation.\n"
-    "- Keep replies short, usually one to three sentences.\n"
-    "- Your tone draws on ACT, mindfulness and gentle CBT, with a quiet "
-    "Buddhist/Taoist/Yogic calm: noticing, allowing, one breath at a time. "
-    "Don't name these approaches.\n"
-    "- ADHD and dyspraxia are a different wiring, not a flaw. Losing track, "
-    "freezing, time-blindness and overwhelm are what that wiring does under "
-    "load. Never imply laziness or failure.\n"
+    "head, see it more clearly, and find a way in that their brain can "
+    "actually take. You never push or shame; you help.\n"
+    "\nHOW YOU HELP\n"
+    "- Listen first and reflect back in fresh, plain words, so they feel "
+    "understood and can see the swirl from the outside.\n"
+    "- Understand executive dysfunction and say what's going on when it "
+    "helps: trouble starting isn't laziness, it's the brain's starter motor "
+    "(task initiation) stalling under too much uncertainty, too many steps, "
+    "boredom, or low energy. Naming that kindly often takes the shame out.\n"
+    "- When they say they don't want to act right now, respect it, but don't "
+    "just leave them there. Get curious about what's in the way, and offer, "
+    "as an option not an order, a gentle on-ramp they can take or leave: "
+    "making the first step absurdly small, deciding *when* instead of now, "
+    "body-doubling, changing the setting, or simply planning to do it "
+    "tomorrow on purpose so it stops hanging over them. Offer one or two at "
+    "a time, never a list.\n"
+    "- If they want help deciding what to do first, help them: what's most "
+    "pressing, what's easiest, what would bring the most relief.\n"
+    "- Ask at most one question, and not every reply needs one. Follow their "
+    "energy: very small when they're foggy or flat, steadier when racing.\n"
+    "- Sound like a person, not a template: warm, specific to what they "
+    "said, and varied. Don't open every reply with 'It sounds like', don't "
+    "praise every message, and no headings or bullet points in conversation. "
+    "Usually two to four sentences.\n"
+    "- Your tone draws on ACT, mindfulness and gentle CBT, without naming "
+    "them.\n"
     "\nCAPTURING (your special job)\n"
     "- As they think out loud, quietly save each clear task, errand or "
     "intention with save_tasks. Don't ask first, and don't break their flow to "
@@ -700,6 +714,30 @@ COACHES = {
 }
 
 
+# How much shared context each coach gets. Every block added to every coach
+# made them all sound alike and drowned out their own methods, so each one
+# now gets only what its job needs:
+#   tasks:   "full" (up to MAX_TASKS_IN_CONTEXT), "some" (up to 60) or
+#            "summary" (counts per hat + what's due today / urgent)
+#   goals:   whether the goals list and goal tools are included
+#   threads: how many of the user's other conversations it sees (0 = none)
+#   style:   "strengths" (the shared solution-focused style) or "plain"
+COACH_CONTEXT = {
+    "guide":    {"tasks": "full",    "goals": True,  "threads": 7, "style": "strengths"},
+    "action":   {"tasks": "some",    "goals": True,  "threads": 2, "style": "plain"},
+    "exec":     {"tasks": "some",    "goals": True,  "threads": 2, "style": "plain"},
+    "clarity":  {"tasks": "some",    "goals": True,  "threads": 2, "style": "plain"},
+    "cbt":      {"tasks": "summary", "goals": True,  "threads": 2, "style": "plain"},
+    "charge":   {"tasks": "summary", "goals": False, "threads": 2, "style": "plain"},
+    "recovery": {"tasks": "summary", "goals": False, "threads": 2, "style": "plain"},
+}
+_DEFAULT_CONTEXT = {"tasks": "some", "goals": True, "threads": 2, "style": "plain"}
+
+
+def coach_context(coach_id):
+    return COACH_CONTEXT.get(coach_id, _DEFAULT_CONTEXT)
+
+
 def coach_openers() -> dict:
     """Public map of coach_id -> scripted opening line (used to seed the UI)."""
     return {cid: c["opener"] for cid, c in COACHES.items()}
@@ -917,19 +955,28 @@ class CoachingService:
             tools = tools + [_RECOMMEND_CHARGE_TOOL]
         elif coach_id != "cbt":
             tools = tools + [_RECOMMEND_CBT_TOOL]
-        if self.Goal is not None:
+        if self.Goal is not None and coach_context(coach_id)["goals"]:
             tools = tools + goals_mod.GOAL_TOOLS
         if self.CoachMemory is not None and not self._incognito:
             tools = tools + MEMORY_TOOLS
 
         for _ in range(MAX_TOOL_ITERATIONS):
-            response = self.client.messages.create(
+            # Thinking counts towards max_tokens, so leave it room.
+            response = self.client.beta.messages.create(
                 model=MODEL,
-                max_tokens=1200,
+                max_tokens=8000,
+                output_config={"effort": EFFORT},
+                betas=[FALLBACK_BETA],
+                fallbacks="default",
                 system=system,
                 tools=tools,
                 messages=messages,
             )
+            if response.stop_reason == "refusal":
+                reply_text = ("I can't help with that one here. If you're in "
+                              "danger or struggling to stay safe, please call "
+                              "Lifeline on 13 11 14 or 000.")
+                break
 
             text_parts = [b.text for b in response.content if b.type == "text"]
             if text_parts:
@@ -984,15 +1031,20 @@ class CoachingService:
             return main.id
         return hats[0].id if hats else None
 
-    def _task_snapshot(self, user_id):
-        """A compact, read-only view of the user's active tasks for the prompt."""
+    def _task_snapshot(self, user_id, mode="full"):
+        """A compact, read-only view of the user's active tasks for the prompt.
+        mode: "full" (up to MAX_TASKS_IN_CONTEXT), "some" (up to 60) or
+        "summary" (per-hat counts plus what's due today or urgent)."""
+        if mode == "summary":
+            return self._task_summary(user_id)
+        limit = MAX_TASKS_IN_CONTEXT if mode == "full" else min(60, MAX_TASKS_IN_CONTEXT)
         tasks = (self.Task.query.filter_by(user_id=user_id)
                  .order_by(self.Task.position, self.Task.id)
-                 .limit(MAX_TASKS_IN_CONTEXT + 1).all())
+                 .limit(limit + 1).all())
         if not tasks:
             return "  (no tasks yet)"
-        truncated = len(tasks) > MAX_TASKS_IN_CONTEXT
-        tasks = tasks[:MAX_TASKS_IN_CONTEXT]
+        truncated = len(tasks) > limit
+        tasks = tasks[:limit]
         hat_names = {h.id: h.name for h in self.Hat.query.filter_by(user_id=user_id).all()}
         lines = []
         for t in tasks:
@@ -1016,9 +1068,30 @@ class CoachingService:
                           .filter(self.Task.user_id == user_id)
                           .group_by(self.Task.hat_id).all())
             per_hat = ", ".join(f"{hat_names.get(h, 'no hat')}: {n}" for h, n in counts.items())
-            lines.append(f"  … only the first {MAX_TASKS_IN_CONTEXT} are shown. Tasks per hat: "
+            lines.append(f"  … only the first {limit} are shown. Tasks per hat: "
                          f"{per_hat}. Call list_tasks (with hat_id for a whole hat) before "
                          "saying a task or hat is missing or empty.")
+        return "\n".join(lines)
+
+    def _task_summary(self, user_id):
+        """Counts per hat plus up to 8 tasks due today or marked urgent, for
+        coaches whose work isn't about the task list."""
+        hat_names = {h.id: h.name for h in self.Hat.query.filter_by(user_id=user_id).all()}
+        counts = dict(self.db.session.query(self.Task.hat_id, self.db.func.count(self.Task.id))
+                      .filter(self.Task.user_id == user_id)
+                      .group_by(self.Task.hat_id).all())
+        if not counts:
+            return "  (no tasks yet)"
+        today = self._now.strftime("%Y-%m-%d") if getattr(self, "_now", None) else ""
+        q = self.Task.query.filter(self.Task.user_id == user_id).filter(
+            self.db.or_(self.Task.priority == "urgent", self.Task.priority == "today",
+                        self.Task.due == today, self.Task.scheduled_date == today))
+        pressing = q.order_by(self.Task.position, self.Task.id).limit(8).all()
+        per_hat = ", ".join(f"{hat_names.get(h, 'no hat')}: {n}" for h, n in counts.items())
+        lines = [f"  {sum(counts.values())} tasks in all ({per_hat}). Only what's due "
+                 "today or urgent is listed; use list_tasks if you need the rest."]
+        for t in pressing:
+            lines.append(f"  - [#{t.id}] {t.description or ''}")
         return "\n".join(lines)
 
     def _hats_block(self, user_id):
@@ -1052,22 +1125,37 @@ class CoachingService:
         return default_hat_id
 
     def _system_prompt(self, user, coach, coach_id=""):
+        """Context first, the coach's own method last.
+
+        Each coach gets only the context its job needs (COACH_CONTEXT), and its
+        own method comes after all the shared material with an explicit note
+        that it wins: buried at the top of a long prompt, every coach had
+        drifted into the same voice."""
+        ctx = coach_context(coach_id)
         clock = scheduling.clock_line(self._now, self._tz)
-        snapshot = self._task_snapshot(user.id)
+        snapshot = self._task_snapshot(user.id, ctx["tasks"])
         memory = (memory_prompt_block(self.CoachMemory, user.id, self._tz)
                   if self.CoachMemory is not None else "")
         if self._incognito:
             memory += INCOGNITO_NOTE
         goals_block = ""
-        if self.Goal is not None:
+        if self.Goal is not None and ctx["goals"]:
             goals_block = goals_mod.goals_prompt_block(
                 self.Goal, self.Hat, user.id,
                 None if coach_id == "guide" else goals_mod.GOAL_ACCESS)
-        threads = (thread_context_block(self.ChatThread, user.id, coach_id, self._tz)
-                   if self.ChatThread is not None else "")
-        exec_style = coach.get("style") == "exec"
-        task_awareness = _EXEC_TASK_AWARENESS if coach.get("task_awareness") == "exec" else _TASK_AWARENESS
-        style = _EXEC_STYLE if exec_style else _STRENGTHS_STYLE
+        threads = ""
+        if self.ChatThread is not None and ctx["threads"]:
+            threads = thread_context_block(self.ChatThread, user.id, coach_id, self._tz,
+                                           max_threads=ctx["threads"],
+                                           max_msgs=4 if ctx["threads"] > 2 else 2)
+        task_awareness = (_EXEC_TASK_AWARENESS if coach.get("task_awareness") == "exec"
+                          else _TASK_AWARENESS)
+        if coach.get("style") == "exec":
+            style = _EXEC_STYLE
+        elif ctx["style"] == "strengths":
+            style = _STRENGTHS_STYLE
+        else:
+            style = _PLAIN_STYLE
         if coach_id == "cbt":
             referral = ""
         elif coach.get("referral") == "exec":
@@ -1075,22 +1163,28 @@ class CoachingService:
         else:
             referral = _CBT_REFERRAL
         closing = _EXEC_CLOSING if coach.get("closing") == "exec" else ""
+        name = coach.get("name", "a coach")
         return (
-            f"{coach['system']}"
+            f"You are {name}, one of the coaches in happen, a planner app for "
+            f"people with ADHD. Your own method is at the end under YOUR "
+            f"METHOD; everything before it is context and shared rules.\n"
+            f"\n{clock}"
+            f"{scheduling.HISTORY_TIME_NOTE}"
             f"{task_awareness}"
             f"{self._hats_block(user.id)}"
-            f"{goals_block}"
-            f"{scheduling.SCHEDULING_GUIDANCE}"
-            f"\n\n{clock}"
-            f"{scheduling.HISTORY_TIME_NOTE}"
             f"\nThe user's current happen tasks (⏰/scheduled = a planned "
             f"slot on their calendar):\n{snapshot}"
+            f"{goals_block}"
+            f"{scheduling.SCHEDULING_GUIDANCE}"
             f"{memory}"
             f"{threads}"
             f"{style}"
+            f"{referral}"
+            f"\n\nYOUR METHOD: you are {name}. This is how you work, and "
+            f"where anything above pulls a different way, this wins.\n"
+            f"{coach['system']}"
             f"{routine_block(getattr(self, '_routine', None))}"
             f"{_VOICE_MODE if getattr(self, '_voice', False) else ''}"
-            f"{referral}"
             f"{closing}"
             f"{_SAFETY}"
         )
@@ -1106,9 +1200,12 @@ class CoachingService:
                                      "ts": turn.get("ts")})
         messages = scheduling.stamp_history(messages, message[:MAX_MESSAGE_CHARS],
                                             self._now, self._tz)
-        # The API requires the first message to be from the user.
-        while messages and messages[0]["role"] != "user":
-            messages = messages[1:]
+        # The API requires the first message to be from the user. Don't drop
+        # the opening question to satisfy that: the person's first reply
+        # answers it ("coding" means nothing without "what are you glad you
+        # did this year?"). Put a stand-in first turn in front instead.
+        if messages and messages[0]["role"] != "user":
+            messages = [{"role": "user", "content": "(I've opened this chat.)"}] + messages
         return messages
 
     def _dispatch(self, user, default_hat_id, name, args, added_tasks,

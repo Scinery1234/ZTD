@@ -73,6 +73,7 @@ class FakeMessages:
 class FakeClient:
     def __init__(self, script=None):
         self.messages = FakeMessages(script)
+        self.beta = type('Beta', (), {'messages': self.messages})()  # client.beta.messages
 
 
 # ── wording ──────────────────────────────────────────────────────────────────

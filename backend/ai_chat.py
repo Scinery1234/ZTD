@@ -713,9 +713,12 @@ class TaskChatService:
                                      "ts": turn.get("ts")})
         messages = scheduling.stamp_history(messages, message[:MAX_MESSAGE_CHARS],
                                             self._now, self._tz)
-        # The API requires the first message to be from the user.
-        if messages[0]["role"] != "user":
-            messages = messages[1:]
+        # The API requires the first message to be from the user. Don't drop
+        # the opening question to satisfy that: the person's first reply
+        # answers it ("coding" means nothing without "what are you glad you
+        # did this year?"). Put a stand-in first turn in front instead.
+        if messages and messages[0]["role"] != "user":
+            messages = [{"role": "user", "content": "(I've opened this chat.)"}] + messages
         return messages
 
     def _dispatch(self, user, default_hat_id, name, args, undo_ops, actions,

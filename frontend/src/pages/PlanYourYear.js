@@ -38,7 +38,7 @@ const starterFor = (area) => STARTERS[(area || '').trim().toLowerCase()] || [];
 // heard of happen. The first one says what happen is.
 const TIPS = {
   hats: { n: 1, title: 'A planner that sorts your life into Hats. Literally.', href: '/app', img: '/plan-tips/hats.png',
-    text: 'happen is a productivity app for ADHD brains. The areas you just picked would each become a hat. Put one on and you only see that part of your life: its tasks and goals. The rest waits quietly until you need it.' },
+    text: 'happen is a productivity app that works with how your mind works best. The areas you just picked would each become a hat. Put one on and you see just that part of your life, its tasks and goals, so you can give it your full attention. The rest waits quietly until you need it.' },
   clarity: { n: 2, title: 'AI coaches, built in', href: '/app?coach=clarity', img: '/plan-tips/coach-clarity.png',
     text: 'happen comes with AI coaches for different jobs. Not sure what you want? The Clarity Compass coach asks one question at a time until it’s clear.' },
   lt: { n: 3, title: 'Loose Threads: a place to park distractions', href: '/app', img: '/plan-tips/loose-threads.png',

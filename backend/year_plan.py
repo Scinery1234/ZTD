@@ -57,7 +57,9 @@ def default_first_step_date(today: date | None = None) -> str:
 
 # ── AI drafts ────────────────────────────────────────────────────────────────
 _STYLE = (
-    "You help people with ADHD set goals they'll actually keep. Write in "
+    "You help people set goals they'll actually keep, building on what "
+    "they're already good at and what gives them energy. Never mention "
+    "diagnoses or labels. Write in "
     "plain, warm, everyday words, using their own words where you can. Be "
     "specific to what they wrote, never generic advice. Phrase things as "
     "something to DO, not something to avoid."

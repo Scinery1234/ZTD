@@ -33,6 +33,10 @@ def syd_8am(day):
 
 
 class NextEmailTests(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.object(te, 'PAUSES', [])   # schedule tests ignore one-off pauses
+        p.start(); self.addCleanup(p.stop)
+
     def nxt(self, step, now, last_sent=None, tier='premium', until=PASS_END, off=False, started=START):
         return te.next_email(started_at=started, step=step, last_sent=last_sent, off=off,
                              tier=tier, premium_until=until, now_utc=now, tz='Australia/Sydney')
@@ -62,6 +66,21 @@ class NextEmailTests(unittest.TestCase):
                 days[n] = day
                 sent, last = n, f'2026-12-{day}'
         self.assertEqual(days, {2: 13, 3: 14, 4: 15, 5: 16, 6: 17, 7: 18, 8: 19, 9: 20, 10: 22, 11: 23})
+
+    def test_one_off_pause_shifts_tips_but_not_pass_emails(self):
+        te.PAUSES.append({'date': '2026-12-20', 'started_before': datetime(2026, 12, 19, 8, 0)})
+        # Started Dec 16: Dec 20's tip is held, then it goes on Dec 21.
+        kiara = datetime(2026, 12, 16, 5, 24)
+        until = kiara + timedelta(days=10)
+        self.assertIsNone(self.nxt(4, syd_8am(20), last_sent='2026-12-19', started=kiara, until=until))
+        self.assertEqual(self.nxt(4, syd_8am(21), last_sent='2026-12-20', started=kiara, until=until), 5)
+        # Someone who started after the cutoff isn't paused.
+        later = datetime(2026, 12, 19, 9, 0)
+        self.assertEqual(self.nxt(1, syd_8am(20), last_sent='2026-12-19', started=later,
+                                  until=later + timedelta(days=10)), 2)
+        # A "last day" email that falls on the pause date still goes.
+        self.assertEqual(self.nxt(8, syd_8am(20), last_sent='2026-12-19',
+                                  until=datetime(2026, 12, 20, 12, 0)), te.LAST_DAY)
 
     def test_last_day_email_skips_tips_on_a_short_pass(self):
         until = START + timedelta(days=3)          # ends 8pm Dec 15

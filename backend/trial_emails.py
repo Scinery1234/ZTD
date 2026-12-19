@@ -33,6 +33,14 @@ SEND_HOUR = 8
 LAST_TIP = 9
 LAST_DAY = 10
 ENDED = 11
+# One-off pauses: on these local dates nobody whose series began before the
+# cutoff gets a tip (they got a one-off email instead), so their remaining
+# tips shift back a day. Welcome, "last day" and "you're on Free" emails are
+# tied to the pass dates and are never paused.
+PAUSES = [
+    # Plan your 2027 email, sent by hand at 8am Sydney on 20 Dec 2026.
+    {'date': '2026-12-20', 'started_before': datetime(2026, 12, 19, 8, 0)},
+]
 STOP = 'stop'                # the series is over without another email
 
 _PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'trial_emails.json')
@@ -91,6 +99,8 @@ def next_email(*, started_at, step, last_sent, off, tier, premium_until, now_utc
         return None          # "last day" sent; wait for the pass to end
     if today >= last_day:
         return LAST_DAY
+    if any(p['date'] == today.isoformat() and started_at < p['started_before'] for p in PAUSES):
+        return None          # a one-off email went out instead today
     day = (today - _local(started_at, tz).date()).days + 1
     n = step + 1
     if n <= LAST_TIP and day >= n:

@@ -17,7 +17,7 @@ from datetime import date, timedelta
 MODEL = "claude-sonnet-5-5"
 EFFORT = "low"                      # short, structured drafts: fast matters
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
-MAX_FOCUSES = 3
+MAX_FOCUSES = 6
 
 OBSTACLES = {
     "start": ("I can't get started",

@@ -14,7 +14,7 @@ import './PlanYourYear.css';
 
 const DRAFT_KEY = 'mh_plan_draft_v1';
 const LT_KEY = 'mh_loose_threads';
-const MAX_FOCUSES = 3;
+const MAX_FOCUSES = 6;
 const DEFAULT_AREAS = ['Career', 'Health', 'Relationships', 'Family', 'Friends', 'Finances',
   'Home', 'Personal growth', 'Fun & recreation', 'Study'];
 
@@ -590,12 +590,12 @@ export function PlanYourYear({ user }) {
       </>
     );
   } else if (step === 'first') {
-    const canAddMore = focuses.length + 1 < MAX_FOCUSES && areas.length > focuses.length + 1;
-    // Only one goal so far: offer one more area before they finish.
-    const offerArea = focuses.length === 0;
-    const picked = areas.filter((a) => a.toLowerCase() !== (f.area || '').toLowerCase());
+    // Up to MAX_FOCUSES goals: after each one, offer another area.
+    const used = [...focuses.map((x) => x.area), f.area].map((a) => (a || '').toLowerCase());
+    const offerArea = focuses.length + 1 < MAX_FOCUSES;
+    const picked = areas.filter((a) => !used.includes(a.toLowerCase()));
     const otherAreas = (picked.length ? picked
-      : DEFAULT_AREAS.filter((a) => a.toLowerCase() !== (f.area || '').toLowerCase()).slice(0, 6));
+      : DEFAULT_AREAS.filter((a) => !used.includes(a.toLowerCase())).slice(0, 6));
     body = (
       <>
         <h1>What’s your very first step?</h1>
@@ -616,8 +616,8 @@ export function PlanYourYear({ user }) {
         {err && <p className="pyy-error">{err}</p>}
         {offerArea && (
           <section className="pyy-another">
-            <h2>One more area?</h2>
-            <p className="pyy-muted">You’ve set a goal for {f.area || 'one part of your life'}. Want one for another part of your life too? It takes a few minutes.</p>
+            <h2>Another area?</h2>
+            <p className="pyy-muted">Set a goal for another part of your life, up to {MAX_FOCUSES} in all.</p>
             <div className="pyy-chips pyy-chips--small">
               {otherAreas.map((a) => (
                 <Chip key={a} onClick={() => startAnother(a)} disabled={!f.first_step.text.trim() || !!busy}>+ {a}</Chip>
@@ -629,10 +629,6 @@ export function PlanYourYear({ user }) {
         <div className="pyy-nav">
           <button type="button" className="pyy-btn pyy-btn--quiet" onClick={() => go('hard')}>← Back</button>
           <span className="pyy-nav__right">
-            {canAddMore && !offerArea && (
-              <button type="button" className="pyy-btn pyy-btn--quiet" onClick={() => startAnother()}
-                disabled={!f.first_step.text.trim() || !!busy}>+ Another focus</button>
-            )}
             <button type="button" className="pyy-btn" onClick={finish} disabled={!f.first_step.text.trim() || !!busy}>
               {busy === 'save' ? 'Setting it up…' : (user ? 'Finish and set it up' : 'Finish')}
             </button>

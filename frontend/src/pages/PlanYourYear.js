@@ -34,30 +34,37 @@ const STARTERS = {
 };
 const starterFor = (area) => STARTERS[(area || '').trim().toLowerCase()] || [];
 
-// One happen feature per step: what it is, what it does, and a picture of it.
+// "Meet happen": one feature per step, written for someone who has never
+// heard of happen. The first one says what happen is.
 const TIPS = {
-  hats: { title: 'Hats', href: '/app', img: '/plan-tips/hats.png',
-    text: 'Each area of life gets its own hat. Tap one to see only that part of your life, so the rest isn’t shouting at you.' },
-  clarity: { title: 'Clarity Compass', href: '/app?coach=clarity', img: '/plan-tips/coach-clarity.png',
-    text: 'An AI coach that asks one question at a time until you know what you actually want.' },
-  lt: { title: 'Loose Threads', href: '/app', img: '/plan-tips/loose-threads.png',
-    text: 'A notepad beside your tasks. When a distraction or new idea pops up, jot it there and get back to what you were doing. Sort them later.' },
-  daily: { title: 'Repeating tasks', href: '/app', img: '/plan-tips/daily.png',
-    text: 'Your habit shows up on your list on the days it’s due. Type ~daily or ~weekly after any task to make it repeat.' },
-  action: { title: '⚡ Stuck', href: '/app?coach=action', img: '/plan-tips/stuck.png',
-    text: 'Every task has a ⚡ Stuck button. Tap it and the Action Coach shrinks the task until it’s easy to start.' },
-  exec: { title: 'Executive Function Coach', href: '/app?coach=exec', img: '/plan-tips/coach-exec.png',
-    text: 'An AI coach for when things keep slipping. It helps you set up reminders and cues that work with your brain.' },
-  cbt: { title: 'CBT Coach', href: '/app?coach=cbt', img: '/plan-tips/coach-cbt.png',
-    text: 'An AI coach for when “I always fail at this” shows up. It helps you look at the thought more kindly.' },
-  recovery: { title: 'Recovery Coach', href: '/app?coach=recovery', img: '/plan-tips/coach-recovery.png',
-    text: 'An AI coach for empty-tank days. It helps you rest without guilt and pick back up gently.' },
-  charge: { title: 'Reducing the Charge', href: '/app?coach=charge', img: '/plan-tips/coach-charge.png',
-    text: 'An AI coach for dread. It helps the feeling settle before you try to act.' },
-  plan: { title: 'Plan my day', href: '/app', img: '/plan-tips/plan-my-day.png',
-    text: 'One button each morning. Your coach looks at your list and helps you fit today’s steps into a realistic day.' },
-  coach: { title: 'Your coach', href: '/app?coach=guide', img: '/plan-tips/coach-guide.png',
-    text: 'Your coach can see your goals. Ask “how am I going?” or ask it to break a goal into steps.' },
+  hats: { n: 1, title: 'A planner that sorts your life into Hats. Literally.', href: '/app', img: '/plan-tips/hats.png',
+    text: 'happen is a productivity app for ADHD brains. The areas you just picked would each become a hat. Put one on and you only see that part of your life: its tasks and goals. The rest waits quietly until you need it.' },
+  clarity: { n: 2, title: 'AI coaches, built in', href: '/app?coach=clarity', img: '/plan-tips/coach-clarity.png',
+    text: 'happen comes with AI coaches for different jobs. Not sure what you want? The Clarity Compass coach asks one question at a time until it’s clear.' },
+  lt: { n: 3, title: 'Loose Threads: a place to park distractions', href: '/app', img: '/plan-tips/loose-threads.png',
+    text: 'Other ideas will pop up while you work on your focus. In happen, jot them in Loose Threads, a notepad beside your list, and get back to what you were doing. Sort them later.' },
+  daily: { n: 4, title: 'Habits that show up when they’re due', href: '/app', img: '/plan-tips/daily.png',
+    text: 'In happen, a habit is a repeating task. It appears on your list on the days it’s due, so you don’t have to remember it. Add ~daily or ~weekly to any task to make it repeat.' },
+  action: { n: 5, title: '⚡ Stuck: a button for can’t-start days', href: '/app?coach=action', img: '/plan-tips/stuck.png',
+    text: 'Every task in happen has a ⚡ Stuck button. Tap it and a coach shrinks the task until it’s easy to start.' },
+  exec: { n: 5, title: 'A coach for when things keep slipping', href: '/app?coach=exec', img: '/plan-tips/coach-exec.png',
+    text: 'happen’s Executive Function Coach helps you set up reminders and cues that work with your brain, not against it.' },
+  cbt: { n: 5, title: 'A coach for the harsh inner voice', href: '/app?coach=cbt', img: '/plan-tips/coach-cbt.png',
+    text: 'When “I always fail at this” shows up, happen’s CBT Coach helps you look at the thought more kindly.' },
+  recovery: { n: 5, title: 'A coach for empty-tank days', href: '/app?coach=recovery', img: '/plan-tips/coach-recovery.png',
+    text: 'happen’s Recovery Coach helps you rest without guilt and pick back up gently.' },
+  charge: { n: 5, title: 'A coach for dread', href: '/app?coach=charge', img: '/plan-tips/coach-charge.png',
+    text: 'happen’s Reducing the Charge coach helps the dread settle before you try to act.' },
+  plan: { n: 6, title: 'Plan my day: one button each morning', href: '/app', img: '/plan-tips/plan-my-day.png',
+    text: 'Each morning in happen, tap Plan my day. Your coach looks at your list and helps you fit today’s steps into a realistic day.' },
+  coach: { title: 'Your coach keeps an eye on your goal', href: '/app?coach=guide', img: '/plan-tips/coach-guide.png',
+    text: 'Your coach in happen can see your goals. Ask “how am I going?” or ask it to break a goal into steps.' },
+};
+const TIP_COUNT = 6;
+const TIP_NAMES = {
+  hats: 'Hats', clarity: 'Clarity Compass', lt: 'Loose Threads', daily: 'Repeating tasks', action: '⚡ Stuck',
+  exec: 'Executive Function Coach', cbt: 'CBT Coach', recovery: 'Recovery Coach', charge: 'Reducing the Charge',
+  plan: 'Plan my day', coach: 'Your coach',
 };
 const OBSTACLE_TIP = {
   start: 'action', dread: 'charge', energy: 'recovery', hardonme: 'cbt',
@@ -125,10 +132,10 @@ function Tip({ id, saved, onToggle, children }) {
   const on = saved.includes(id);
   return (
     <aside className="pyy-tip">
-      <p className="pyy-tip__kicker">happen can help with this</p>
+      <p className="pyy-tip__kicker">Meet happen{tip.n ? ` · ${tip.n} of ${TIP_COUNT}` : ''}</p>
       <h2 className="pyy-tip__title">{tip.title}</h2>
       <p className="pyy-tip__text">{tip.text}</p>
-      <img className="pyy-tip__img" src={tip.img} alt={`${tip.title} in happen`} loading="lazy" />
+      <img className="pyy-tip__img" src={tip.img} alt={`Screenshot of ${TIP_NAMES[id]} in happen`} loading="lazy" />
       {children}
       <button type="button" className={`pyy-tip__save${on ? ' pyy-tip__save--on' : ''}`}
         onClick={() => onToggle(id)} aria-pressed={on}>
@@ -432,8 +439,8 @@ export function PlanYourYear({ user }) {
           <input className="pyy-input" value={customArea} maxLength={40} onChange={(e) => setCustomArea(e.target.value)} placeholder="Add your own" />
           <button type="submit" className="pyy-btn pyy-btn--quiet" disabled={!customArea.trim()}>Add</button>
         </form>
-        <Tip id="hats" saved={tried} onToggle={toggleTip} />
         {nav(() => go('intro'), () => { if (!f.area) setField('area', areas[0]); go('aspiration'); }, 'Next', areas.length === 0)}
+        <Tip id="hats" saved={tried} onToggle={toggleTip} />
       </>
     );
   } else if (step === 'aspiration') {
@@ -460,9 +467,9 @@ export function PlanYourYear({ user }) {
               onChange={(e) => setField('why', e.target.value)} placeholder="One line is plenty" />
           </>
         )}
-        <Tip id="clarity" saved={tried} onToggle={toggleTip} />
         {nav(() => go(focuses.length ? 'first' : 'areas'),
           () => { go('focus'); if (ideas === null) fetchIdeas(); }, 'Next', !f.area || !f.aspiration.trim())}
+        <Tip id="clarity" saved={tried} onToggle={toggleTip} />
       </>
     );
   } else if (step === 'focus') {
@@ -518,8 +525,8 @@ export function PlanYourYear({ user }) {
           <button type="button" className="pyy-link" onClick={fetchIdeas}>↻ Different ideas</button>
         )}
         {err && <p className="pyy-error">{err}</p>}
-        <Tip id="lt" saved={tried} onToggle={toggleTip} />
         {nav(() => go('aspiration'), leaveFocus, 'Next', !f.focus.trim())}
+        <Tip id="lt" saved={tried} onToggle={toggleTip} />
       </>
     );
   } else if (step === 'habit') {
@@ -554,8 +561,8 @@ export function PlanYourYear({ user }) {
           </div>
         )}
         {err && <p className="pyy-error">{err}</p>}
-        <Tip id="daily" saved={tried} onToggle={toggleTip} />
         {nav(() => go('focus'), nextFromHabit, 'Next', !f.habit.trim())}
+        <Tip id="daily" saved={tried} onToggle={toggleTip} />
       </>
     );
   } else if (step === 'hard') {
@@ -573,8 +580,8 @@ export function PlanYourYear({ user }) {
           onChange={(e) => setF((cur) => ({ ...cur, if_then: e.target.value, ifThenEdited: true }))}
           placeholder="If …, then I’ll …" />
         <p className="pyy-muted pyy-small">Missing a day isn’t failing. Just start again with the small version.</p>
-        {tipId && <Tip id={tipId} saved={tried} onToggle={toggleTip} />}
         {nav(() => go('habit'), () => go('first'), 'Next', !f.if_then.trim())}
+        {tipId && <Tip id={tipId} saved={tried} onToggle={toggleTip} />}
       </>
     );
   } else if (step === 'first') {
@@ -592,12 +599,10 @@ export function PlanYourYear({ user }) {
           <input type="time" className="pyy-input" value={f.first_step.time} aria-label="Time (optional)"
             onChange={(e) => setField('first_step', { ...f.first_step, time: e.target.value })} />
         </div>
-        <Tip id="plan" saved={tried} onToggle={toggleTip}>
-          <label className="pyy-check pyy-check--inline">
-            <input type="checkbox" checked={morning} onChange={(e) => setMorning(e.target.checked)} />
-            Remind me each morning
-          </label>
-        </Tip>
+        <label className="pyy-check pyy-check--inline">
+          <input type="checkbox" checked={morning} onChange={(e) => setMorning(e.target.checked)} />
+          Remind me each morning
+        </label>
         {err && <p className="pyy-error">{err}</p>}
         <div className="pyy-nav">
           <button type="button" className="pyy-btn pyy-btn--quiet" onClick={() => go('hard')}>← Back</button>
@@ -611,6 +616,7 @@ export function PlanYourYear({ user }) {
             </button>
           </span>
         </div>
+        <Tip id="plan" saved={tried} onToggle={toggleTip} />
       </>
     );
   } else if (step === 'email' && result) {
@@ -669,7 +675,7 @@ export function PlanYourYear({ user }) {
             <h2>Things to try</h2>
             <ul>
               {tried.map((id) => TIPS[id] && (
-                <li key={id}><a href={TIPS[id].href}>{TIPS[id].title}</a> <span>{TIPS[id].text}</span></li>
+                <li key={id}><a href={TIPS[id].href}>{TIP_NAMES[id]}</a> <span>{TIPS[id].text}</span></li>
               ))}
             </ul>
           </section>

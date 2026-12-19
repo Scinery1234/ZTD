@@ -30,6 +30,7 @@ import AppFooter from './components/AppFooter';
 import Onboarding from './components/Onboarding';
 import AccountPage from './pages/AccountPage';
 import CoachApp from './pages/CoachApp';
+import PlanPage from './pages/PlanYourYear';
 import { startRoutine } from './routines';
 import {
   DndContext,
@@ -392,6 +393,19 @@ function TaskApp() {
     const qs = params.toString();
     window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
     const timer = setTimeout(() => startRoutine(kind), 700);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Links like /app?coach=clarity (e.g. from "Plan your year") open that coach.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const coach = params.get('coach');
+    if (!coach || !/^[a-z]{2,20}$/.test(coach)) return undefined;
+    params.delete('coach');
+    const qs = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+    const timer = setTimeout(() => window.dispatchEvent(
+      new CustomEvent('mh-open-ai-hub', { detail: { coach } })), 700);
     return () => clearTimeout(timer);
   }, []);
 
@@ -1143,11 +1157,15 @@ function App() {
   // /coach serves the AI Coaching Hub as a standalone app with its own
   // sign-in (same accounts). Pathname is fixed for the page's lifetime,
   // so branching here (outside any hooks) is safe.
-  const isCoach = typeof window !== 'undefined' &&
-    window.location.pathname.replace(/\/+$/, '') === '/coach';
+  const path = typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') : '';
+  // /plan is "Plan your year": a guided goal-setting activity with its own
+  // sign-in, for new and existing users.
+  let page = <AppRoot />;
+  if (path === '/coach') page = <CoachApp />;
+  else if (path === '/plan') page = <PlanPage />;
   return (
     <AuthProvider>
-      {isCoach ? <CoachApp /> : <AppRoot />}
+      {page}
     </AuthProvider>
   );
 }

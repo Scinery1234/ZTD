@@ -333,6 +333,12 @@ export const api = {
       }),
     }),
 
+  // Plan your year (/plan)
+  getPlan: () => apiFetch('/plan'),
+  planFocusIdeas: (body) => apiFetch('/plan/focus-ideas', { method: 'POST', timeoutMs: AI_TIMEOUT_MS, body: JSON.stringify(body) }),
+  planHabitHelp: (body) => apiFetch('/plan/habit-help', { method: 'POST', timeoutMs: AI_TIMEOUT_MS, body: JSON.stringify(body) }),
+  savePlan: (body) => apiFetch('/plan', { method: 'POST', body: JSON.stringify({ ...body, timezone: userTimezone() }) }),
+
   // Daily routine reminder emails (morning plan / evening wind-down)
   getRoutine: () => apiFetch('/routine'),
   saveRoutine: (fields) => apiFetch('/routine', {

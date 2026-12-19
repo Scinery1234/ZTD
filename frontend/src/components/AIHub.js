@@ -376,6 +376,10 @@ function ModuleStrip({ onSelect }) {
     <div className="aih-modules">
       <span className="aih-modules__label">Spaces</span>
       <div className="aih-modules__row">
+        <a className="aih-module-chip aih-module-chip--plan" href="/plan" title="A short guided activity to set goals for the year">
+          <span className="aih-module-chip__icon">🎯</span>
+          Plan your year
+        </a>
         {TOOLS.map((t) => (
           <button
             key={t.id}
@@ -1159,6 +1163,11 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
       // { coach, send, routine } opens that coach instead and sends at once
       // (the daily routines: Plan my day, Evening reflection, I'm stuck).
       const d = e && e.detail;
+      if (d && d.coach && !(typeof d.draft === 'string' && d.draft.trim())) {
+        // Just open that coach (e.g. a link from "Plan your year").
+        const target = d.coach !== 'guide' ? TOOLS.find((t) => t.id === d.coach) : null;
+        setActive(target || null);
+      }
       if (d && typeof d.draft === 'string' && d.draft.trim()) {
         const target = d.coach && d.coach !== 'guide' ? TOOLS.find((t) => t.id === d.coach) : null;
         setActive(target || null);

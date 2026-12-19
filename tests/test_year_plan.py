@@ -48,10 +48,10 @@ class HelperTests(unittest.TestCase):
         p = year_plan.clean_plan({'areas': ['Health', 'health', 'Home'], 'focuses': [
             {'area': 'Health', 'focus': 'Walk 3 times a week', 'kind': 'intention',
              'milestones': ['x'], 'first_step': {'date': '2027-01-04', 'time': 'bad'}},
-            {'area': '', 'focus': 'no area'}] + [{'area': 'Rest', 'focus': f'f{i}'} for i in range(5)]})
+            {'area': '', 'focus': 'no area'}] + [{'area': 'Rest', 'focus': f'f{i}'} for i in range(8)]})
         self.assertEqual(p['areas'][:2], ['Health', 'Home'])
         self.assertIn('Rest', p['areas'])
-        self.assertEqual(len(p['focuses']), 3)
+        self.assertEqual(len(p['focuses']), 6)
         self.assertEqual(p['focuses'][0]['milestones'], [])      # intentions have none
         self.assertEqual(p['focuses'][0]['first_step']['time'], '')
 

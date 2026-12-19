@@ -390,9 +390,9 @@ export function PlanYourYear({ user }) {
         <h1>Plan your {year}</h1>
         <p className="pyy-lead">A short goal-setting activity, about 6 minutes. You’ll pick what matters, choose one focus,
           make it small enough to keep, and plan for the hard days. No account needed.</p>
-        <label className="pyy-label pyy-label--center" htmlFor="pyy-name">First, what’s your first name?</label>
+        <label className="pyy-label pyy-label--center" htmlFor="pyy-name">What should I call you?</label>
         <input id="pyy-name" className="pyy-input pyy-input--name" maxLength={40} value={name} autoComplete="given-name"
-          onChange={(e) => setName(e.target.value)} placeholder="Your first name" />
+          onChange={(e) => setName(e.target.value)} placeholder="Your name" />
         {meta.saved && (
           <>
             <p className="pyy-muted">You made a plan on {new Date(meta.saved_at).toLocaleDateString()}.</p>

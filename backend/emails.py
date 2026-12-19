@@ -226,3 +226,58 @@ def routine_html(kind: str, name: str, open_url: str, unsubscribe_url: str,
       </p>
     """
     return _BASE.format(year=_year(), subject=routine_subject(kind), body=body, frontend_url=frontend_url)
+
+
+# ── "Plan your year" (/plan) ──────────────────────────────────────────────────
+
+def plan_email_html(name: str, plan: dict, year: int, claim_url: str, frontend_url: str) -> str:
+    """The person's plan, as they wrote it. Everything they typed is escaped."""
+    from html import escape as esc
+    first = esc((name or "").split(" ")[0]) if name else ""
+    rows = []
+    for f in plan.get("focuses") or []:
+        def line(label, value):
+            if not value:
+                return ""
+            return (f'<tr><td style="padding:3px 12px 3px 0;vertical-align:top;font-size:13px;'
+                    f'font-weight:700;color:rgba(255,255,255,0.5);white-space:nowrap;">{label}</td>'
+                    f'<td style="padding:3px 0;font-size:14px;color:rgba(255,255,255,0.85);line-height:1.5;">{value}</td></tr>')
+        step = f.get("first_step") or {}
+        when = " · ".join(x for x in (step.get("date"), step.get("time")) if x)
+        habit = esc(f.get("habit") or "")
+        if habit and f.get("small"):
+            habit += f' <span style="color:rgba(255,255,255,0.5);">(bad day: {esc(f["small"])})</span>'
+        rows.append(
+            f'<div style="margin:0 0 18px;padding:16px 18px;border-radius:12px;background:rgba(255,255,255,0.04);'
+            f'border:1px solid rgba(249,115,22,0.25);">'
+            f'<div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#fb923c;">{esc(f.get("area") or "")}</div>'
+            + (f'<div style="font-size:17px;font-style:italic;color:#ffffff;margin:6px 0 2px;">“{esc(f["aspiration"])}”</div>' if f.get("aspiration") else "")
+            + (f'<div style="font-size:13px;color:rgba(255,255,255,0.5);margin:0 0 10px;">Why: {esc(f["why"])}</div>' if f.get("why") else "")
+            + '<table cellpadding="0" cellspacing="0" border="0">'
+            + line("Direction" if f.get("kind") == "intention" else "Goal", esc(f.get("focus") or ""))
+            + line("Milestones", " → ".join(esc(m) for m in f.get("milestones") or []))
+            + line(f"Habit ({esc(f.get('frequency') or 'daily')})", habit)
+            + line("Hard days", esc(f.get("if_then") or ""))
+            + line("First step", esc(step.get("text") or "") + (f' · {esc(when)}' if when else ""))
+            + "</table></div>"
+        )
+    hello = f"Here’s your plan, {first}." if first else "Here’s your plan."
+    body = f"""
+      <h1 style="margin:0 0 10px;font-size:26px;font-weight:800;color:#ffffff;letter-spacing:-0.5px;">
+        Your {year} plan 🎯
+      </h1>
+      <p style="margin:0 0 22px;font-size:15px;color:rgba(255,255,255,0.6);line-height:1.65;">
+        {hello} Keep it somewhere you’ll see it. Missing a day isn’t failing: just start again with the small version.
+      </p>
+      {''.join(rows)}
+      <p style="margin:6px 0 0;font-size:15px;color:rgba(255,255,255,0.6);line-height:1.65;">
+        Want help keeping it going? happen can set this up for you: your goal, your habit, your first step on the
+        calendar, and a gentle weekly check-in. It’s free to start.
+      </p>
+      {_btn(claim_url, "Set it up in happen →")}
+      <p style="margin:0;font-size:12px;color:rgba(255,255,255,0.3);text-align:center;line-height:1.6;">
+        You got this email because you asked for your plan at madehappen.com/plan.
+        We won’t email you again unless you create an account.
+      </p>
+    """
+    return _BASE.format(year=_year(), subject=f"Your {year} plan", body=body, frontend_url=frontend_url)

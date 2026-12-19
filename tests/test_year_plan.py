@@ -169,5 +169,114 @@ class PlanRouteTests(unittest.TestCase):
         self.assertEqual(YearPlan.query.count(), 0)
 
 
+class PlanStatsTests(PlanRouteTests):
+    """Counts for the admin funnel: no content, works signed out."""
+    def test_events_counted_and_shown_in_admin(self):
+        from backend.app import PlanStat
+        anon = app.test_client()
+        self.assertEqual(anon.post('/api/plan/event', json={'event': 'view'}).status_code, 200)
+        for e in ('start', 'step:areas', 'step:areas', 'finish'):
+            self.client.post('/api/plan/event', headers=self.auth, json={'event': e})
+        self.assertEqual(self.client.post('/api/plan/event', headers=self.auth,
+                                          json={'event': 'my secret goal'}).status_code, 400)
+        self.assertEqual(PlanStat.query.filter_by(event='view', user_id=0).first().count, 1)
+        with mock.patch.dict(os.environ, {'ADMIN_SECRET_KEY': 'k'}):
+            d = self.client.get('/api/admin/usage', headers={'X-Admin-Key': 'k'}).get_json()
+        steps = {f['event']: f for f in d['plan']['funnel']}
+        self.assertEqual(steps['view']['total'], 1)
+        self.assertEqual(steps['step:areas']['total'], 2)
+        self.assertEqual(steps['step:areas']['people'], 1)     # same person twice
+        self.assertEqual(d['plan']['started'], 1)
+        self.assertEqual(steps['finish']['people'], 1)
+
+    def test_deleting_account_removes_their_counts(self):
+        from backend.app import PlanStat
+        self.client.post('/api/plan/event', headers=self.auth, json={'event': 'start'})
+        self.client.delete('/api/auth/me', headers=self.auth, json={'password': 'password123'})
+        self.assertEqual(PlanStat.query.filter(PlanStat.user_id != 0).count(), 0)
+
+    # Don't re-run the parent's tests here.
+    test_get_gives_defaults_and_obstacles = None
+    test_save_builds_everything = None
+    test_existing_hat_reused_not_duplicated = None
+    test_full_hat_keeps_tasks_and_says_why = None
+    test_needs_a_focus = None
+    test_ai_routes_without_a_key_degrade_gracefully = None
+    test_account_deletion_removes_plan = None
+
+
+class NoAccountTests(PlanRouteTests):
+    """Doing the activity without an account, getting it by email, and
+    setting it up in happen later from the email's link."""
+    test_get_gives_defaults_and_obstacles = None
+    test_save_builds_everything = None
+    test_existing_hat_reused_not_duplicated = None
+    test_full_hat_keeps_tasks_and_says_why = None
+    test_needs_a_focus = None
+    test_ai_routes_without_a_key_degrade_gracefully = None
+    test_account_deletion_removes_plan = None
+
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+        self.p = mock.patch.object(appmod, '_send_email_result',
+                                   side_effect=lambda to, subj, html: (self.sent.append((to, subj, html)) or (True, None)))
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+        super().tearDown()
+
+    def test_signed_out_get_and_ai_work(self):
+        anon = app.test_client()
+        d = anon.get('/api/plan').get_json()
+        self.assertFalse(d['signed_in'])
+        self.assertEqual(d['hats'], [])
+        fake = FakeClient({'ideas': [{'focus': 'Walk', 'kind': 'intention', 'milestones': []}]})
+        with mock.patch.object(appmod, '_plan_ai_client', return_value=fake):
+            r = anon.post('/api/plan/focus-ideas', json={'area': 'Health', 'aspiration': 'strong'})
+        self.assertEqual(r.get_json()['ideas'][0]['focus'], 'Walk')
+
+    def test_signed_in_get_has_first_name(self):
+        self.assertEqual(self.client.get('/api/plan', headers=self.auth).get_json()['first_name'], 'P')
+
+    def test_email_then_claim_after_signup(self):
+        from backend.app import PendingPlan
+        anon = app.test_client()
+        body = {**self.plan(), 'name': 'Sam Lee', 'email': 'Sam@Example.com'}
+        body['focuses'][0]['focus'] = 'Walk <b>3</b> times'
+        r = anon.post('/api/plan/email', json=body)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        token = r.get_json()['claim_token']
+        to, subject, html = self.sent[-1]
+        self.assertEqual(to, 'sam@example.com')
+        self.assertIn('plan', subject.lower())
+        self.assertIn('Here’s your plan, Sam.', html)
+        self.assertIn('Walk &lt;b&gt;3&lt;/b&gt; times', html)      # what they typed is escaped
+        self.assertIn(f'/plan?claim={token}', html)
+        self.assertEqual(PendingPlan.query.count(), 1)
+        # Later: they sign up and open the link.
+        res = app.test_client().post('/api/auth/register', json={
+            'name': 'Sam', 'email': 'sam@example.com', 'password': 'password123'})
+        auth = {'Authorization': f"Bearer {res.get_json()['access_token']}"}
+        c = self.client.post('/api/plan/claim', headers=auth, json={'token': token}).get_json()
+        self.assertEqual(c['created']['goals'], ['Walk <b>3</b> times'])
+        sam = User.query.filter_by(email='sam@example.com').first()
+        self.assertEqual(Goal.query.filter_by(user_id=sam.id).count(), 1)
+        again = self.client.post('/api/plan/claim', headers=auth, json={'token': token})
+        self.assertEqual(again.status_code, 409)                      # only once
+
+    def test_bad_email_and_limits(self):
+        anon = app.test_client()
+        self.assertEqual(anon.post('/api/plan/email', json={**self.plan(), 'email': 'nope'}).status_code, 400)
+        for _ in range(3):
+            self.assertEqual(anon.post('/api/plan/email', json={**self.plan(), 'email': 'a@b.co'}).status_code, 200)
+        self.assertEqual(anon.post('/api/plan/email', json={**self.plan(), 'email': 'a@b.co'}).status_code, 429)
+
+    def test_unknown_claim_token(self):
+        self.assertEqual(self.client.post('/api/plan/claim', headers=self.auth,
+                                          json={'token': 'nope'}).status_code, 404)
+
+
 if __name__ == '__main__':
     unittest.main()

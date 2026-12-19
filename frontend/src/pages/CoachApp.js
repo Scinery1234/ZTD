@@ -15,10 +15,10 @@ import './CoachApp.css';
  */
 
 // Also used by /plan, with its own heading and starting on sign-up.
-export function CoachAuth({ logo = '🧭', title = 'AI Coach', tagline = 'Coaching, resilience & focus — by happen', startMode = 'login' } = {}) {
+export function CoachAuth({ logo = '🧭', title = 'AI Coach', tagline = 'Coaching, resilience & focus — by happen', startMode = 'login', initialName = '', initialEmail = '', embedded = false } = {}) {
   const { login, register } = useAuth();
   const [mode, setMode] = useState(startMode); // 'login' | 'register' | 'forgot'
-  const [form, setForm] = useState({ name: '', email: '', password: '' });
+  const [form, setForm] = useState({ name: initialName, email: initialEmail, password: '' });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -49,7 +49,7 @@ export function CoachAuth({ logo = '🧭', title = 'AI Coach', tagline = 'Coachi
   const switchMode = (m) => { setMode(m); setError(''); setNotice(''); };
 
   return (
-    <div className="coach-auth">
+    <div className={`coach-auth${embedded ? ' coach-auth--embedded' : ''}`}>
       <div className="coach-auth__card">
         <div className="coach-auth__brand">
           <span className="coach-auth__logo">{logo}</span>

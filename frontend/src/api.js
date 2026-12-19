@@ -335,9 +335,13 @@ export const api = {
 
   // Plan your year (/plan)
   getPlan: () => apiFetch('/plan'),
+  // Counts only (no content, no cookies) for the admin panel's /plan funnel.
+  planEvent: (event) => apiFetch('/plan/event', { method: 'POST', body: JSON.stringify({ event }) }).catch(() => {}),
   planFocusIdeas: (body) => apiFetch('/plan/focus-ideas', { method: 'POST', timeoutMs: AI_TIMEOUT_MS, body: JSON.stringify(body) }),
   planHabitHelp: (body) => apiFetch('/plan/habit-help', { method: 'POST', timeoutMs: AI_TIMEOUT_MS, body: JSON.stringify(body) }),
   savePlan: (body) => apiFetch('/plan', { method: 'POST', body: JSON.stringify({ ...body, timezone: userTimezone() }) }),
+  emailPlan: (body) => apiFetch('/plan/email', { method: 'POST', body: JSON.stringify({ ...body, timezone: userTimezone() }) }),
+  claimPlan: (token) => apiFetch('/plan/claim', { method: 'POST', body: JSON.stringify({ token }) }),
 
   // Daily routine reminder emails (morning plan / evening wind-down)
   getRoutine: () => apiFetch('/routine'),

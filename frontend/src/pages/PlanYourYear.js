@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { CoachAuth } from './CoachApp';
@@ -87,6 +87,15 @@ function parkInLooseThreads(lines) {
   } catch { return false; }
 }
 
+// Counts for the admin panel's funnel: which steps people reach. No content.
+// Each event is counted once per visit, so the funnel reads like people.
+const tracked = new Set();
+const track = (event) => {
+  if (tracked.has(event)) return;
+  tracked.add(event);
+  try { api.planEvent(event); } catch { /* never block the activity */ }
+};
+
 function Tip({ id, saved, onToggle, children }) {
   const tip = TIPS[id];
   if (!tip) return null;
@@ -143,7 +152,7 @@ function PlanCard({ plan, year }) {
   );
 }
 
-export function PlanYourYear() {
+export function PlanYourYear({ user }) {
   const [meta, setMeta] = useState(null);
   const [loadError, setLoadError] = useState('');
   const draft = useMemo(loadDraft, []);
@@ -162,22 +171,43 @@ export function PlanYourYear() {
   const [habitChecked, setHabitChecked] = useState(false);
   const [customArea, setCustomArea] = useState('');
   const [result, setResult] = useState(null);
+  const [name, setName] = useState(draft?.name || '');
+  const [email, setEmail] = useState('');
+  const [wantSetup, setWantSetup] = useState(false);   // signed out, chose "set it up in happen"
 
   useEffect(() => {
     api.getPlan().then((m) => {
       setMeta(m);
       setAreas((cur) => cur || (m.hats || []).map((h) => h.name).filter((n) => n !== 'Main Hat'));
       setF((cur) => cur || emptyFocus(m.first_step_date));
+      setName((cur) => cur || m.first_name || '');
     }).catch((e) => setLoadError(e.message || 'Couldn’t load. Please refresh.'));
   }, []);
 
   // Keep progress so leaving and coming back resumes where they were.
   useEffect(() => {
     if (step === 'done' || step === 'intro') return;
-    saveDraft({ step, areas, focuses, f, tried, morning, parked, ideas });
-  }, [step, areas, focuses, f, tried, morning, parked, ideas]);
+    saveDraft({ step, areas, focuses, f, tried, morning, parked, ideas, name });
+  }, [step, areas, focuses, f, tried, morning, parked, ideas, name]);
 
-  const toggleTip = useCallback((id) => setTried((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id])), []);
+  // Signed out and chose "Set it up in happen": once they've signed up or
+  // in, build the plan in their account.
+  useEffect(() => {
+    if (!user || !wantSetup || !result || result.created) return;
+    setWantSetup(false);
+    track('account_created');
+    const go2 = result.claimToken
+      ? api.claimPlan(result.claimToken)
+      : api.savePlan({ areas: result.plan.areas, focuses: result.plan.focuses, morning_reminder: morning });
+    go2.then((res) => { track('claimed'); setResult((r) => ({ ...r, ...res, created: res.created || {} })); })
+      .catch((e) => setErr(e.message || 'Couldn’t set it up just now. Please try again.'));
+  }, [user, wantSetup, result, morning]);
+
+  const toggleTip = useCallback((id) => setTried((t) => {
+    if (t.includes(id)) return t.filter((x) => x !== id);
+    track('tip_saved');
+    return [...t, id];
+  }), []);
   const setField = (k, v) => setF((cur) => ({ ...cur, [k]: v }));
   const year = meta?.year || new Date().getFullYear() + 1;
   const hatByName = (name) => (meta?.hats || []).find((h) => h.name.toLowerCase() === (name || '').toLowerCase());
@@ -189,7 +219,10 @@ export function PlanYourYear() {
     return names;
   }, [meta, areas]);
 
-  const go = (s) => { setErr(''); setStep(s); window.scrollTo(0, 0); };
+  const go = (s) => {
+    setErr(''); setStep(s); window.scrollTo(0, 0);
+    if (STEPS.includes(s)) track(`step:${s}`);
+  };
 
   const fetchIdeas = useCallback(async () => {
     if (!meta?.ai) { setIdeas([]); return; }
@@ -197,6 +230,7 @@ export function PlanYourYear() {
     try {
       const res = await api.planFocusIdeas({ area: f.area, aspiration: f.aspiration, why: f.why });
       setIdeas(res.ideas || []);
+      if ((res.ideas || []).length) track('ai_focus_ideas');
       if (res.error) setErr(res.error);
     } catch (e) {
       setIdeas([]); setErr('Couldn’t get ideas just now. Write your own, or try again.');
@@ -210,6 +244,8 @@ export function PlanYourYear() {
     try {
       const res = await api.planHabitHelp({ focus: f.focus, aspiration: f.aspiration, habit: withHabit ? f.habit : '' });
       setHabitHelp(res);
+      if (!withHabit) track('ai_habit_ideas');
+      else if (res && res.too_big) track('habit_too_big');
       return res;
     } catch {
       setErr('Couldn’t get ideas just now.');
@@ -242,6 +278,7 @@ export function PlanYourYear() {
   };
 
   const startAnother = () => {
+    track('another_focus');
     setFocuses((all) => [...all, f]);
     setF(emptyFocus(meta?.first_step_date));
     setIdeas(null); setHabitHelp(null); setHabitChecked(false);
@@ -250,6 +287,15 @@ export function PlanYourYear() {
 
   const finish = async () => {
     const all = [...focuses, f];
+    if (!user) {
+      // No account needed: show the plan, and offer to email it.
+      setFocuses(all);
+      if (parked.length) parkInLooseThreads(parked);
+      setResult({ plan: { areas, focuses: all }, year, parked: parked.length });
+      track('finish');
+      go('email');
+      return;
+    }
     setBusy('save'); setErr('');
     try {
       const res = await api.savePlan({ areas, focuses: all, morning_reminder: morning });
@@ -257,13 +303,29 @@ export function PlanYourYear() {
       setResult({ ...res, parked: parked.length });
       setFocuses(all);
       clearDraft();
+      track('finish');
       go('done');
     } catch (e) {
       setErr(e.message || 'Couldn’t save your plan. Please try again.');
     } finally { setBusy(''); }
   };
 
+  const sendEmail = async (to) => {
+    setBusy('email'); setErr('');
+    try {
+      const res = await api.emailPlan({ name, email: to, areas: result.plan.areas,
+        focuses: result.plan.focuses, morning_reminder: morning });
+      track('emailed');
+      setResult((r) => ({ ...r, emailedTo: to, claimToken: res.claim_token || r.claimToken }));
+      clearDraft();
+      go('done');
+    } catch (e) {
+      setErr(e.message || 'Couldn’t send it just now. Please try again.');
+    } finally { setBusy(''); }
+  };
+
   const restart = () => {
+    track('start');
     clearDraft();
     setFocuses([]); setF(emptyFocus(meta?.first_step_date)); setIdeas(null); setParked([]);
     setHabitHelp(null); setHabitChecked(false); setResult(null);
@@ -274,6 +336,7 @@ export function PlanYourYear() {
   if (loadError) return <div className="pyy-wrap"><p className="pyy-error">{loadError}</p></div>;
   if (!meta || !f || !areas) return <div className="pyy-wrap"><p className="pyy-muted">Loading…</p></div>;
 
+  const firstName = name.trim().split(' ')[0] || '';
   const stepIndex = STEPS.indexOf(step);
   const focusNo = focuses.length + 1;
   const usedAreas = focuses.map((x) => x.area.toLowerCase());
@@ -307,7 +370,10 @@ export function PlanYourYear() {
         <div className="pyy-hero" aria-hidden="true">🎯</div>
         <h1>Plan your {year}</h1>
         <p className="pyy-lead">A short goal-setting activity, about 6 minutes. You’ll pick what matters, choose one focus,
-          make it small enough to keep, and plan for the hard days. Everything gets set up in happen as you go.</p>
+          make it small enough to keep, and plan for the hard days. No account needed.</p>
+        <label className="pyy-label pyy-label--center" htmlFor="pyy-name">First, what’s your first name?</label>
+        <input id="pyy-name" className="pyy-input pyy-input--name" maxLength={40} value={name} autoComplete="given-name"
+          onChange={(e) => setName(e.target.value)} placeholder="Your first name" />
         {meta.saved && (
           <>
             <p className="pyy-muted">You made a plan on {new Date(meta.saved_at).toLocaleDateString()}.</p>
@@ -316,17 +382,17 @@ export function PlanYourYear() {
         )}
         <div className="pyy-nav pyy-nav--center">
           {draft && draft.step && draft.step !== 'intro'
-            ? (<><button type="button" className="pyy-btn pyy-btn--quiet" onClick={restart}>Start over</button>
-                <button type="button" className="pyy-btn" onClick={() => go(draft.step)}>Carry on where I left off</button></>)
-            : <button type="button" className="pyy-btn" onClick={() => go('areas')}>{meta.saved ? 'Make a new plan' : 'Start'}</button>}
+            ? (<><button type="button" className="pyy-btn pyy-btn--quiet" onClick={restart} disabled={!name.trim()}>Start over</button>
+                <button type="button" className="pyy-btn" disabled={!name.trim()} onClick={() => { track('resume'); go(draft.step); }}>Carry on where I left off</button></>)
+            : <button type="button" className="pyy-btn" disabled={!name.trim()} onClick={() => { track('start'); go('areas'); }}>{meta.saved ? 'Make a new plan' : 'Start'}</button>}
         </div>
       </div>
     );
   } else if (step === 'areas') {
     body = (
       <>
-        <h1>Which parts of life do you want to look after in {year}?</h1>
-        <p className="pyy-muted">Pick 2 to 4. They become your hats in happen.</p>
+        <h1>{firstName ? `${firstName}, which` : 'Which'} parts of life do you want to look after in {year}?</h1>
+        <p className="pyy-muted">Pick 2 to 4.{user ? ' They become your hats in happen.' : ''}</p>
         <div className="pyy-chips">
           {allAreaChoices.map((a) => {
             const on = areas.some((x) => x.toLowerCase() === a.toLowerCase());
@@ -512,26 +578,63 @@ export function PlanYourYear() {
                 disabled={!f.first_step.text.trim() || !!busy}>+ Another focus</button>
             )}
             <button type="button" className="pyy-btn" onClick={finish} disabled={!f.first_step.text.trim() || !!busy}>
-              {busy === 'save' ? 'Setting it up…' : 'Finish and set it up'}
+              {busy === 'save' ? 'Setting it up…' : (user ? 'Finish and set it up' : 'Finish')}
             </button>
           </span>
         </div>
       </>
     );
-  } else if (step === 'done' && result) {
-    const c = result.created || {};
+  } else if (step === 'email' && result) {
     body = (
       <>
-        <h1>Your {year} plan</h1>
+        <h1>{firstName ? `Nice work, ${firstName}.` : 'Nice work.'} Where should we send your plan?</h1>
+        <p className="pyy-muted">We’ll email you your plan so it’s there when you need it. We won’t send anything else unless you create an account.</p>
+        <form onSubmit={(e) => { e.preventDefault(); if (email.trim()) sendEmail(email.trim()); }}>
+          <input className="pyy-input" type="email" autoComplete="email" value={email} required
+            onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+          {err && <p className="pyy-error">{err}</p>}
+          <div className="pyy-nav">
+            <button type="button" className="pyy-link" onClick={() => { clearDraft(); go('done'); }}>Skip, just show me my plan</button>
+            <button type="submit" className="pyy-btn" disabled={!email.trim() || !!busy}>
+              {busy === 'email' ? 'Sending…' : 'Email me my plan'}
+            </button>
+          </div>
+        </form>
+        <PlanCard plan={result.plan} year={year} />
+      </>
+    );
+  } else if (step === 'done' && result) {
+    const c = result.created;
+    const setUp = !!c;
+    body = (
+      <>
+        <h1>{firstName ? `${firstName}, here’s your ${year} plan` : `Your ${year} plan`}</h1>
+        {result.emailedTo && <p className="pyy-note pyy-note--ok">Sent to {result.emailedTo}. Check your inbox (and spam, just in case).</p>}
         <PlanCard plan={result.plan} year={result.year || year} />
-        <p className="pyy-muted">
-          Set up in happen: {c.goals?.length || 0} goal{c.goals?.length === 1 ? '' : 's'}, {c.tasks?.length || 0} task{c.tasks?.length === 1 ? '' : 's'}
-          {c.hats?.length ? `, ${c.hats.length} new hat${c.hats.length === 1 ? '' : 's'}` : ''}
-          {result.parked ? `, and your other ideas parked in Loose Threads` : ''}.
-          Your coach will check in on your goals each week.
-        </p>
+        {setUp && (
+          <p className="pyy-muted">
+            Set up in happen: {c.goals?.length || 0} goal{c.goals?.length === 1 ? '' : 's'}, {c.tasks?.length || 0} task{c.tasks?.length === 1 ? '' : 's'}
+            {c.hats?.length ? `, ${c.hats.length} new hat${c.hats.length === 1 ? '' : 's'}` : ''}
+            {result.parked ? `, and your other ideas parked in Loose Threads` : ''}.
+            Your coach will check in on your goals each week.
+          </p>
+        )}
         {(result.notes || []).map((n) => <p key={n} className="pyy-note">{n}</p>)}
-        <Tip id="coach" saved={tried} onToggle={toggleTip} />
+        {err && <p className="pyy-error">{err}</p>}
+        {!setUp && (
+          <section className="pyy-setup">
+            <h2>Want help keeping it going?</h2>
+            <p className="pyy-muted">happen can set this up for you: your goal, your habit, your first step on the calendar,
+              and a gentle weekly check-in. Free to start. No pressure: your plan is yours either way.</p>
+            {!wantSetup
+              ? <button type="button" className="pyy-btn" onClick={() => setWantSetup(true)}>Set it up in happen</button>
+              : (user
+                ? <p className="pyy-muted">Setting it up…</p>
+                : <CoachAuth embedded logo="🎯" title="Set up your plan" tagline="Create a free account, or sign in if you have one."
+                    startMode="register" initialName={name} initialEmail={result.emailedTo || email} />)}
+          </section>
+        )}
+        {setUp && <Tip id="coach" saved={tried} onToggle={toggleTip} />}
         {tried.length > 0 && (
           <section className="pyy-try">
             <h2>Things to try</h2>
@@ -543,8 +646,12 @@ export function PlanYourYear() {
           </section>
         )}
         <div className="pyy-nav pyy-nav--center">
-          <button type="button" className="pyy-btn pyy-btn--quiet" onClick={() => window.print()}>Print or save</button>
-          <a className="pyy-btn" href="/app">Open happen</a>
+          <button type="button" className="pyy-btn pyy-btn--quiet" onClick={() => { track('print'); window.print(); }}>Print or save</button>
+          {user && !result.emailedTo && (
+            <button type="button" className="pyy-btn pyy-btn--quiet" disabled={!!busy}
+              onClick={() => sendEmail(user.email)}>{busy === 'email' ? 'Sending…' : 'Email me a copy'}</button>
+          )}
+          {setUp && <a className="pyy-btn" href="/app" onClick={() => track('open_app')}>Open happen</a>}
         </div>
       </>
     );
@@ -558,26 +665,65 @@ export function PlanYourYear() {
   );
 }
 
-export default function PlanPage() {
-  const { user, loading, logout } = useAuth();
-  if (loading) return <div className="pyy-page"><p className="pyy-muted">Loading…</p></div>;
+// Opened from the email's "Set it up in happen" link: sign up or in, then
+// the emailed plan is built in the account.
+function ClaimPlan({ token, user }) {
+  const [state, setState] = useState({ busy: false, res: null, err: '' });
+  useEffect(() => {
+    if (!user || state.busy || state.res || state.err) return;
+    setState({ busy: true, res: null, err: '' });
+    api.claimPlan(token)
+      .then((res) => { track('claimed'); setState({ busy: false, res, err: '' }); })
+      .catch((e) => setState({ busy: false, res: null, err: e.message || 'Couldn’t set up that plan.' }));
+  }, [user, token, state]);
   if (!user) {
     return (
-      <CoachAuth logo="🎯" title="Plan your year"
-        tagline="A 6-minute goal-setting activity, made for ADHD brains. Create a free account to save your plan."
-        startMode="register" />
+      <div className="pyy-wrap"><main className="pyy-main">
+        <CoachAuth embedded logo="🎯" title="Set up your plan in happen"
+          tagline="Create a free account, or sign in if you have one, and we’ll set up the plan you made." startMode="register" />
+      </main></div>
     );
   }
+  const c = state.res?.created || {};
+  return (
+    <div className="pyy-wrap"><main className="pyy-main">
+      {state.busy && <p className="pyy-muted">Setting up your plan…</p>}
+      {state.err && (<><p className="pyy-error">{state.err}</p><a className="pyy-btn" href="/plan">Make a plan</a></>)}
+      {state.res && (
+        <>
+          <h1>Your plan is set up</h1>
+          <PlanCard plan={state.res.plan} year={state.res.year} />
+          <p className="pyy-muted">Added to happen: {c.goals?.length || 0} goal{c.goals?.length === 1 ? '' : 's'} and {c.tasks?.length || 0} task{c.tasks?.length === 1 ? '' : 's'}. Your coach will check in on your goals each week.</p>
+          {(state.res.notes || []).map((n) => <p key={n} className="pyy-note">{n}</p>)}
+          <div className="pyy-nav pyy-nav--center"><a className="pyy-btn" href="/app">Open happen</a></div>
+        </>
+      )}
+    </main></div>
+  );
+}
+
+export default function PlanPage() {
+  const { user, loading, logout } = useAuth();
+  const claim = useMemo(() => {
+    try { return new URLSearchParams(window.location.search).get('claim') || ''; } catch { return ''; }
+  }, []);
+  // One "opened /plan" per page load.
+  const seen = useRef(false);
+  useEffect(() => {
+    if (!loading && !seen.current) { seen.current = true; track('view'); }
+  }, [loading]);
+  if (loading) return <div className="pyy-page"><p className="pyy-muted">Loading…</p></div>;
   return (
     <div className="pyy-page">
       <header className="pyy-topbar">
-        <a className="pyy-topbar__brand" href="/app">happen</a>
+        <a className="pyy-topbar__brand" href={user ? '/app' : '/'}>happen</a>
         <span className="pyy-topbar__actions">
-          <a href="/app">Open app</a>
-          <button type="button" onClick={logout}>Sign out</button>
+          {user
+            ? (<><a href="/app">Open app</a><button type="button" onClick={logout}>Sign out</button></>)
+            : <a href="/app">Sign in</a>}
         </span>
       </header>
-      <PlanYourYear />
+      {claim ? <ClaimPlan token={claim} user={user} /> : <PlanYourYear user={user} />}
     </div>
   );
 }

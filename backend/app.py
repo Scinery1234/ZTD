@@ -25,7 +25,7 @@ from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
 from dotenv import load_dotenv
 try:
     from emails import verify_html, VERIFY_SUBJECT, welcome_html, WELCOME_SUBJECT
-    from emails import routine_html, routine_subject
+    from emails import routine_html, routine_subject, plan_email_html
 except ImportError:
     # When run as `python -m flask --app backend.app`, backend/ isn't on sys.path
     import importlib.util as _ilu, os as _os
@@ -36,6 +36,7 @@ except ImportError:
     verify_html = _mod.verify_html; VERIFY_SUBJECT = _mod.VERIFY_SUBJECT
     welcome_html = _mod.welcome_html; WELCOME_SUBJECT = _mod.WELCOME_SUBJECT
     routine_html = _mod.routine_html; routine_subject = _mod.routine_subject
+    plan_email_html = _mod.plan_email_html
 
 load_dotenv()
 
@@ -592,6 +593,33 @@ class YearPlan(db.Model):
     year = db.Column(db.Integer, nullable=False)
     data = db.Column(db.Text, nullable=False, default='{}')
     updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class PendingPlan(db.Model):
+    """A plan made at /plan without an account and emailed to its owner. The
+    email's "Set it up in happen" link carries the token; claiming it after
+    sign-up builds the plan in their account. Kept 60 days."""
+    __tablename__ = 'pending_plan'
+    id = db.Column(db.Integer, primary_key=True)
+    token = db.Column(db.String(64), nullable=False, unique=True)
+    email = db.Column(db.String(120), nullable=False, index=True)
+    name = db.Column(db.String(60), default='')
+    data = db.Column(db.Text, nullable=False, default='{}')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    claimed_by = db.Column(db.Integer, nullable=True)
+
+
+class PlanStat(db.Model):
+    """Counts for the /plan activity: how many people reached each step, per
+    day. Counts only, never what anyone wrote; no cookies. user_id is 0 for
+    someone not signed in (e.g. the sign-up screen)."""
+    __tablename__ = 'plan_stat'
+    id = db.Column(db.Integer, primary_key=True)
+    day = db.Column(db.String(10), nullable=False)
+    event = db.Column(db.String(40), nullable=False)
+    user_id = db.Column(db.Integer, nullable=False, default=0, index=True)
+    count = db.Column(db.Integer, nullable=False, default=0)
+    __table_args__ = (db.UniqueConstraint('day', 'event', 'user_id', name='uq_plan_stat'),)
 
 
 class RoutineReminder(db.Model):
@@ -1630,7 +1658,7 @@ def delete_account():
     for model in (GoalMilestone, Goal, CoachMemory, TimeboxDismissed,
                   ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarBusy, CalendarOrphan,
                   CalendarConnection,
-                  VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder, VoicePlan, YearPlan):
+                  VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder, VoicePlan, YearPlan, PlanStat):
         model.query.filter_by(user_id=user_id).delete(synchronize_session=False)
 
     db.session.delete(user)
@@ -2637,6 +2665,86 @@ def admin_page():
     return resp
 
 
+# The /plan funnel, in order. Steps are counted when reached.
+PLAN_FUNNEL = [
+    ('view', 'Opened /plan'),
+    ('start', 'Started'),
+    ('step:areas', 'Areas of life'),
+    ('step:aspiration', 'Aspiration'),
+    ('step:focus', 'Focus'),
+    ('step:habit', 'Habit'),
+    ('step:hard', 'Hard days'),
+    ('step:first', 'First step'),
+    ('finish', 'Finished (saved or emailed)'),
+]
+PLAN_EXTRA = [
+    ('resume', 'Resumed a saved draft'),
+    ('ai_focus_ideas', 'Got focus ideas'),
+    ('ai_habit_ideas', 'Asked for habit ideas'),
+    ('habit_too_big', 'Habit flagged as big'),
+    ('another_focus', 'Added another focus'),
+    ('tip_saved', 'Saved a tip to try'),
+    ('print', 'Printed or saved the plan'),
+    ('emailed', 'Emailed themselves the plan'),
+    ('account_created', 'Signed up or signed in on /plan'),
+    ('claimed', 'Set up an emailed plan in happen'),
+    ('open_app', 'Opened happen from the plan'),
+]
+PLAN_EVENTS = {e for e, _ in PLAN_FUNNEL + PLAN_EXTRA}
+
+
+@app.route('/api/plan/event', methods=['POST'])
+@limiter.limit('120 per minute')
+def plan_event():
+    """Count one /plan event. Works signed in or not; stores no content."""
+    event = ((request.json or {}).get('event') or '').strip()
+    if event not in PLAN_EVENTS:
+        return jsonify({'error': 'Unknown event'}), 400
+    user_id = 0
+    try:
+        verify_jwt_in_request(optional=True)
+        ident = get_jwt_identity()
+        user_id = int(ident) if ident else 0
+    except Exception:
+        user_id = 0
+    day = datetime.utcnow().strftime('%Y-%m-%d')
+    try:
+        row = PlanStat.query.filter_by(day=day, event=event, user_id=user_id).first()
+        if row is None:
+            row = PlanStat(day=day, event=event, user_id=user_id, count=0)
+            db.session.add(row)
+        row.count = (row.count or 0) + 1
+        db.session.commit()
+    except Exception:
+        db.session.rollback()      # a race on the first count of the day: fine to drop
+    return jsonify({'ok': True})
+
+
+def _plan_stats(since):
+    rows = PlanStat.query.filter(PlanStat.day >= since).all()
+    agg = {}
+    for r in rows:
+        a = agg.setdefault(r.event, {'total': 0, 'people': set()})
+        a['total'] += r.count or 0
+        if r.user_id:
+            a['people'].add(r.user_id)
+
+    def line(e, label):
+        a = agg.get(e, {'total': 0, 'people': set()})
+        return {'event': e, 'label': label, 'total': a['total'], 'people': len(a['people'])}
+    # Most people do this signed out, so funnel rates use visits (the page
+    # counts each step once per visit), not signed-in people.
+    started = agg.get('start', {}).get('total', 0)
+    plans = YearPlan.query.filter(YearPlan.updated_at >= datetime.strptime(since, '%Y-%m-%d')).count()
+    return {
+        'funnel': [line(e, l) for e, l in PLAN_FUNNEL],
+        'extra': [line(e, l) for e, l in PLAN_EXTRA],
+        'started': started,
+        'plans_saved': plans,
+        'plans_total': YearPlan.query.count(),
+    }
+
+
 @app.route('/api/admin/usage', methods=['GET'])
 @limiter.limit('30 per minute')
 def admin_usage():
@@ -2723,6 +2831,7 @@ def admin_usage():
                   'users': len(voice['users']),
                   'voice_mode_turns': sum(u['voice_turns'] for u in per_user.values())},
         'daily': [{'day': d, **v} for d, v in sorted(daily.items())],
+        'plan': _plan_stats(since),
         'users': [{
             'id': u.id, 'email': u.email, 'name': u.name, 'tier': u.tier,
             'paying': bool(u.stripe_subscription_id),
@@ -4739,19 +4848,32 @@ def _plan_ai_client():
     return _anthropic.Anthropic(api_key=mod.api_key())
 
 
+def _optional_user_id():
+    """The signed-in user's id, or None: /plan works without an account."""
+    try:
+        verify_jwt_in_request(optional=True)
+        ident = get_jwt_identity()
+        return int(ident) if ident else None
+    except Exception:
+        return None
+
+
 @app.route('/api/plan', methods=['GET'])
-@jwt_required()
 def plan_get():
     """What the activity starts from: the person's hats, active goals per
-    hat, their saved plan (if any) and sensible defaults."""
-    user_id = int(get_jwt_identity())
-    hats = Hat.query.filter_by(user_id=user_id).order_by(Hat.position, Hat.id).all()
-    goals = Goal.query.filter_by(user_id=user_id, status='active').all()
+    hat, their saved plan (if any) and sensible defaults. Signed out, just
+    the defaults."""
+    user_id = _optional_user_id()
+    user = db.session.get(User, user_id) if user_id else None
+    hats = Hat.query.filter_by(user_id=user.id).order_by(Hat.position, Hat.id).all() if user else []
+    goals = Goal.query.filter_by(user_id=user.id, status='active').all() if user else []
     per_hat = {}
     for g in goals:
         per_hat.setdefault(g.hat_id, []).append(g.title)
-    saved = YearPlan.query.filter_by(user_id=user_id).first()
+    saved = YearPlan.query.filter_by(user_id=user.id).first() if user else None
     return jsonify({
+        'signed_in': bool(user),
+        'first_name': (user.name or '').split(' ')[0] if user else '',
         'year': year_plan_mod.plan_year(),
         'first_step_date': year_plan_mod.default_first_step_date(),
         'hats': [{'id': h.id, 'name': h.name, 'emoji': h.emoji,
@@ -4766,8 +4888,8 @@ def plan_get():
 
 
 @app.route('/api/plan/focus-ideas', methods=['POST'])
-@jwt_required()
 @limiter.limit('15 per minute')
+@limiter.limit('60 per hour')
 def plan_focus_ideas():
     client = _plan_ai_client()
     if client is None:
@@ -4783,8 +4905,8 @@ def plan_focus_ideas():
 
 
 @app.route('/api/plan/habit-help', methods=['POST'])
-@jwt_required()
 @limiter.limit('15 per minute')
+@limiter.limit('60 per hour')
 def plan_habit_help():
     client = _plan_ai_client()
     if client is None:
@@ -4803,17 +4925,21 @@ def plan_habit_help():
 @app.route('/api/plan', methods=['POST'])
 @jwt_required()
 def plan_save():
-    """Turn the plan into real things in happen: hats, a goal (with
-    milestones and the person's why) per focus, the habit as a repeating
-    task, and the first step on its day. Saves the plan to reopen later."""
-    user_id = int(get_jwt_identity())
-    user = db.session.get(User, user_id)
+    user = db.session.get(User, int(get_jwt_identity()))
     if not user:
         return jsonify({'error': 'User not found'}), 404
     body = request.json or {}
     plan = year_plan_mod.clean_plan(body)
     if not plan['focuses']:
         return jsonify({'error': 'Add at least one focus first.'}), 400
+    return jsonify(_apply_plan(user, plan, body.get('morning_reminder') is True, body.get('timezone')))
+
+
+def _apply_plan(user, plan, morning_reminder=False, tz_name=None):
+    """Turn the plan into real things in happen: hats, a goal (with
+    milestones and the person's why) per focus, the habit as a repeating
+    task, and the first step on its day. Saves the plan to reopen later."""
+    user_id = user.id
     notes = []
 
     # Hats: reuse by name (any case), create the rest.
@@ -4883,10 +5009,10 @@ def plan_save():
                                     milestone_id=first_ms.id if first_ms else None))
                 created['tasks'].append(step['text'])
 
-    if body.get('morning_reminder') is True:
+    if morning_reminder:
         row = _routine_settings(user_id, create=True)
         row.morning_on = True
-        tz = routines.valid_tz(body.get('timezone'))
+        tz = routines.valid_tz(tz_name)
         if tz:
             row.tz = tz
 
@@ -4898,7 +5024,64 @@ def plan_save():
     saved.data = json.dumps({**plan, 'year': year})
     saved.updated_at = datetime.utcnow()
     db.session.commit()
-    return jsonify({'saved': True, 'year': year, 'created': created, 'notes': notes, 'plan': plan})
+    return {'saved': True, 'year': year, 'created': created, 'notes': notes, 'plan': plan}
+
+
+@app.route('/api/plan/email', methods=['POST'])
+@limiter.limit('5 per hour')
+def plan_email():
+    """Email someone their plan, with or without an account. Signed out,
+    the plan is kept (60 days) so the email's link can set it up in happen
+    after they sign up. The address is used only to send this email."""
+    body = request.json or {}
+    email = (body.get('email') or '').strip().lower()
+    if not _EMAIL_RE.fullmatch(email) or len(email) > 120:
+        return jsonify({'error': 'Please enter a valid email address.'}), 400
+    plan = year_plan_mod.clean_plan(body)
+    if not plan['focuses']:
+        return jsonify({'error': 'Add at least one focus first.'}), 400
+    name = (body.get('name') or '').strip()[:40]
+    day_ago = datetime.utcnow() - timedelta(days=1)
+    if PendingPlan.query.filter(PendingPlan.email == email, PendingPlan.created_at >= day_ago).count() >= 3:
+        return jsonify({'error': "We've already sent a few plans to that address today."}), 429
+    # Tidy up old unclaimed plans while we're here.
+    PendingPlan.query.filter(PendingPlan.created_at < datetime.utcnow() - timedelta(days=60)).delete()
+    import secrets
+    token = secrets.token_urlsafe(24)
+    year = year_plan_mod.plan_year()
+    db.session.add(PendingPlan(token=token, email=email, name=name,
+                               data=json.dumps({**plan, 'year': year,
+                                                'morning_reminder': body.get('morning_reminder') is True,
+                                                'timezone': body.get('timezone')})))
+    db.session.commit()
+    front = _frontend_url()
+    ok, reason = _send_email_result(
+        email, f"Your {year} plan",
+        plan_email_html(name, plan, year, f'{front}/plan?claim={token}', front))
+    if not ok:
+        return jsonify({'error': "We couldn't send the email just now. Please try again in a moment.",
+                        'reason': 'not_configured' if reason == 'not_configured' else 'send_failed'}), 502
+    return jsonify({'sent': True, 'claim_token': token})
+
+
+@app.route('/api/plan/claim', methods=['POST'])
+@jwt_required()
+def plan_claim():
+    """Set up an emailed plan in the signed-in account (once)."""
+    user = db.session.get(User, int(get_jwt_identity()))
+    token = ((request.json or {}).get('token') or '').strip()
+    row = PendingPlan.query.filter_by(token=token).first() if token else None
+    if not user or row is None or row.created_at < datetime.utcnow() - timedelta(days=60):
+        return jsonify({'error': 'That plan link has expired. You can make a new plan any time.'}), 404
+    if row.claimed_by:
+        return jsonify({'error': 'That plan is already set up in happen.',
+                        'already': row.claimed_by == user.id}), 409
+    data = json.loads(row.data or '{}')
+    plan = year_plan_mod.clean_plan(data)
+    result = _apply_plan(user, plan, data.get('morning_reminder') is True, data.get('timezone'))
+    row.claimed_by = user.id
+    db.session.commit()
+    return jsonify(result)
 
 
 _FRONTEND_BUILD = os.path.join(BASE_DIR, '..', 'frontend', 'build')

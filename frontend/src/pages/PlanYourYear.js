@@ -312,10 +312,15 @@ export function PlanYourYear({ user }) {
     go('habit');
   };
 
-  const startAnother = () => {
+  const startAnother = (area) => {
     track('another_focus');
     setFocuses((all) => [...all, f]);
-    setF(emptyFocus(meta?.first_step_date));
+    const next = emptyFocus(meta?.first_step_date);
+    if (typeof area === 'string') {
+      next.area = area;
+      setAreas((cur) => (cur.some((a) => a.toLowerCase() === area.toLowerCase()) ? cur : [...cur, area]));
+    }
+    setF(next);
     setIdeas(null); setHabitHelp(null); setHabitChecked(false);
     go('aspiration');
   };
@@ -586,6 +591,11 @@ export function PlanYourYear({ user }) {
     );
   } else if (step === 'first') {
     const canAddMore = focuses.length + 1 < MAX_FOCUSES && areas.length > focuses.length + 1;
+    // Only one goal so far: offer one more area before they finish.
+    const offerArea = focuses.length === 0;
+    const picked = areas.filter((a) => a.toLowerCase() !== (f.area || '').toLowerCase());
+    const otherAreas = (picked.length ? picked
+      : DEFAULT_AREAS.filter((a) => a.toLowerCase() !== (f.area || '').toLowerCase()).slice(0, 6));
     body = (
       <>
         <h1>What’s your very first step?</h1>
@@ -604,11 +614,23 @@ export function PlanYourYear({ user }) {
           Remind me each morning
         </label>
         {err && <p className="pyy-error">{err}</p>}
+        {offerArea && (
+          <section className="pyy-another">
+            <h2>One more area?</h2>
+            <p className="pyy-muted">You’ve set a goal for {f.area || 'one part of your life'}. Want one for another part of your life too? It takes a few minutes.</p>
+            <div className="pyy-chips pyy-chips--small">
+              {otherAreas.map((a) => (
+                <Chip key={a} onClick={() => startAnother(a)} disabled={!f.first_step.text.trim() || !!busy}>+ {a}</Chip>
+              ))}
+            </div>
+            {!f.first_step.text.trim() && <p className="pyy-muted pyy-another__hint">Add your first step above first.</p>}
+          </section>
+        )}
         <div className="pyy-nav">
           <button type="button" className="pyy-btn pyy-btn--quiet" onClick={() => go('hard')}>← Back</button>
           <span className="pyy-nav__right">
-            {canAddMore && (
-              <button type="button" className="pyy-btn pyy-btn--quiet" onClick={startAnother}
+            {canAddMore && !offerArea && (
+              <button type="button" className="pyy-btn pyy-btn--quiet" onClick={() => startAnother()}
                 disabled={!f.first_step.text.trim() || !!busy}>+ Another focus</button>
             )}
             <button type="button" className="pyy-btn" onClick={finish} disabled={!f.first_step.text.trim() || !!busy}>

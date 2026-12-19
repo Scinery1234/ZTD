@@ -166,3 +166,15 @@
   .pyy-topbar, .pyy-nav, .pyy-tip, .pyy-progress, .pyy-footer { display: none !important; }
   body { background: #fff !important; color: #000 !important; }
 }
+
+/* Offer one more area before finishing */
+.pyy-another {
+  margin: 22px 0 4px; padding: 14px 16px; border-radius: 14px;
+  background: rgba(249, 115, 22, 0.06); border: 1px solid rgba(249, 115, 22, 0.25);
+}
+.pyy-another h2 { margin: 0 0 4px; font-size: 17px; }
+.pyy-another .pyy-muted { margin: 0 0 10px; }
+.pyy-another .pyy-chips { margin: 0; }
+.pyy-another__hint { margin: 8px 0 0 !important; font-size: 13px; }
+[data-theme="light"] .pyy-another { background: #fff7ed; }
+@media print { .pyy-another { display: none !important; } }

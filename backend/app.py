@@ -584,6 +584,16 @@ class VoicePlan(db.Model):
     addon_subscription_id = db.Column(db.String(100), nullable=True, index=True)
 
 
+class YearPlan(db.Model):
+    """The person's latest "Plan your year" result, so they can reopen it."""
+    __tablename__ = 'year_plan'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, unique=True)
+    year = db.Column(db.Integer, nullable=False)
+    data = db.Column(db.Text, nullable=False, default='{}')
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 class RoutineReminder(db.Model):
     """Optional morning / evening reminder emails, at the user's chosen local
     times. last_morning / last_evening hold the local date of the last send,
@@ -1620,7 +1630,7 @@ def delete_account():
     for model in (GoalMilestone, Goal, CoachMemory, TimeboxDismissed,
                   ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarBusy, CalendarOrphan,
                   CalendarConnection,
-                  VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder, VoicePlan):
+                  VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder, VoicePlan, YearPlan):
         model.query.filter_by(user_id=user_id).delete(synchronize_session=False)
 
     db.session.delete(user)
@@ -4711,6 +4721,184 @@ def start_reminder_loop(interval_seconds=300):
 
     _reminder_thread = threading.Thread(target=loop, name='routine-reminders', daemon=True)
     _reminder_thread.start()
+
+
+# === Plan your year (/plan) ===
+
+try:
+    import year_plan as year_plan_mod
+except ImportError:  # imported as backend.app (tests, wsgi)
+    from backend import year_plan as year_plan_mod
+
+
+def _plan_ai_client():
+    mod = _chat_module()
+    if not mod.chat_available():
+        return None
+    import anthropic as _anthropic
+    return _anthropic.Anthropic(api_key=mod.api_key())
+
+
+@app.route('/api/plan', methods=['GET'])
+@jwt_required()
+def plan_get():
+    """What the activity starts from: the person's hats, active goals per
+    hat, their saved plan (if any) and sensible defaults."""
+    user_id = int(get_jwt_identity())
+    hats = Hat.query.filter_by(user_id=user_id).order_by(Hat.position, Hat.id).all()
+    goals = Goal.query.filter_by(user_id=user_id, status='active').all()
+    per_hat = {}
+    for g in goals:
+        per_hat.setdefault(g.hat_id, []).append(g.title)
+    saved = YearPlan.query.filter_by(user_id=user_id).first()
+    return jsonify({
+        'year': year_plan_mod.plan_year(),
+        'first_step_date': year_plan_mod.default_first_step_date(),
+        'hats': [{'id': h.id, 'name': h.name, 'emoji': h.emoji,
+                  'goals': per_hat.get(h.id, [])} for h in hats],
+        'max_goals_per_hat': goals_mod.MAX_ACTIVE_GOALS_PER_HAT,
+        'obstacles': {k: {'label': v[0], 'if_then': v[1]}
+                      for k, v in year_plan_mod.OBSTACLES.items()},
+        'ai': _plan_ai_client() is not None,
+        'saved': json.loads(saved.data) if saved else None,
+        'saved_at': (saved.updated_at.isoformat() + 'Z') if saved else None,
+    })
+
+
+@app.route('/api/plan/focus-ideas', methods=['POST'])
+@jwt_required()
+@limiter.limit('15 per minute')
+def plan_focus_ideas():
+    client = _plan_ai_client()
+    if client is None:
+        return jsonify({'ideas': [], 'unavailable': True})
+    d = request.json or {}
+    try:
+        ideas = year_plan_mod.focus_ideas(client, d.get('area') or '', d.get('aspiration') or '',
+                                          d.get('why') or '', year_plan_mod.plan_year())
+    except Exception as exc:
+        app.logger.error('[plan] focus ideas failed: %s', exc)
+        return jsonify({'ideas': [], 'error': "Couldn't get ideas just now. Write your own, or try again."}), 502
+    return jsonify({'ideas': ideas})
+
+
+@app.route('/api/plan/habit-help', methods=['POST'])
+@jwt_required()
+@limiter.limit('15 per minute')
+def plan_habit_help():
+    client = _plan_ai_client()
+    if client is None:
+        return jsonify({'too_big': False, 'note': '', 'ideas': [], 'unavailable': True})
+    d = request.json or {}
+    try:
+        out = year_plan_mod.habit_help(client, d.get('focus') or '', d.get('aspiration') or '',
+                                       d.get('habit') or '')
+    except Exception as exc:
+        app.logger.error('[plan] habit help failed: %s', exc)
+        return jsonify({'too_big': False, 'note': '', 'ideas': [],
+                        'error': "Couldn't get ideas just now."}), 502
+    return jsonify(out)
+
+
+@app.route('/api/plan', methods=['POST'])
+@jwt_required()
+def plan_save():
+    """Turn the plan into real things in happen: hats, a goal (with
+    milestones and the person's why) per focus, the habit as a repeating
+    task, and the first step on its day. Saves the plan to reopen later."""
+    user_id = int(get_jwt_identity())
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    body = request.json or {}
+    plan = year_plan_mod.clean_plan(body)
+    if not plan['focuses']:
+        return jsonify({'error': 'Add at least one focus first.'}), 400
+    notes = []
+
+    # Hats: reuse by name (any case), create the rest.
+    hats = {h.name.lower(): h for h in Hat.query.filter_by(user_id=user_id).all()}
+    pos = (db.session.query(db.func.max(Hat.position)).filter_by(user_id=user_id).scalar() or 0)
+    created_hats = []
+    for name in plan['areas']:
+        if name.lower() not in hats:
+            pos += 1
+            h = Hat(user_id=user_id, name=name, emoji=year_plan_mod.emoji_for(name), position=pos)
+            db.session.add(h)
+            db.session.flush()
+            hats[name.lower()] = h
+            created_hats.append(name)
+
+    year = year_plan_mod.plan_year()
+    created = {'hats': created_hats, 'goals': [], 'tasks': []}
+    for f in plan['focuses']:
+        hat = hats[f['area'].lower()]
+        why = ' '.join(x for x in (f['aspiration'], ('Why: ' + f['why']) if f['why'] else '') if x)
+        active = Goal.query.filter_by(user_id=user_id, hat_id=hat.id, status='active').count()
+        goal = None
+        if active >= goals_mod.MAX_ACTIVE_GOALS_PER_HAT:
+            notes.append(f'"{hat.name}" already has {active} active goals, so "{f["focus"]}" '
+                         'was saved as tasks only. Archive one in Goals to add it.')
+        else:
+            goal = Goal(user_id=user_id, hat_id=hat.id, title=f['focus'][:200], why=why[:500],
+                        target_date=f'{year}-12-31' if f['kind'] == 'goal' else None,
+                        checkin_every_days=7)
+            db.session.add(goal)
+            db.session.flush()
+            for i, m in enumerate(f['milestones']):
+                db.session.add(GoalMilestone(goal_id=goal.id, user_id=user_id, title=m, position=i))
+            created['goals'].append(goal.title)
+        db.session.flush()
+        first_ms = (GoalMilestone.query.filter_by(goal_id=goal.id).order_by(GoalMilestone.position).first()
+                    if goal else None)
+
+        max_pos = db.session.query(db.func.max(Task.position)).filter_by(user_id=user_id).scalar() or 0
+        if f['habit']:
+            if check_task_limit(user):
+                notes.append(f'Task limit reached, so the habit "{f["habit"]}" wasn\'t added.')
+            else:
+                bits = []
+                if f['small']:
+                    bits.append(f"Bad-day version: {f['small']}")
+                if f['if_then']:
+                    bits.append(f"Plan for hard days: {f['if_then']}")
+                if goal:
+                    bits.append(f"Part of your goal: {goal.title}")
+                max_pos += 1
+                db.session.add(Task(user_id=user_id, hat_id=hat.id, description=f['habit'],
+                                    recurring=f['frequency'], position=max_pos,
+                                    due=f['first_step']['date'] or None,
+                                    notes='\n'.join(bits)))
+                created['tasks'].append(f['habit'])
+        step = f['first_step']
+        if step['text']:
+            if check_task_limit(user):
+                notes.append(f'Task limit reached, so the first step "{step["text"]}" wasn\'t added.')
+            else:
+                max_pos += 1
+                db.session.add(Task(user_id=user_id, hat_id=hat.id, description=step['text'],
+                                    position=max_pos, scheduled_date=step['date'] or None,
+                                    scheduled_time=step['time'] or None,
+                                    due=step['date'] or None,
+                                    milestone_id=first_ms.id if first_ms else None))
+                created['tasks'].append(step['text'])
+
+    if body.get('morning_reminder') is True:
+        row = _routine_settings(user_id, create=True)
+        row.morning_on = True
+        tz = routines.valid_tz(body.get('timezone'))
+        if tz:
+            row.tz = tz
+
+    saved = YearPlan.query.filter_by(user_id=user_id).first()
+    if saved is None:
+        saved = YearPlan(user_id=user_id, year=year)
+        db.session.add(saved)
+    saved.year = year
+    saved.data = json.dumps({**plan, 'year': year})
+    saved.updated_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({'saved': True, 'year': year, 'created': created, 'notes': notes, 'plan': plan})
 
 
 _FRONTEND_BUILD = os.path.join(BASE_DIR, '..', 'frontend', 'build')

@@ -14,9 +14,10 @@ import './CoachApp.css';
  * vice versa.
  */
 
-function CoachAuth() {
+// Also used by /plan, with its own heading and starting on sign-up.
+export function CoachAuth({ logo = '🧭', title = 'AI Coach', tagline = 'Coaching, resilience & focus — by happen', startMode = 'login' } = {}) {
   const { login, register } = useAuth();
-  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'forgot'
+  const [mode, setMode] = useState(startMode); // 'login' | 'register' | 'forgot'
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -51,9 +52,9 @@ function CoachAuth() {
     <div className="coach-auth">
       <div className="coach-auth__card">
         <div className="coach-auth__brand">
-          <span className="coach-auth__logo">🧭</span>
-          <h1>AI Coach</h1>
-          <p>Coaching, resilience & focus — by happen</p>
+          <span className="coach-auth__logo">{logo}</span>
+          <h1>{title}</h1>
+          <p>{tagline}</p>
         </div>
 
         <h2 className="coach-auth__title">
@@ -100,7 +101,10 @@ function CoachAuth() {
               <button type="button" onClick={() => switchMode('forgot')}>Forgot password?</button>
             </>
           )}
-          {mode !== 'login' && (
+          {mode === 'register' && (
+            <button type="button" onClick={() => switchMode('login')}>Already have an account? Sign in</button>
+          )}
+          {mode === 'forgot' && (
             <button type="button" onClick={() => switchMode('login')}>← Back to sign in</button>
           )}
         </div>

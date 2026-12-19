@@ -1130,6 +1130,13 @@ function AppRoot() {
     return <VerifyEmailPage token={resetToken} onGoLogin={goLogin} />;
   }
 
+  // Set/reset password works signed in too: the Premium trial's "Set your
+  // password" email is often opened on the device they're already signed in on.
+  if (user && authView === 'reset-password' && resetToken) {
+    return <ResetPasswordPage token={resetToken}
+      onGoLogin={() => { window.history.replaceState({}, '', '/app'); setAuthView('login'); setResetToken(null); }} />;
+  }
+
   if (!user) {
     if (authView === 'verify-email' && resetToken) {
       return <VerifyEmailPage token={resetToken} onGoLogin={goLogin} />;

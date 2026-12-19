@@ -2,6 +2,7 @@
 HTML email templates for happen transactional emails.
 All CSS is inlined for maximum email client compatibility.
 """
+import html
 
 _BASE = """<!DOCTYPE html>
 <html lang="en">
@@ -281,3 +282,63 @@ def plan_email_html(name: str, plan: dict, year: int, claim_url: str, frontend_u
       </p>
     """
     return _BASE.format(year=_year(), subject=f"Your {year} plan", body=body, frontend_url=frontend_url)
+
+
+# ── 30-day Premium trial (from Plan your year) ───────────────────────────────
+
+TRIAL_PASS_SUBJECT = "Your free month of happen Premium 🎉"
+TRIAL_REMINDER_SUBJECT = "Your free Premium month ends in 3 days"
+
+
+def _date(d) -> str:
+    return f"{d.day} {d.strftime('%B %Y')}"
+
+
+def trial_pass_html(name: str, ends, price_text: str, set_password_url, app_url: str,
+                    frontend_url: str) -> str:
+    first = html.escape((name or "there").split()[0])
+    when = _date(ends)
+    password = ""
+    if set_password_url:
+        password = f"""
+      <p style="margin:0 0 4px;font-size:15px;color:rgba(255,255,255,0.65);line-height:1.65;">
+        Your account is ready. Set a password so you can sign in on any device:</p>
+      {_btn(set_password_url, "Set your password →")}
+      <p style="margin:0 0 18px;font-size:12px;color:rgba(255,255,255,0.35);text-align:center;">
+        This link works for 14 days. After that, use "Forgot password" on the sign-in page.</p>"""
+    body = f"""
+      <h1 style="margin:0 0 10px;font-size:26px;font-weight:800;color:#ffffff;letter-spacing:-0.5px;">
+        Premium is yours, {first} 🎉</h1>
+      <p style="margin:0 0 18px;font-size:15px;color:rgba(255,255,255,0.65);line-height:1.65;">
+        You have happen Premium free until <strong style="color:#fff;">{when}</strong>.
+        Your plan is already set up in happen: your goals, your habits and your first steps.</p>
+      {password}
+      {_feature_row("🎩", "Your hats", "Each area of your life, with its goals and tasks.")}
+      {_feature_row("🧭", "AI coaches", "Plan your day, get unstuck, or think something through.")}
+      {_feature_row("🔊", "Natural voice", "Have your coach read replies aloud.")}
+      {_feature_row("📅", "Calendar sync", "Your steps and your meetings in one place.")}
+      {_btn(app_url, "Open happen →")}
+      {_divider()}
+      <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.45);line-height:1.6;">
+        After {when}, Premium continues at {html.escape(price_text)} unless you cancel.
+        We'll email you 3 days before. Cancel any time in happen under Account, then Manage billing.</p>
+    """
+    return _BASE.format(year=_year(), subject=TRIAL_PASS_SUBJECT, body=body, frontend_url=frontend_url)
+
+
+def trial_reminder_html(name: str, ends, price_text: str, app_url: str, frontend_url: str) -> str:
+    first = html.escape((name or "there").split()[0])
+    when = _date(ends)
+    body = f"""
+      <h1 style="margin:0 0 10px;font-size:24px;font-weight:800;color:#ffffff;letter-spacing:-0.4px;">
+        Your free month ends on {when}</h1>
+      <p style="margin:0 0 14px;font-size:15px;color:rgba(255,255,255,0.65);line-height:1.65;">
+        Hi {first}, a heads-up: your free month of happen Premium ends on
+        <strong style="color:#fff;">{when}</strong>. After that, Premium continues at
+        {html.escape(price_text)} on the card you added.</p>
+      <p style="margin:0 0 4px;font-size:15px;color:rgba(255,255,255,0.65);line-height:1.65;">
+        Happy to keep it? You don't need to do anything. Rather not? Cancel before {when}
+        in happen under Account, then Manage billing, and you won't be charged.</p>
+      {_btn(app_url, "Open happen →")}
+    """
+    return _BASE.format(year=_year(), subject=TRIAL_REMINDER_SUBJECT, body=body, frontend_url=frontend_url)

@@ -79,6 +79,15 @@
 
   <section><h2>Voice</h2><div class="tiles" id="voice" style="margin:0"></div></section>
 
+  <section><h2>Website <span class="small">(madehappen.com · counts only, no cookies · a visit = one browser tab session)</span></h2>
+    <div class="tiles" id="siteTiles" style="margin:0 0 12px"></div>
+    <p class="small" style="margin:0 0 4px">Homepage visits (bars) and new accounts (number above) per day</p>
+    <div class="chart" id="siteChart"></div>
+    <table style="margin-top:14px"><thead><tr><th>Where visitors came from</th><th class="num">Visits</th><th class="num">Sign-up clicks</th><th class="num">Accounts made</th></tr></thead><tbody id="siteSources"></tbody></table>
+    <table style="margin-top:12px"><thead><tr><th>What they click on the homepage</th><th class="num">Clicks</th></tr></thead><tbody id="siteClicks"></tbody></table>
+    <p class="small" id="siteDevices" style="margin-top:8px"></p>
+  </section>
+
   <section><h2>Plan your year <span class="small">(madehappen.com/plan · counts only, no cookies)</span></h2>
     <div class="tiles" id="planTiles" style="margin:0 0 12px"></div>
     <table><thead><tr><th>Step</th><th class="num">Visits</th><th class="num">Of starts</th><th style="width:40%"></th></tr></thead><tbody id="planFunnel"></tbody></table>
@@ -192,6 +201,7 @@
     tile(v, data.voice.studio_minutes, 'Natural voice minutes heard'); tile(v, data.voice.standard_minutes, 'Standard voice minutes heard');
     tile(v, data.voice.users, 'People who heard voice'); tile(v, data.voice.voice_mode_turns, 'Messages sent in voice mode');
     renderPlan();
+    renderSite();
     renderUsers();
   }
 
@@ -236,6 +246,40 @@
     if (!(p.runs || []).length) { var tr = el('tr'), td = el('td', null, 'Nobody yet in this period.'); td.setAttribute('colspan', '5'); tr.appendChild(td); rb.appendChild(tr); }
   }
 
+  function renderSite() {
+    var w = data.site; if (!w) return;
+    var t = $('siteTiles'); t.textContent = '';
+    var pct = function (a, b) { return b ? Math.round(a / b * 100) + '%' : '—'; };
+    tile(t, w.home_visits, 'Homepage visits');
+    tile(t, w.signup_clicks, 'Clicked sign up');
+    tile(t, pct(w.signup_clicks, w.home_visits), 'Of homepage visits');
+    tile(t, w.signups, 'New accounts');
+    tile(t, pct(w.verified, w.signups), 'Verified their email');
+    tile(t, w.trials, 'Started free month');
+    tile(t, w.paying, 'Now paying');
+    var ch = $('siteChart'); ch.textContent = '';
+    var max = Math.max.apply(null, [1].concat(w.daily.map(function (d) { return d.visits; })));
+    w.daily.forEach(function (d) {
+      var b = el('div'); b.style.height = Math.max(2, d.visits / max * 100) + '%';
+      b.setAttribute('data-tip', d.day + ': ' + d.visits + ' visits, ' + d.signups + ' new accounts');
+      if (d.signups) b.style.background = 'linear-gradient(to top, var(--accent) 80%, #16a34a 80%)';
+      ch.appendChild(b);
+    });
+    var sb = $('siteSources'); sb.textContent = '';
+    w.sources.forEach(function (r) {
+      var tr = el('tr'); tr.appendChild(el('td', null, r.source));
+      ['visits', 'signup_clicks', 'signups'].forEach(function (k) { tr.appendChild(el('td', { class: 'num' }, r[k])); });
+      sb.appendChild(tr);
+    });
+    if (!w.sources.length) { var tr0 = el('tr'), td0 = el('td', null, 'Nothing yet in this period.'); td0.setAttribute('colspan', '4'); tr0.appendChild(td0); sb.appendChild(tr0); }
+    var cb = $('siteClicks'); cb.textContent = '';
+    w.clicks.forEach(function (c) { var tr = el('tr'); tr.appendChild(el('td', null, c.label)); tr.appendChild(el('td', { class: 'num' }, c.count)); cb.appendChild(tr); });
+    var dv = w.devices || {}, tot = Object.keys(dv).reduce(function (a, k) { return a + dv[k]; }, 0);
+    $('siteDevices').textContent = tot ? 'Devices: ' + Object.keys(dv).map(function (k) { return k + ' ' + pct(dv[k], tot); }).join(' · ') : '';
+    var pg = w.pages || {};
+    if (Object.keys(pg).length) $('siteDevices').textContent += (tot ? '   ·   ' : '') + 'Page visits: ' + Object.keys(pg).map(function (k) { return k + ' ' + pg[k]; }).join(', ');
+  }
+
   function renderUsers() {
     var q = $('filter').value.trim().toLowerCase();
     var rows = data.users.filter(function (u) { return !q || (u.email + ' ' + u.name).toLowerCase().indexOf(q) >= 0; });
@@ -244,6 +288,8 @@
     rows.forEach(function (u) {
       var tr = el('tr'), who = el('td');
       who.appendChild(el('div', null, u.name)); who.appendChild(el('div', { class: 'small' }, u.email + (u.verified ? '' : ' · unverified')));
+      if (u.source) who.appendChild(el('div', { class: 'small' }, 'Came from: ' + u.source));
+      if (u.card_trial_ends) who.appendChild(el('div', { class: 'small' }, 'Free month until ' + date(u.card_trial_ends)));
       var mods = Object.keys(u.modules).sort(function (a, b) { return u.modules[b] - u.modules[a]; }).map(function (k) { return k + ' ' + u.modules[k]; }).join(', ');
       if (mods) who.appendChild(el('div', { class: 'mods' }, mods));
       tr.appendChild(who);

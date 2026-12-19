@@ -201,3 +201,6 @@
 .pyy-modal__no { display: block; margin: 8px auto 0; }
 [data-theme="light"] .pyy-modal__card { background: #fffdf9; }
 @media print { .pyy-modal { display: none !important; } }
+.pyy-modal__note { margin: 12px 0 4px; }
+.pyy-modal__forgot { display: inline-block; margin-top: 6px; font-size: 13px; color: #fb923c; }
+[data-theme="light"] .pyy-modal__forgot { color: #c2410c; }

@@ -217,6 +217,8 @@ class User(db.Model):
     card_trial_at = db.Column(db.DateTime, nullable=True)
     card_trial_ends = db.Column(db.DateTime, nullable=True)
     card_trial_reminded = db.Column(db.Boolean, default=False)
+    # Where they first came from before signing up (google, instagram, plan...).
+    signup_source = db.Column(db.String(40), nullable=True)
 
     tasks = db.relationship('Task', backref='user', lazy=True, cascade='all, delete-orphan')
     done_tasks = db.relationship('DoneTask', backref='user', lazy=True, cascade='all, delete-orphan')
@@ -613,6 +615,20 @@ class PendingPlan(db.Model):
     data = db.Column(db.Text, nullable=False, default='{}')
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     claimed_by = db.Column(db.Integer, nullable=True)
+
+
+class SiteStat(db.Model):
+    """Website counts per day: visits per page, where visitors came from,
+    device type and what they clicked. Counts only; no cookies, nothing
+    that identifies a person."""
+    __tablename__ = 'site_stat'
+    id = db.Column(db.Integer, primary_key=True)
+    day = db.Column(db.String(10), nullable=False, index=True)
+    page = db.Column(db.String(20), nullable=False)
+    event = db.Column(db.String(20), nullable=False)      # visit, source, device, click, signup_click
+    key = db.Column(db.String(80), nullable=False, default='')
+    count = db.Column(db.Integer, nullable=False, default=0)
+    __table_args__ = (db.UniqueConstraint('day', 'page', 'event', 'key', name='uq_site_stat'),)
 
 
 class PlanRun(db.Model):
@@ -1412,6 +1428,7 @@ def register():
         email=email,
         name=data['name'].strip(),
         password_hash=generate_password_hash(data['password']),
+        signup_source=normalize_source(data.get('source')) if data.get('source') else None,
     )
     db.session.add(user)
     db.session.flush()  # get user.id before commit
@@ -2730,6 +2747,116 @@ PLAN_EXTRA = [
 PLAN_EVENTS = {e for e, _ in PLAN_FUNNEL + PLAN_EXTRA}
 
 
+# === Website counts (homepage, about, help, /plan) ===
+
+SITE_PAGES = {'home', 'about', 'help', 'plan', 'privacy', 'terms'}
+_SOURCE_MAP = [
+    (r'(^|\.)google\.', 'google'), (r'(^|\.)bing\.com$', 'bing'), (r'duckduckgo', 'duckduckgo'),
+    (r'(^|\.)(t\.co|twitter\.com|x\.com)$', 'x / twitter'), (r'facebook\.com$|^fb\.', 'facebook'),
+    (r'instagram\.com$', 'instagram'), (r'linkedin\.com$|^lnkd\.in$', 'linkedin'),
+    (r'reddit\.com$', 'reddit'), (r'tiktok\.com$', 'tiktok'), (r'youtube\.com$|^youtu\.be$', 'youtube'),
+    (r'chatgpt\.com$|openai\.com$', 'chatgpt'), (r'perplexity\.ai$', 'perplexity'),
+    (r'claude\.ai$', 'claude'), (r'mail\.|gmail|outlook|yahoo', 'email'),
+    (r'madehappen\.com$|railway\.app$|^localhost$|^127\.0\.0\.1$', 'internal'),
+]
+
+
+def normalize_source(raw):
+    """A short, tidy label for where someone came from."""
+    s_ = re.sub(r'[^a-z0-9._ /-]', '', str(raw or '').strip().lower())[:60]
+    if not s_ or s_ == 'direct':
+        return 'direct'
+    host = re.sub(r'^www\.', '', s_)
+    for pat, label in _SOURCE_MAP:
+        if re.search(pat, host):
+            return label
+    return host[:40]
+
+
+def _site_count(day, page, event, key):
+    row = SiteStat.query.filter_by(day=day, page=page, event=event, key=key).first()
+    if row is None:
+        row = SiteStat(day=day, page=page, event=event, key=key, count=0)
+        db.session.add(row)
+    row.count = (row.count or 0) + 1
+
+
+@app.route('/api/site/event', methods=['POST'])
+@limiter.limit('60 per minute')
+def site_event():
+    """Count a website visit or click. No cookies; nothing about the person."""
+    d = request.get_json(silent=True) or {}
+    page = str(d.get('page') or '')
+    event = str(d.get('event') or '')
+    if page not in SITE_PAGES or event not in ('visit', 'click'):
+        return jsonify({'error': 'Unknown event'}), 400
+    src = normalize_source(d.get('src'))
+    device = d.get('device') if d.get('device') in ('phone', 'tablet', 'desktop') else 'unknown'
+    day = datetime.utcnow().strftime('%Y-%m-%d')
+    try:
+        if event == 'visit':
+            _site_count(day, page, 'visit', '')
+            _site_count(day, page, 'source', src)
+            _site_count(day, page, 'device', device)
+        else:
+            key = ' '.join(str(d.get('key') or '').split())[:80]
+            if not key:
+                return jsonify({'ok': True})
+            _site_count(day, page, 'click', key)
+            if re.search(r'(sign ?up|get started|start free|try|create|register)', key, re.I):
+                _site_count(day, page, 'signup_click', src)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+    return jsonify({'ok': True})
+
+
+def _site_stats(since, users):
+    rows = SiteStat.query.filter(SiteStat.day >= since).all()
+    pages, sources, devices, clicks, signup_clicks, daily = {}, {}, {}, {}, {}, {}
+    for r in rows:
+        if r.event == 'visit':
+            pages[r.page] = pages.get(r.page, 0) + r.count
+            if r.page == 'home':
+                daily[r.day] = daily.get(r.day, 0) + r.count
+        elif r.event == 'source':
+            sources.setdefault(r.key, {'source': r.key, 'visits': 0, 'signup_clicks': 0, 'signups': 0})
+            sources[r.key]['visits'] += r.count
+        elif r.event == 'device':
+            devices[r.key] = devices.get(r.key, 0) + r.count
+        elif r.event == 'click' and r.page == 'home':
+            clicks[r.key] = clicks.get(r.key, 0) + r.count
+        elif r.event == 'signup_click':
+            signup_clicks[r.key] = signup_clicks.get(r.key, 0) + r.count
+    since_dt = datetime.strptime(since, '%Y-%m-%d')
+    new_users = [u for u in users if u.created_at and u.created_at >= since_dt]
+    for k, n in signup_clicks.items():
+        sources.setdefault(k, {'source': k, 'visits': 0, 'signup_clicks': 0, 'signups': 0})['signup_clicks'] = n
+    for u in new_users:
+        k = u.signup_source or 'unknown'
+        sources.setdefault(k, {'source': k, 'visits': 0, 'signup_clicks': 0, 'signups': 0})['signups'] += 1
+    signups_daily = {}
+    for u in new_users:
+        d = u.created_at.strftime('%Y-%m-%d')
+        signups_daily[d] = signups_daily.get(d, 0) + 1
+    home = pages.get('home', 0)
+    signup_click_total = sum(signup_clicks.values())
+    return {
+        'pages': pages,
+        'home_visits': home,
+        'signup_clicks': signup_click_total,
+        'signups': len(new_users),
+        'verified': sum(1 for u in new_users if u.email_verified),
+        'paying': sum(1 for u in new_users if u.stripe_subscription_id),
+        'trials': sum(1 for u in new_users if u.card_trial_at),
+        'sources': sorted(sources.values(), key=lambda x: (-x['visits'], -x['signups'])),
+        'devices': devices,
+        'clicks': [{'label': k, 'count': v} for k, v in sorted(clicks.items(), key=lambda kv: -kv[1])[:20]],
+        'daily': [{'day': d, 'visits': daily.get(d, 0), 'signups': signups_daily.get(d, 0)}
+                  for d in sorted(set(daily) | set(signups_daily))],
+    }
+
+
 @app.route('/api/plan/event', methods=['POST'])
 @limiter.limit('120 per minute')
 def plan_event():
@@ -2921,6 +3048,7 @@ def admin_usage():
                   'voice_mode_turns': sum(u['voice_turns'] for u in per_user.values())},
         'daily': [{'day': d, **v} for d, v in sorted(daily.items())],
         'plan': _plan_stats(since),
+        'site': _site_stats(since, users),
         'users': [{
             'id': u.id, 'email': u.email, 'name': u.name, 'tier': u.tier,
             'paying': bool(u.stripe_subscription_id),
@@ -2929,6 +3057,8 @@ def admin_usage():
                              {'sent': min(u.trial_step or 0, 11), 'of': 11,
                               'off': bool(u.trial_emails_off)}),
             'joined': iso(u.created_at), 'verified': bool(u.email_verified),
+            'source': u.signup_source or '',
+            'card_trial_ends': iso(u.card_trial_ends) if u.card_trial_ends else None,
             'last_active': per_user.get(u.id, {}).get('last_active'),
             'active_days': per_user.get(u.id, {}).get('active_days', 0),
             'messages': per_user.get(u.id, {}).get('messages', 0),
@@ -4560,6 +4690,7 @@ def migrate_db():
             'ALTER TABLE "user" ADD COLUMN card_trial_at TIMESTAMP',
             'ALTER TABLE "user" ADD COLUMN card_trial_ends TIMESTAMP',
             'ALTER TABLE "user" ADD COLUMN card_trial_reminded BOOLEAN DEFAULT FALSE',
+            'ALTER TABLE "user" ADD COLUMN signup_source VARCHAR(40)',
             # Encrypted notes are longer than the 500 characters the column allowed.
             'ALTER TABLE coach_memory ALTER COLUMN content TYPE TEXT',
         ]:
@@ -5173,7 +5304,8 @@ def _trial_offer(user):
 def _new_plan_account(email, name):
     import secrets
     user = User(email=email, name=(name or email.split('@')[0])[:100],
-                password_hash=generate_password_hash(secrets.token_urlsafe(32)))
+                password_hash=generate_password_hash(secrets.token_urlsafe(32)),
+                signup_source='plan')
     db.session.add(user)
     db.session.flush()
     db.session.add(Hat(user_id=user.id, name='Main Hat', emoji='🎩', color='#667eea', position=0))

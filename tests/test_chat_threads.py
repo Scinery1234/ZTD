@@ -59,6 +59,7 @@ class FakeMessages:
 class FakeClient:
     def __init__(self, script):
         self.messages = FakeMessages(script)
+        self.beta = type('Beta', (), {'messages': self.messages})()  # client.beta.messages
 
 
 class ChatThreadTests(unittest.TestCase):

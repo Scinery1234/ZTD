@@ -66,6 +66,7 @@ class FakeMessages:
 class FakeClient:
     def __init__(self, script):
         self.messages = FakeMessages(script)
+        self.beta = type('Beta', (), {'messages': self.messages})()  # client.beta.messages
 
 
 class CoachingServiceTests(unittest.TestCase):
@@ -159,7 +160,8 @@ class CoachingServiceTests(unittest.TestCase):
         prompt = self.svc._system_prompt(self.user, COACHES['exec'], 'exec')
         self.assertIn('quietly save each clear task', prompt)
         self.assertIn("Don't ask first", prompt)
-        self.assertIn('Never give advice', prompt)
+        self.assertIn('executive dysfunction', prompt)
+        self.assertIn('gentle on-ramp', prompt)      # helps, not just sits with it
         self.assertIn('REMEMBER: you are the Executive Function Coach', prompt)
         # The shared solution-focused style and "offer first" rule are left out.
         self.assertNotIn('On 0–10', prompt)
@@ -172,8 +174,27 @@ class CoachingServiceTests(unittest.TestCase):
         for cid in ('action', 'charge', 'guide'):
             prompt = self.svc._system_prompt(self.user, COACHES[cid], cid)
             self.assertIn('OFFER FIRST', prompt, cid)
-            self.assertIn('On 0–10', prompt, cid)
             self.assertNotIn('REMEMBER: you are the Executive Function Coach', prompt, cid)
+        self.assertIn('On 0–10', self.svc._system_prompt(self.user, COACHES['guide'], 'guide'))
+
+    def test_each_coachs_method_comes_last_and_wins(self):
+        for cid, c in COACHES.items():
+            prompt = self.svc._system_prompt(self.user, c, cid)
+            method_at = prompt.index('YOUR METHOD: you are')
+            self.assertGreater(prompt.index(c['system'][:60]), method_at, cid)
+            self.assertGreater(method_at, prompt.index('TASK AWARENESS'), cid)
+            self.assertIn('this wins', prompt, cid)
+        # Specialists no longer get the shared solution-focused style.
+        for cid in ('cbt', 'action', 'charge', 'recovery', 'clarity'):
+            self.assertNotIn('On 0–10', self.svc._system_prompt(self.user, COACHES[cid], cid), cid)
+
+    def test_first_reply_keeps_the_opening_question(self):
+        msgs = self.svc._build_messages(
+            [{'role': 'assistant', 'content': "What's one thing you're glad you did this year?"}],
+            'coding')
+        self.assertEqual(msgs[0]['role'], 'user')
+        self.assertIn("glad you did this year", msgs[1]['content'])
+        self.assertTrue(msgs[-1]['content'].endswith('coding'))
 
     # ---- message assembly ----
     def test_build_messages_appends_user_turn_last(self):
@@ -305,7 +326,10 @@ class CoachTaskEditTests(unittest.TestCase):
             s.run(self.user, coach_id, 'what is in my studies hat?', [], hat_id=self.hat.id)
             system = s.client.messages.calls[0]['system']
             self.assertIn(f'id {studies.id}: Studies', system, coach_id)
-            self.assertIn('Book dentist · hat: Studies', system, coach_id)
+            if coach_id == 'cbt':      # a summary: counts per hat, not the list
+                self.assertIn('Studies: 1', system)
+            else:
+                self.assertIn('Book dentist · hat: Studies', system, coach_id)
             self.assertIn('currently in the "Main Hat" hat', system, coach_id)
 
     def test_coach_saves_into_the_named_hat(self):
@@ -479,9 +503,9 @@ class CoachTaskEditTests(unittest.TestCase):
         self.assertNotIn('recommend_module', names2)
 
     def test_every_coach_is_strengths_based_and_solution_focused(self):
-        # Except the Executive Function Coach, which listens instead of
-        # steering towards next steps (see test_exec_coach_listens...).
-        for coach_id in [c for c in COACHES if c != 'exec']:
+        # Only the main coach now: the shared style made every specialist
+        # sound the same, so each follows its own method (see below).
+        for coach_id in ['guide']:
             s = self.svc([final_response('Hi.')])
             s.run(self.user, coach_id, 'hello', [])
             system = s.client.messages.calls[0]['system']
@@ -490,13 +514,13 @@ class CoachTaskEditTests(unittest.TestCase):
 
     def test_replies_short_and_shorter_when_read_aloud(self):
         s = self.svc([final_response('Hi.')])
-        s.run(self.user, 'action', 'hello', [])
+        s.run(self.user, 'guide', 'hello', [])
         plain = s.client.messages.calls[0]['system']
         self.assertIn('two to four sentences', plain)
         self.assertNotIn('being read aloud', plain)
         s = self.svc([final_response('Hi.')])
         s.run(self.user, 'exec', 'hello', [])
-        self.assertIn('one to three sentences', s.client.messages.calls[0]['system'])
+        self.assertIn('Usually two to four sentences', s.client.messages.calls[0]['system'])
         s = self.svc([final_response('Hi.')])
         s.run(self.user, 'exec', 'hello', [], voice=True)
         self.assertIn('being read aloud', s.client.messages.calls[0]['system'])

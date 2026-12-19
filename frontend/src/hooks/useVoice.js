@@ -395,6 +395,8 @@ export function useVoice() {
 
   const startListening = useCallback((onFinal) => {
     if (!SpeechRec) return;
+    // Barge-in: the person is about to talk, so stop reading aloud.
+    stop();
     const st = { wanted: true, timer: null, onFinal, lastFinal: '' };
     listenRef.current = st;
     const armSilence = () => {
@@ -417,6 +419,8 @@ export function useVoice() {
           const r = e.results[i];
           const text = (r?.[0]?.transcript || '').trim();
           if (!text) continue;
+          // They're talking: silence any reply that started reading since.
+          if (playToken.current !== st.heardToken) { stop(); st.heardToken = playToken.current; }
           if (r.isFinal) {
             // Some Android builds repeat everything said so far in each
             // final result; keep only what's new.
@@ -450,7 +454,7 @@ export function useVoice() {
     setListening(true);
     armSilence();
     begin();
-  }, [endListening]);
+  }, [endListening, stop]);
 
   const stopListening = endListening;
 

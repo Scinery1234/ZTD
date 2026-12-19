@@ -57,6 +57,7 @@ class FakeMessages:
 class FakeClient:
     def __init__(self, *a, **kw):
         self.messages = FakeMessages()
+        self.beta = type('Beta', (), {'messages': self.messages})()  # client.beta.messages
 
 
 # ── the clock itself ─────────────────────────────────────────────────────────

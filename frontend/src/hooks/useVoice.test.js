@@ -20,8 +20,15 @@ class FakeRec {
 }
 
 let useVoice;
+let cancelled = 0;
 beforeAll(() => {
   global.IS_REACT_ACT_ENVIRONMENT = true;
+  // A device voice that never finishes on its own, so "stopped" is visible.
+  window.speechSynthesis = {
+    getVoices: () => [], addEventListener() {}, removeEventListener() {},
+    speak(u) { if (u.onstart) u.onstart(); }, cancel() { cancelled += 1; },
+  };
+  window.SpeechSynthesisUtterance = function U(t) { this.text = t; };
   window.webkitSpeechRecognition = FakeRec;
   ({ useVoice } = require('./useVoice'));   // after the fake is in place
 });
@@ -78,5 +85,20 @@ test('gives up when the mic is not allowed', () => {
   act(() => { instances[0].onerror({ error: 'not-allowed' }); instances[0].onend(); jest.advanceTimersByTime(500); });
   expect(ref.listening).toBe(false);
   expect(instances).toHaveLength(1);
+  unmount();
+});
+
+test('reading aloud stops as soon as the person starts talking', () => {
+  const { ref, unmount } = mount();
+  act(() => ref.speak('Here is a long reply being read out'));
+  const before = cancelled;
+  act(() => ref.startListening(() => {}));     // tapping the mic
+  expect(cancelled).toBeGreaterThan(before);
+  // A reply that starts reading while the mic is open stops when they speak.
+  act(() => ref.speak('Another reply'));
+  const mid = cancelled;
+  act(() => instances[instances.length - 1].say('wait', false));
+  expect(cancelled).toBeGreaterThan(mid);
+  act(() => ref.stopListening());
   unmount();
 });

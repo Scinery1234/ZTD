@@ -336,7 +336,7 @@ export const api = {
   // Plan your year (/plan)
   getPlan: () => apiFetch('/plan'),
   // Counts only (no content, no cookies) for the admin panel's /plan funnel.
-  planEvent: (event) => apiFetch('/plan/event', { method: 'POST', body: JSON.stringify({ event }) }).catch(() => {}),
+  planEvent: (event, extra) => apiFetch('/plan/event', { method: 'POST', body: JSON.stringify({ event, ...(extra || {}) }) }).catch(() => {}),
   planFocusIdeas: (body) => apiFetch('/plan/focus-ideas', { method: 'POST', timeoutMs: AI_TIMEOUT_MS, body: JSON.stringify(body) }),
   planHabitHelp: (body) => apiFetch('/plan/habit-help', { method: 'POST', timeoutMs: AI_TIMEOUT_MS, body: JSON.stringify(body) }),
   savePlan: (body) => apiFetch('/plan', { method: 'POST', body: JSON.stringify({ ...body, timezone: userTimezone() }) }),

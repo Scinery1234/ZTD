@@ -609,6 +609,24 @@ class PendingPlan(db.Model):
     claimed_by = db.Column(db.Integer, nullable=True)
 
 
+class PlanRun(db.Model):
+    """One person's go at /plan: the name they gave and how far they got, so
+    the admin panel can show who used it. Never what they wrote. Deleted after
+    60 days. run_id is a random id the page makes when they press Start."""
+    __tablename__ = 'plan_run'
+    id = db.Column(db.Integer, primary_key=True)
+    run_id = db.Column(db.String(40), unique=True, nullable=False, index=True)
+    name = db.Column(db.String(40), nullable=True)
+    user_id = db.Column(db.Integer, nullable=True, index=True)
+    furthest = db.Column(db.String(30), nullable=True)
+    furthest_rank = db.Column(db.Integer, default=0, nullable=False)
+    finished = db.Column(db.Boolean, default=False, nullable=False)
+    emailed = db.Column(db.Boolean, default=False, nullable=False)
+    signed_up = db.Column(db.Boolean, default=False, nullable=False)
+    started_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 class PlanStat(db.Model):
     """Counts for the /plan activity: how many people reached each step, per
     day. Counts only, never what anyone wrote; no cookies. user_id is 0 for
@@ -1658,7 +1676,7 @@ def delete_account():
     for model in (GoalMilestone, Goal, CoachMemory, TimeboxDismissed,
                   ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarBusy, CalendarOrphan,
                   CalendarConnection,
-                  VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder, VoicePlan, YearPlan, PlanStat):
+                  VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder, VoicePlan, YearPlan, PlanStat, PlanRun):
         model.query.filter_by(user_id=user_id).delete(synchronize_session=False)
 
     db.session.delete(user)
@@ -2696,7 +2714,8 @@ PLAN_EVENTS = {e for e, _ in PLAN_FUNNEL + PLAN_EXTRA}
 @app.route('/api/plan/event', methods=['POST'])
 @limiter.limit('120 per minute')
 def plan_event():
-    """Count one /plan event. Works signed in or not; stores no content."""
+    """Count one /plan event. Works signed in or not. Keeps the name they gave
+    and how far they got (see PlanRun), never what they wrote."""
     event = ((request.json or {}).get('event') or '').strip()
     if event not in PLAN_EVENTS:
         return jsonify({'error': 'Unknown event'}), 400
@@ -2717,7 +2736,45 @@ def plan_event():
         db.session.commit()
     except Exception:
         db.session.rollback()      # a race on the first count of the day: fine to drop
+    _record_plan_run(request.json or {}, event, user_id)
     return jsonify({'ok': True})
+
+
+# Steps in order, for "how far did they get".
+_PLAN_RANK = {e: i for i, (e, _) in enumerate(PLAN_FUNNEL)}
+_RUN_ID_RE = re.compile(r'^[a-z0-9]{8,40}$')
+
+
+def _record_plan_run(data, event, user_id):
+    """Keep one row per go at /plan: their name and the furthest step."""
+    run_id = str(data.get('run') or '')
+    if not _RUN_ID_RE.match(run_id):
+        return
+    name = ' '.join(str(data.get('name') or '').split())[:40] or None
+    try:
+        now = datetime.utcnow()
+        PlanRun.query.filter(PlanRun.updated_at < now - timedelta(days=60)).delete()
+        row = PlanRun.query.filter_by(run_id=run_id).first()
+        if row is None:
+            row = PlanRun(run_id=run_id, started_at=now, furthest_rank=0)
+            db.session.add(row)
+        if name:
+            row.name = name
+        if user_id:
+            row.user_id = user_id
+        rank = _PLAN_RANK.get(event)
+        if rank is not None and rank >= (row.furthest_rank or 0):
+            row.furthest_rank, row.furthest = rank, event
+        if event == 'finish':
+            row.finished = True
+        elif event == 'emailed':
+            row.emailed = True
+        elif event in ('account_created', 'claimed'):
+            row.signed_up = True
+        row.updated_at = now
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
 
 
 def _plan_stats(since):
@@ -2742,7 +2799,20 @@ def _plan_stats(since):
         'started': started,
         'plans_saved': plans,
         'plans_total': YearPlan.query.count(),
+        'runs': _plan_runs(since),
     }
+
+
+def _plan_runs(since, limit=100):
+    labels = dict(PLAN_FUNNEL)
+    rows = (PlanRun.query.filter(PlanRun.started_at >= datetime.strptime(since, '%Y-%m-%d'))
+            .order_by(PlanRun.started_at.desc()).limit(limit).all())
+    return [{'name': r.name or '—', 'furthest': labels.get(r.furthest, '—'),
+             'step': r.furthest_rank or 0, 'of': len(PLAN_FUNNEL) - 1,
+             'finished': r.finished, 'emailed': r.emailed, 'signed_up': r.signed_up,
+             'signed_in': bool(r.user_id),
+             'started': r.started_at.isoformat() + 'Z' if r.started_at else None,
+             'last_seen': r.updated_at.isoformat() + 'Z' if r.updated_at else None} for r in rows]
 
 
 @app.route('/api/admin/usage', methods=['GET'])

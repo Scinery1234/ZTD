@@ -79,17 +79,24 @@
 }
 
 .pyy-tip {
-  display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: start;
-  margin: 24px 0 8px; padding: 12px 14px; border-radius: 12px; font-size: 14px; line-height: 1.5;
-  background: rgba(251, 191, 36, 0.08); border: 1px dashed rgba(251, 191, 36, 0.4);
+  margin: 28px 0 8px; padding: 16px; border-radius: 14px; font-size: 14px; line-height: 1.5;
+  background: rgba(251, 191, 36, 0.07); border: 1px solid rgba(251, 191, 36, 0.3);
 }
-.pyy-tip__icon { font-size: 16px; }
-.pyy-tip__text { display: block; }
+.pyy-tip__kicker {
+  margin: 0; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #fb923c;
+}
+.pyy-tip__title { margin: 2px 0 4px; font-size: 17px; }
+.pyy-tip__text { margin: 0 0 12px; }
+.pyy-tip__img {
+  display: block; width: 100%; max-width: 380px; height: auto; margin: 0 0 12px;
+  border-radius: 10px; border: 1px solid rgba(0, 0, 0, 0.08); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+}
 .pyy-tip__save {
-  grid-column: 2; justify-self: start; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  display: inline-block; margin-top: 4px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
   padding: 4px 10px; border-radius: 999px; color: inherit;
   border: 1px solid rgba(255, 255, 255, 0.2); background: none;
 }
+.pyy-about { margin-top: 14px; font-size: 14px; }
 .pyy-tip__save--on { background: rgba(249, 115, 22, 0.2); border-color: #f97316; }
 
 .pyy-nav { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
@@ -151,7 +158,8 @@
 [data-theme="light"] .pyy-card { background: #fffdf9; }
 [data-theme="light"] .pyy-setup { background: #fff7ed; }
 [data-theme="light"] .pyy-card__focus { border-top-color: rgba(0, 0, 0, 0.08); }
-[data-theme="light"] .pyy-link, [data-theme="light"] .pyy-try a, [data-theme="light"] .pyy-card__area { color: #c2410c; }
+[data-theme="light"] .pyy-tip { background: #fffbeb; }
+[data-theme="light"] .pyy-link, [data-theme="light"] .pyy-tip__kicker, [data-theme="light"] .pyy-try a, [data-theme="light"] .pyy-card__area { color: #c2410c; }
 
 @media print {
   .pyy-topbar, .pyy-nav, .pyy-tip, .pyy-progress { display: none !important; }

@@ -15,33 +15,49 @@ import './PlanYourYear.css';
 const DRAFT_KEY = 'mh_plan_draft_v1';
 const LT_KEY = 'mh_loose_threads';
 const MAX_FOCUSES = 3;
-const DEFAULT_AREAS = ['Work', 'Study', 'Health', 'Home', 'People', 'Money', 'Creativity', 'Rest'];
+const DEFAULT_AREAS = ['Career', 'Health', 'Relationships', 'Family', 'Friends', 'Finances',
+  'Home', 'Personal growth', 'Fun & recreation', 'Study'];
 
+// Suggestions for the aspiration step, only for areas we know. Areas the
+// person types themselves get none: generic lines read as filler.
 const STARTERS = {
-  work: ['I feel on top of my work, not behind', 'I finished a project I’m proud of'],
-  study: ['I keep up without cramming', 'I passed what I set out to'],
+  career: ['I feel on top of my work, not behind', 'I finished a project I’m proud of', 'I’m moving towards a job I want'],
   health: ['I have more energy', 'I feel strong in my body', 'I sleep well most nights'],
+  relationships: ['My partner and I make real time for each other', 'I feel close to the people I love'],
+  family: ['I see my family regularly', 'I’m the parent, child or sibling I want to be'],
+  friends: ['I see my friends regularly', 'I keep in touch without feeling guilty'],
+  finances: ['I know where my money goes', 'I have a small safety net', 'I pay bills on time'],
   home: ['My home feels calm to come back to', 'I can find things when I need them'],
-  people: ['I see the people I love regularly', 'I feel close to my family'],
-  money: ['I know where my money goes', 'I have a small safety net'],
-  creativity: ['I make things regularly', 'I finished a creative project'],
-  rest: ['I have real downtime every week', 'I rest without feeling guilty'],
+  'personal growth': ['I’m learning something I care about', 'I read more'],
+  'fun & recreation': ['I make time for things I enjoy', 'I finished a creative project'],
+  study: ['I keep up without cramming', 'I passed what I set out to'],
 };
-const starterFor = (area) => STARTERS[(area || '').trim().toLowerCase().split(' ')[0]]
-  || ['I feel calmer about this part of my life', 'This part of my life feels on track'];
+const starterFor = (area) => STARTERS[(area || '').trim().toLowerCase()] || [];
 
+// One happen feature per step: what it is, what it does, and a picture of it.
 const TIPS = {
-  hats: { title: 'Hats', href: '/app', text: 'Switch hats at the top of the app to see just one area of life at a time.' },
-  clarity: { title: 'Clarity Compass', href: '/app?coach=clarity', text: 'Not sure what you want? Clarity Compass walks you through it step by step.' },
-  lt: { title: 'Loose Threads', href: '/app', text: 'When distractions or new ideas pop up while you work on your goal, jot them in Loose Threads. They’re out of your head, ready to organise or turn into tasks later.' },
-  daily: { title: 'Repeating tasks', href: '/app', text: 'Add any repeating task by typing ~daily or ~weekly, like “walk ~daily”.' },
-  action: { title: '⚡ Stuck + Action Coach', href: '/app?coach=action', text: 'On a can’t-start day, tap ⚡ Stuck on any task and the Action Coach helps you begin.' },
-  exec: { title: 'Executive Function Coach', href: '/app?coach=exec', text: 'When things keep slipping, the Executive Function Coach helps you untangle what’s getting in the way.' },
-  cbt: { title: 'CBT Coach', href: '/app?coach=cbt', text: 'If “I always fail at this” shows up, the CBT Coach helps you look at it more kindly.' },
-  recovery: { title: 'Recovery Coach', href: '/app?coach=recovery', text: 'On empty-tank days, the Recovery Coach helps you rest without guilt.' },
-  charge: { title: 'Reducing the Charge', href: '/app?coach=charge', text: 'When you’re dreading it, Reducing the Charge helps settle the feeling before you act.' },
-  plan: { title: 'Plan my day', href: '/app', text: 'Plan my day fits your step into a realistic day each morning.' },
-  coach: { title: 'Your coach', href: '/app?coach=guide', text: 'Your coach can see your goals. Ask it to break one into milestones, or just “how am I going?”' },
+  hats: { title: 'Hats', href: '/app', img: '/plan-tips/hats.png',
+    text: 'Each area of life gets its own hat. Tap one to see only that part of your life, so the rest isn’t shouting at you.' },
+  clarity: { title: 'Clarity Compass', href: '/app?coach=clarity', img: '/plan-tips/coach-clarity.png',
+    text: 'An AI coach that asks one question at a time until you know what you actually want.' },
+  lt: { title: 'Loose Threads', href: '/app', img: '/plan-tips/loose-threads.png',
+    text: 'A notepad beside your tasks. When a distraction or new idea pops up, jot it there and get back to what you were doing. Sort them later.' },
+  daily: { title: 'Repeating tasks', href: '/app', img: '/plan-tips/daily.png',
+    text: 'Your habit shows up on your list on the days it’s due. Type ~daily or ~weekly after any task to make it repeat.' },
+  action: { title: '⚡ Stuck', href: '/app?coach=action', img: '/plan-tips/stuck.png',
+    text: 'Every task has a ⚡ Stuck button. Tap it and the Action Coach shrinks the task until it’s easy to start.' },
+  exec: { title: 'Executive Function Coach', href: '/app?coach=exec', img: '/plan-tips/coach-exec.png',
+    text: 'An AI coach for when things keep slipping. It helps you set up reminders and cues that work with your brain.' },
+  cbt: { title: 'CBT Coach', href: '/app?coach=cbt', img: '/plan-tips/coach-cbt.png',
+    text: 'An AI coach for when “I always fail at this” shows up. It helps you look at the thought more kindly.' },
+  recovery: { title: 'Recovery Coach', href: '/app?coach=recovery', img: '/plan-tips/coach-recovery.png',
+    text: 'An AI coach for empty-tank days. It helps you rest without guilt and pick back up gently.' },
+  charge: { title: 'Reducing the Charge', href: '/app?coach=charge', img: '/plan-tips/coach-charge.png',
+    text: 'An AI coach for dread. It helps the feeling settle before you try to act.' },
+  plan: { title: 'Plan my day', href: '/app', img: '/plan-tips/plan-my-day.png',
+    text: 'One button each morning. Your coach looks at your list and helps you fit today’s steps into a realistic day.' },
+  coach: { title: 'Your coach', href: '/app?coach=guide', img: '/plan-tips/coach-guide.png',
+    text: 'Your coach can see your goals. Ask “how am I going?” or ask it to break a goal into steps.' },
 };
 const OBSTACLE_TIP = {
   start: 'action', dread: 'charge', energy: 'recovery', hardonme: 'cbt',
@@ -102,8 +118,11 @@ function Tip({ id, saved, onToggle, children }) {
   const on = saved.includes(id);
   return (
     <aside className="pyy-tip">
-      <span className="pyy-tip__icon" aria-hidden="true">💡</span>
-      <span className="pyy-tip__text">{tip.text}{children}</span>
+      <p className="pyy-tip__kicker">happen can help with this</p>
+      <h2 className="pyy-tip__title">{tip.title}</h2>
+      <p className="pyy-tip__text">{tip.text}</p>
+      <img className="pyy-tip__img" src={tip.img} alt={`${tip.title} in happen`} loading="lazy" />
+      {children}
       <button type="button" className={`pyy-tip__save${on ? ' pyy-tip__save--on' : ''}`}
         onClick={() => onToggle(id)} aria-pressed={on}>
         {on ? '✓ Saved to try' : '+ Try later'}
@@ -371,6 +390,8 @@ export function PlanYourYear({ user }) {
         <h1>Plan your {year}</h1>
         <p className="pyy-lead">A short goal-setting activity, about 6 minutes. You’ll pick what matters, choose one focus,
           make it small enough to keep, and plan for the hard days. No account needed.</p>
+        <p className="pyy-muted pyy-about">Made by happen, a planner and a team of AI coaches built for ADHD brains.
+          Along the way you’ll see one part of happen that can help with each step.</p>
         <label className="pyy-label pyy-label--center" htmlFor="pyy-name">First, what’s your first name?</label>
         <input id="pyy-name" className="pyy-input pyy-input--name" maxLength={40} value={name} autoComplete="given-name"
           onChange={(e) => setName(e.target.value)} placeholder="Your first name" />

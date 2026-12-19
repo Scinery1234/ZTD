@@ -187,3 +187,7 @@
   line-height: 1.5;
 }
 .coach-auth__legal a { color: rgba(255, 255, 255, 0.55); }
+
+/* Sign-up card shown inside another page (e.g. "Set it up in happen" on /plan) */
+.coach-auth--embedded { min-height: 0; padding: 0; background: none; }
+.coach-auth--embedded .coach-auth__card { margin: 0 auto; }

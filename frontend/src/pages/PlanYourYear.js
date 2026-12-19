@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, firstSource } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { CoachAuth } from './CoachApp';
 import './PlanYourYear.css';
@@ -751,10 +751,23 @@ function TrialOffer({ offer, user, name, email: givenEmail, plan, claimToken, mo
     if (!t) return;
     try { localStorage.setItem('mh_token', t); sessionStorage.removeItem('mh_token'); } catch { /* ignore */ }
   };
+  const [password, setPassword] = useState('');
+  const [signedIn, setSignedIn] = useState(!!user);
   const start = async (e) => {
     e.preventDefault();
-    setBusy(true); setErr(''); setSignIn(false);
+    setBusy(true); setErr('');
     try {
+      if (signIn && !signedIn) {
+        // Already has an account: sign in here, put the plan in it, then go on.
+        const r = await api.login(email.trim(), password);
+        keepToken(r.token || r.access_token);
+        setSignedIn(true); setSignIn(false);
+        try {
+          if (claimToken) await api.claimPlan(claimToken);
+          else await api.savePlan({ areas: plan.areas, focuses: plan.focuses, morning_reminder: morning });
+        } catch { /* already set up: fine */ }
+        track('account_created');
+      }
       const res = await api.planTrial({ email: email.trim(), name, areas: plan.areas, focuses: plan.focuses,
         claim_token: claimToken || '', morning_reminder: morning });
       keepToken(res.token);
@@ -779,18 +792,26 @@ function TrialOffer({ offer, user, name, email: givenEmail, plan, claimToken, mo
           <li>Your plan in happen: hats, goals, habits and first steps</li>
           {(offer.features || []).slice(0, 4).map((x) => <li key={x}>{x}</li>)}
         </ul>
-        {!user && (
+        {!signedIn && (
           <>
             <label className="pyy-label" htmlFor="pyy-trial-email">Your email</label>
             <input id="pyy-trial-email" className="pyy-input" type="email" autoComplete="email" required
-              value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+              value={email} onChange={(e) => { setEmail(e.target.value); setSignIn(false); }} placeholder="you@example.com" />
           </>
         )}
-        {err && (
-          <p className="pyy-error">{err}{signIn && <> <a href="/app#login">Sign in</a></>}</p>
+        {signIn && !signedIn && (
+          <>
+            <p className="pyy-muted pyy-modal__note">You already have a happen account. Sign in to start your free month:</p>
+            <label className="pyy-label" htmlFor="pyy-trial-pw">Password</label>
+            <input id="pyy-trial-pw" className="pyy-input" type="password" autoComplete="current-password" required
+              value={password} onChange={(e) => setPassword(e.target.value)} />
+            <a className="pyy-modal__forgot" href="/app#login">Forgot password?</a>
+          </>
         )}
-        <button type="submit" className="pyy-btn pyy-modal__go" disabled={busy || (!user && !email.trim())}>
-          {busy ? 'Opening checkout…' : 'Start my free month'}
+        {err && !(signIn && !password && /already have/.test(err)) && <p className="pyy-error">{err}</p>}
+        <button type="submit" className="pyy-btn pyy-modal__go"
+          disabled={busy || (!signedIn && !email.trim()) || (signIn && !signedIn && !password)}>
+          {busy ? 'One moment…' : (signIn && !signedIn ? 'Sign in and start my free month' : 'Start my free month')}
         </button>
         <p className="pyy-modal__fine">
           Free until {ends}, then {offer.price || '$19 a month'}. Add a card now; you won’t be charged until then.
@@ -874,7 +895,23 @@ export default function PlanPage() {
   // One "opened /plan" per page load.
   const seen = useRef(false);
   useEffect(() => {
-    if (!loading && !seen.current) { seen.current = true; track('view'); }
+    if (!loading && !seen.current) {
+      seen.current = true; track('view');
+      // Website counts: where /plan visitors come from (a shared link, search...).
+      try {
+        let src = sessionStorage.getItem('mh_src');
+        if (!src) { src = firstSource(); sessionStorage.setItem('mh_src', src); }
+        try {
+          const first = JSON.parse(localStorage.getItem('mh_src') || 'null');
+          if (!first || Date.now() - first.t > 30 * 864e5) localStorage.setItem('mh_src', JSON.stringify({ s: src, t: Date.now() }));
+        } catch { /* ignore */ }
+        const w = window.innerWidth || 1024;
+        if (!sessionStorage.getItem('mh_seen_plan')) {
+          sessionStorage.setItem('mh_seen_plan', '1');
+          api.siteEvent({ page: 'plan', event: 'visit', src, device: w < 700 ? 'phone' : (w < 1100 ? 'tablet' : 'desktop') });
+        }
+      } catch { /* never block the page */ }
+    }
   }, [loading]);
   if (loading) return <div className="pyy-page"><p className="pyy-muted">Loading…</p></div>;
   return (

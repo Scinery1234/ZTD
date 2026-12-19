@@ -142,14 +142,29 @@ const userTimezone = () => {
   }
 };
 
+/** Where this person first came from (set by the website, 30 days), so the
+ *  admin panel can show sign-ups by source. A label like "google", never more. */
+export function firstSource() {
+  try {
+    const v = JSON.parse(localStorage.getItem('mh_src') || 'null');
+    if (v && v.s && Date.now() - v.t < 30 * 864e5) return String(v.s).slice(0, 60);
+  } catch { /* ignore */ }
+  try {
+    const ref = document.referrer ? new URL(document.referrer).hostname : '';
+    const q = new URLSearchParams(window.location.search);
+    return q.get('utm_source') || q.get('ref') || ref || 'direct';
+  } catch { return 'direct'; }
+}
+
 export const api = {
   // Auth
   register: (name, email, password) =>
     apiFetch('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name, email, password }),
+      body: JSON.stringify({ name, email, password, source: firstSource() }),
       skipAuth: true,
     }),
+  siteEvent: (body) => apiFetch('/site/event', { method: 'POST', body: JSON.stringify(body), skipAuth: true }).catch(() => {}),
   login: (email, password) =>
     apiFetch('/auth/login', {
       method: 'POST',

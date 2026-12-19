@@ -121,8 +121,9 @@ const newRun = () => {
   tracked.forEach((e) => { if (e !== 'view') tracked.delete(e); });
   return run.id;
 };
+const noStats = () => { try { return !!localStorage.getItem('mh_no_stats'); } catch { return false; } };
 const track = (event) => {
-  if (tracked.has(event)) return;
+  if (tracked.has(event) || noStats()) return;
   tracked.add(event);
   try { api.planEvent(event, run.id ? { run: run.id, name: run.name } : null); } catch { /* never block the activity */ }
 };
@@ -968,6 +969,7 @@ export default function PlanPage() {
   useEffect(() => {
     if (!loading && !seen.current) {
       seen.current = true; track('view');
+      if (noStats()) return;
       // Website counts: where /plan visitors come from (a shared link, search...).
       try {
         let src = sessionStorage.getItem('mh_src');

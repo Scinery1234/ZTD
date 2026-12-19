@@ -108,6 +108,16 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('mh-session-expired', handleExpiry);
   }, []);
 
+  // Accounts marked "Don't count" in the admin panel: this browser stops
+  // sending website and /plan counts (stays set after signing out).
+  useEffect(() => {
+    if (!user) return;
+    try {
+      if (user.no_stats) localStorage.setItem('mh_no_stats', '1');
+      else localStorage.removeItem('mh_no_stats');
+    } catch { /* ignore */ }
+  }, [user]);
+
   // Clear #register / #login from the URL after successful sign-in
   useEffect(() => {
     if (user && window.location.hash) {

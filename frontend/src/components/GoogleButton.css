@@ -1,0 +1,12 @@
+.g-signin { width: 100%; margin: 4px 0 14px; }
+.g-signin__btn {
+  display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
+  box-sizing: border-box; padding: 11px 16px; border-radius: 10px; font: inherit; font-size: 15px;
+  font-weight: 600; text-decoration: none; cursor: pointer;
+  background: #fff; color: #1f1f1f; border: 1px solid #dadce0;
+}
+.g-signin__btn:hover { background: #f8f9fa; border-color: #c6c9ce; }
+.g-signin__or {
+  display: flex; align-items: center; gap: 10px; margin: 14px 0 0; font-size: 12px; opacity: 0.6;
+}
+.g-signin__or::before, .g-signin__or::after { content: ''; flex: 1; height: 1px; background: currentColor; opacity: 0.3; }

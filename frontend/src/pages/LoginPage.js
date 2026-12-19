@@ -1,3 +1,4 @@
+import GoogleButton, { googleErrorMessage } from '../components/GoogleButton';
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../hooks/useTheme';
@@ -123,7 +124,9 @@ function LoginPage({ onSwitch, onGuest, onRegister }) {
               </div>
             )}
 
-            {error && <div className="auth-error">{error}</div>}
+            {(error || googleErrorMessage()) && <div className="auth-error">{error || googleErrorMessage()}</div>}
+
+            <GoogleButton next="/app" />
 
             <form onSubmit={handleSubmit} className="auth-form">
               <div className="auth-field">

@@ -1,3 +1,4 @@
+import GoogleButton, { googleErrorMessage } from '../components/GoogleButton';
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../hooks/useTheme';
@@ -79,8 +80,10 @@ function RegisterPage({ onSwitch, onGuest }) {
         <h2 className="auth-title">Create your account</h2>
         <p className="auth-subtitle">Free forever — no credit card required</p>
 
-        {error && <div className="auth-error">{error}</div>}
+        {(error || googleErrorMessage()) && <div className="auth-error">{error || googleErrorMessage()}</div>}
         {info && !error && <div className="auth-info">{info}</div>}
+
+        <GoogleButton next="/app" label="Sign up with Google" />
 
         <form onSubmit={handleSubmit} className="auth-form" noValidate>
           <div className="auth-field">

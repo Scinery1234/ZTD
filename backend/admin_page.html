@@ -64,6 +64,7 @@
 <main>
   <section><h2>Testers <span class="small">(their 10-day Premium pass starts the first time they sign up or sign in)</span></h2>
     <form id="addTester"><input id="testerEmail" type="email" placeholder="tester@email.com" required style="padding:6px 10px;border:1px solid var(--line);border-radius:8px;width:240px">
+      <label class="small" style="margin:0 8px"><input id="testerTips" type="checkbox" checked> Send the daily Premium tips</label>
       <button class="primary">Add tester</button> <span class="small" id="tmsg"></span></form>
     <table style="margin-top:10px"><thead><tr><th>Email</th><th>Status</th><th>Added</th><th>Pass started</th><th>Premium until</th><th></th></tr></thead><tbody id="testers"></tbody></table>
   </section>
@@ -139,6 +140,7 @@
       tr.appendChild(el('td', null, t.email));
       var st = STATUS[t.status] || t.status;
       if (t.status === 'waiting') st += t.has_account ? ' (has an account)' : ' (no account yet)';
+      if (t.tips === false) st += ' · no daily tips';
       tr.appendChild(el('td', null, st));
       tr.appendChild(el('td', null, date(t.added_at)));
       tr.appendChild(el('td', null, date(t.started_at)));
@@ -350,7 +352,7 @@
   $('addTester').onsubmit = function (e) {
     e.preventDefault();
     var email = $('testerEmail').value.trim();
-    api('/api/admin/testers', { method: 'POST', body: JSON.stringify({ email: email, days: 10 }) })
+    api('/api/admin/testers', { method: 'POST', body: JSON.stringify({ email: email, days: 10, tips: $('testerTips').checked }) })
       .then(function () { $('tmsg').className = 'small ok'; $('tmsg').textContent = email + ' added. Their pass starts when they sign in.'; $('testerEmail').value = ''; return load(); })
       .catch(function (e) { $('tmsg').className = 'small err'; $('tmsg').textContent = e.message; });
   };

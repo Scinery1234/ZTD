@@ -539,6 +539,8 @@ class TesterInvite(db.Model):
     days = db.Column(db.Integer, default=10, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     claimed_at = db.Column(db.DateTime, nullable=True)
+    # False: no daily Premium tip emails for this tester.
+    tips = db.Column(db.Boolean, default=True)
 
 
 class VoiceUsage(db.Model):
@@ -2785,6 +2787,8 @@ def _claim_tester_pass(user):
         invite = TesterInvite.query.filter_by(email=user.email.lower(), claimed_at=None).first()
         if not invite:
             return
+        if invite.tips is False:
+            user.trial_emails_off = True       # no daily tips, not even the first email
         _start_premium_pass(user, invite.days or 10)
         invite.claimed_at = datetime.utcnow()
         db.session.commit()
@@ -3241,7 +3245,8 @@ def _invite_dict(inv):
     return {'email': inv.email, 'days': inv.days, 'status': status,
             'has_account': bool(user), 'added_at': iso(inv.created_at),
             'started_at': iso(inv.claimed_at),
-            'premium_until': iso(user.premium_until) if user else None}
+            'premium_until': iso(user.premium_until) if user else None,
+            'tips': inv.tips is not False}
 
 
 @app.route('/api/admin/testers', methods=['GET', 'POST', 'DELETE'])
@@ -3272,10 +3277,12 @@ def admin_testers():
     inv = TesterInvite.query.filter_by(email=email).first()
     if inv and inv.claimed_at:
         return jsonify({'error': f'{email} already used their tester pass. Use +10 days in Users to extend it.'}), 409
+    tips = data.get('tips') is not False
     if inv:
         inv.days = days
+        inv.tips = tips
     else:
-        inv = TesterInvite(email=email, days=days)
+        inv = TesterInvite(email=email, days=days, tips=tips)
         db.session.add(inv)
     db.session.commit()
     return jsonify({'ok': True, 'tester': _invite_dict(inv)})
@@ -4821,6 +4828,7 @@ def migrate_db():
             'ALTER TABLE "user" ADD COLUMN card_trial_reminded BOOLEAN DEFAULT FALSE',
             'ALTER TABLE "user" ADD COLUMN signup_source VARCHAR(40)',
             'ALTER TABLE "user" ADD COLUMN exclude_from_stats BOOLEAN DEFAULT FALSE',
+            'ALTER TABLE tester_invite ADD COLUMN tips BOOLEAN DEFAULT TRUE',
             # Encrypted notes are longer than the 500 characters the column allowed.
             'ALTER TABLE coach_memory ALTER COLUMN content TYPE TEXT',
             # Encrypted values are longer than the old column limits.

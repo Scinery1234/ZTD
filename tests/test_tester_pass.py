@@ -53,6 +53,24 @@ class TesterPassTests(unittest.TestCase):
     def list_testers(self):
         return {t['email']: t for t in self.client.get('/api/admin/testers', headers=KEY).get_json()['testers']}
 
+    def test_tester_without_daily_tips(self):
+        self.client.post('/api/admin/testers', headers=KEY, json={'email': 'quiet@example.com', 'tips': False})
+        self.assertFalse(self.list_testers()['quiet@example.com']['tips'])
+        self.register('quiet@example.com')
+        u = self.get_user('quiet@example.com')
+        self.assertEqual(u.tier, 'premium')
+        self.assertTrue(u.trial_emails_off)
+        sent = []
+        with mock.patch.dict(os.environ, {'RESEND_API_KEY': 'x'}), \
+             mock.patch.object(appmod, '_send_email_result', side_effect=lambda *a, **k: sent.append(a) or (True, None)):
+            appmod.send_due_trial_emails()
+        self.assertEqual(sent, [])
+        # The default still sends them
+        self.add('chatty@example.com')
+        self.assertTrue(self.list_testers()['chatty@example.com']['tips'])
+        self.register('chatty@example.com')
+        self.assertFalse(self.get_user('chatty@example.com').trial_emails_off)
+
     def test_needs_admin_key(self):
         self.assertEqual(self.client.get('/api/admin/testers').status_code, 403)
         self.assertEqual(self.client.post('/api/admin/testers', json={'email': 'a@b.com'}).status_code, 403)

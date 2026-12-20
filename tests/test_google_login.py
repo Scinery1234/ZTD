@@ -94,6 +94,12 @@ class GoogleLoginTests(unittest.TestCase):
         st = parse_qs(urlparse(r.headers['Location']).query)['state'][0]
         self.assertIn('www.madehappen.com/app?', self.callback(st))
 
+    def test_returns_to_a_coach_link(self):
+        q = self.start(next_='/coach/clarity-compass')
+        self.assertIn('www.madehappen.com/coach/clarity-compass?google_code=', self.callback(q['state'][0]))
+        q = self.start(next_='/coach/../../evil')
+        self.assertIn('www.madehappen.com/app?google_code=', self.callback(q['state'][0], ('b@example.com', 'B')))
+
     def test_not_configured(self):
         with mock.patch.dict(os.environ, {'GOOGLE_CLIENT_SECRET': ''}):
             r = self.client.get('/api/auth/google/start?next=/app')

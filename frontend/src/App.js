@@ -1168,7 +1168,7 @@ function App() {
   // /plan is "Plan your year": a guided goal-setting activity with its own
   // sign-in, for new and existing users.
   let page = <AppRoot />;
-  if (path === '/coach') page = <CoachApp />;
+  if (path === '/coach' || path.startsWith('/coach/')) page = <CoachApp />;
   else if (path === '/plan') page = <PlanPage />;
   return (
     <AuthProvider>

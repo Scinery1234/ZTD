@@ -1482,6 +1482,11 @@ def login():
 _GOOGLE_NEXT = {'/app', '/plan', '/coach'}
 
 
+def _google_next_ok(path):
+    """Only our own pages: /app, /plan, /coach or /coach/<coach>."""
+    return path in _GOOGLE_NEXT or bool(re.fullmatch(r'/coach/[a-z-]{1,40}', path or ''))
+
+
 def _google_login_redirect_uri():
     return f"{_backend_url()}/api/auth/google/callback"
 
@@ -1490,7 +1495,7 @@ def _google_login_redirect_uri():
 @limiter.limit('20 per minute')
 def google_login_start():
     next_path = request.args.get('next') or '/app'
-    if next_path not in _GOOGLE_NEXT:
+    if not _google_next_ok(next_path):
         next_path = '/app'
     front = _frontend_url()
     client_id = (os.getenv('GOOGLE_CLIENT_ID') or '').strip()
@@ -1534,7 +1539,7 @@ def google_login_callback():
         st = json.loads(_load_signed_token(request.args.get('state', ''), 'google-login-state', 900))
     except Exception:
         return redirect(f"{front}/app?google_error=expired")
-    next_path = st.get('next') if st.get('next') in _GOOGLE_NEXT else '/app'
+    next_path = st.get('next') if _google_next_ok(st.get('next')) else '/app'
     if request.args.get('error') or not request.args.get('code'):
         return redirect(f"{front}{next_path}?google_error=cancelled")
     try:

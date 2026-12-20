@@ -16,7 +16,7 @@ import './CoachApp.css';
  */
 
 // Also used by /plan, with its own heading and starting on sign-up.
-export function CoachAuth({ logo = '🧭', title = 'AI Coach', tagline = 'Coaching, resilience & focus — by happen', startMode = 'login', initialName = '', initialEmail = '', embedded = false, onBeforeGoogle } = {}) {
+export function CoachAuth({ logo = '🧭', title = 'AI Coach', tagline = 'Coaching, resilience & focus — by happen', startMode = 'login', initialName = '', initialEmail = '', embedded = false, onBeforeGoogle, googleNext } = {}) {
   const { login, register } = useAuth();
   const [mode, setMode] = useState(startMode); // 'login' | 'register' | 'forgot'
   const [form, setForm] = useState({ name: initialName, email: initialEmail, password: '' });
@@ -68,7 +68,7 @@ export function CoachAuth({ logo = '🧭', title = 'AI Coach', tagline = 'Coachi
         {notice && <div className="coach-auth__notice">{notice}</div>}
 
         {mode !== 'forgot' && (
-          <GoogleButton next={embedded ? '/plan' : '/coach'} onBeforeLeave={onBeforeGoogle}
+          <GoogleButton next={googleNext || (embedded ? '/plan' : '/coach')} onBeforeLeave={onBeforeGoogle}
             label={mode === 'register' ? 'Sign up with Google' : 'Continue with Google'} />
         )}
 
@@ -127,8 +127,17 @@ export function CoachAuth({ logo = '🧭', title = 'AI Coach', tagline = 'Coachi
   );
 }
 
+// The coach in the address: /coach/clarity-compass -> 'clarity-compass'.
+function slugFromPath() {
+  try {
+    const parts = window.location.pathname.replace(/\/+$/, '').split('/');
+    return parts[1] === 'coach' && parts[2] ? decodeURIComponent(parts[2]) : '';
+  } catch { return ''; }
+}
+
 export default function CoachApp() {
   const { user, loading, logout } = useAuth();
+  const [initialCoach] = useState(slugFromPath);
   const [tasks, setTasks] = useState([]);
 
   const fetchTasks = useCallback(async () => {
@@ -151,7 +160,7 @@ export default function CoachApp() {
     );
   }
 
-  if (!user) return <CoachAuth />;
+  if (!user) return <CoachAuth googleNext={window.location.pathname.replace(/\/+$/, '') || '/coach'} />;
 
   return (
     <div className="coach-app">
@@ -167,7 +176,7 @@ export default function CoachApp() {
         </span>
       </header>
       <main className="coach-main">
-        <AIHub standalone hatId={null} tasks={tasks} onTasksChanged={fetchTasks} />
+        <AIHub standalone hatId={null} tasks={tasks} onTasksChanged={fetchTasks} initialCoach={initialCoach} />
       </main>
     </div>
   );

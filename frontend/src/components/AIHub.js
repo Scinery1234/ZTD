@@ -1119,7 +1119,28 @@ function useDesktopDock(enabled) {
   return enabled && wide;
 }
 
-export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false, docked = false }) {
+// Direct links: madehappen.com/coach/<slug>. The first slug is the one shown
+// in the address bar; the others (and the plain id) also work.
+export const COACH_SLUGS = {
+  guide: ['happen-coach', 'guide', 'coach'],
+  assistant: ['task-assistant', 'assistant', 'tasks'],
+  clarity: ['clarity-compass', 'clarity', 'compass'],
+  action: ['action-coach', 'action', 'stuck'],
+  exec: ['executive-function', 'exec', 'executive-function-coach'],
+  cbt: ['cbt-coach', 'cbt'],
+  charge: ['reducing-the-charge', 'charge'],
+  recovery: ['recovery-coach', 'recovery'],
+};
+
+/** Coach id for a slug from the address ('clarity-compass' -> 'clarity'), or null. */
+export function coachIdFromSlug(slug) {
+  const s = String(slug || '').trim().toLowerCase();
+  if (!s) return null;
+  const hit = Object.entries(COACH_SLUGS).find(([id, slugs]) => id === s || slugs.includes(s));
+  return hit ? hit[0] : null;
+}
+
+export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false, docked = false, initialCoach = null }) {
   const [open, setOpen] = useState(false);
   const isDock = useDesktopDock(docked && !standalone);
   const [dockCollapsed, setDockCollapsed] = useState(() => {
@@ -1130,7 +1151,22 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
     try { localStorage.setItem('mh_dock_collapsed', v ? '1' : '0'); } catch { /* ignore */ }
   }, []);
   const [consented, setConsented] = useState(() => isConsentValid());
-  const [active, setActive] = useState(null); // active tool object, or null = hub
+  const [active, setActive] = useState(() => {        // active tool object, or null = hub
+    const id = coachIdFromSlug(initialCoach);
+    return id && id !== 'guide' ? (TOOLS.find((t) => t.id === id) || null) : null;
+  });
+
+  // On /coach, keep the address in step with the open coach so it can be
+  // bookmarked or shared (madehappen.com/coach/clarity-compass).
+  useEffect(() => {
+    if (!standalone || typeof window === 'undefined') return;
+    if (!window.location.pathname.startsWith('/coach')) return;
+    const slug = active ? (COACH_SLUGS[active.id] || [active.id])[0] : '';
+    const want = slug ? `/coach/${slug}` : '/coach';
+    if (window.location.pathname.replace(/\/+$/, '') !== want) {
+      window.history.replaceState({}, '', want + window.location.search + window.location.hash);
+    }
+  }, [active, standalone]);
   const [crisis, setCrisis] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   // Held here, not per conversation, so switching coach can't quietly drop

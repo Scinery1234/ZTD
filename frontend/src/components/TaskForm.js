@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { parseTasks, shortDate } from '../utils/naturalTask';
+import { parseTask, parseTasks, shortDate } from '../utils/naturalTask';
 import './TaskForm.css';
 
 const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats, autoFocus = true, simple = false }) => {
@@ -11,12 +11,15 @@ const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats, auto
   const [due, setDue] = useState('');
   const [hatId, setHatId] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [plain, setPlain] = useState(false);   // "keep as text": don't read dates
+  const [plain, setPlain] = useState(false);   // one task: not split at commas, or its date left as words
 
   // What was understood from plain words, shown before the task is added.
   const typed = input.trim() ? parseTasks(input) : [];
   const literal = input.trim() ? parseTasks(input, { plain: true }) : [];
   const found = typed.filter((t, i) => t.description !== literal[i]?.description);
+  const several = typed.length > 1;            // commas split a line into tasks
+  const whole = parseTask(input, { plain: !several });   // the line as one task
+  const when = (t) => [t.due && `due ${shortDate(t.due)}`, t.recurring && `repeats ${t.recurring}`].filter(Boolean);
 
   // Update category when defaultCategory changes
   useEffect(() => {
@@ -37,7 +40,9 @@ const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats, auto
         if (recurring) taskInput += ` ~${recurring}`;
         if (due.trim()) taskInput += ` ^${due.trim()}`;
       }
-      onAdd({ input: taskInput, hat_id: hatId || null, plain });
+      // Sent as fields, not as a line, so nothing splits it at the commas.
+      if (plain) onAdd({ ...parseTask(taskInput, { plain: !several }), hat_id: hatId || null });
+      else onAdd({ input: taskInput, hat_id: hatId || null });
       setInput('');
       setPlain(false);
       setCategory('');
@@ -99,16 +104,17 @@ const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats, auto
           </button>
         </div>
 
-        {!simple && found.length > 0 && (
+        {!simple && (found.length > 0 || several) && (
           <div className="input-found" role="status">
-            {plain ? 'Keeping the date as text.' : found.map((t, i) => (
+            {plain && (several ? `${['Adding this as one task', ...when(whole)].join(', ')}.` : 'Keeping the date as text.')}
+            {!plain && several && <span>{typed.length} tasks: </span>}
+            {!plain && (several ? typed : found).map((t, i) => (
               <span className="input-found__chip" key={i}>
-                {found.length > 1 && `${t.description}: `}
-                {[t.due && `Due ${shortDate(t.due)}`, t.recurring && `repeats ${t.recurring}`].filter(Boolean).join(', ')}
+                {several ? [t.description, ...when(t)].join(', ') : when(t).join(', ').replace(/^due/, 'Due')}
               </span>
             ))}{' '}
             <button type="button" className="input-found__toggle" onClick={() => setPlain(!plain)}>
-              {plain ? 'Use as a date' : 'Keep as text'}
+              {several ? (plain ? 'Split at the commas' : 'Keep as one task') : (plain ? 'Use as a date' : 'Keep as text')}
             </button>
           </div>
         )}

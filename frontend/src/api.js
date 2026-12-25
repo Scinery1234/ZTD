@@ -30,6 +30,7 @@ function railwayApiHint() {
 
 /** Avoid infinite loading if the API never responds (wrong URL, CORS hang, etc.) */
 const FETCH_TIMEOUT_MS = 30000;
+const TOO_MANY = 'That’s a few too many tries. Please wait a while, then try again.';
 
 /** AI turns run a Claude tool loop server-side and can legitimately take
  *  minutes — give /chat and /coach far more room than ordinary requests. */
@@ -71,11 +72,8 @@ async function apiFetch(path, options = {}) {
     });
   } catch (e) {
     if (e && (e.name === 'AbortError' || e.message === 'The user aborted a request.')) {
-      throw new Error(
-        `The server did not answer in time (${Math.round(
-          fetchTimeout / 1000
-        )}s). Check that the API is reachable, CORS allows this site, and REACT_APP_API_URL is correct.`
-      );
+      console.error(`No answer from ${url} in ${Math.round(fetchTimeout / 1000)}s. Check that the API is reachable, CORS allows this site, and REACT_APP_API_URL is correct.`);
+      throw new Error('That took too long to load. Please try again in a moment.');
     }
     const isNetwork = e && (e.name === 'TypeError' || /failed to fetch|networkerror|load failed/i.test(String(e.message || '')));
     if (isNetwork) {
@@ -85,9 +83,8 @@ async function apiFetch(path, options = {}) {
           !/\/localhost(?::\d+)?$/.test(window.location.host))
           ? ` Set REACT_APP_API_URL in your hosting build to your public API base URL, including /api (then redeploy the frontend).${railwayApiHint()}`
           : ' Check that the API is running and CORS is allowed for this site.';
-      throw new Error(
-        `Cannot reach the server (${url}).${hint} (${e.message || 'network'})`
-      );
+      console.error(`Cannot reach the server (${url}).${hint} (${e.message || 'network'})`);
+      throw new Error('We couldn’t reach happen. Check your internet connection, then try again.');
     }
     throw e;
   } finally {
@@ -110,12 +107,13 @@ async function apiFetch(path, options = {}) {
     const prefix = isAuthPath
       ? 'Authentication request reached non-API endpoint.'
       : 'API request reached non-API endpoint.';
+    console.error(
+      `${prefix} Expected JSON but received HTML from ${url}. ` +
+      'This usually means REACT_APP_API_URL points to the frontend URL (or missing /api), ' +
+      `or your host rewrote /api/* to index.html.${railwayApiHint()}`
+    );
     throw Object.assign(
-      new Error(
-        `${prefix} Expected JSON but received HTML from ${url}. ` +
-        'This usually means REACT_APP_API_URL points to the frontend URL (or missing /api), ' +
-        `or your host rewrote /api/* to index.html.${railwayApiHint()}`
-      ),
+      new Error(res.status === 429 ? TOO_MANY : 'happen isn’t answering just now. Please try again in a minute.'),
       { status: res.status, data: { raw: raw.slice(0, 200) } }
     );
   }

@@ -86,7 +86,13 @@ function RegisterPage({ onSwitch, onGuest }) {
             </button>
           </div>
         ) : (
-          <p className="auth-subtitle">Free to start. No card needed.</p>
+          <>
+            <p className="auth-subtitle">Free to start. No card needed.</p>
+            {/* Near the top, so a phone shows it without scrolling. */}
+            <button type="button" className="auth-guest-btn auth-guest-btn--first" onClick={onGuest}>
+              Try it first, no account
+            </button>
+          </>
         )}
 
         {(error || googleErrorMessage()) && <div className="auth-error">{error || googleErrorMessage()}</div>}
@@ -149,10 +155,6 @@ function RegisterPage({ onSwitch, onGuest }) {
           <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
         </p>
 
-        <div className="auth-divider">or</div>
-        <button type="button" className="auth-guest-btn" onClick={onGuest}>
-          Continue without account
-        </button>
       </div>
     </div>
   );

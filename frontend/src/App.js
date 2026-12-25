@@ -35,6 +35,7 @@ import { startRoutine } from './routines';
 import GuestStart from './components/GuestStart';
 import { parseTasks, toServerInput } from './utils/naturalTask';
 import { addLooseThread } from './utils/looseThreads';
+import { GUEST_DONE_KEY, GUEST_TASKS_KEY, loadGuest, moveGuestTasks, saveGuest } from './utils/guestTasks';
 import { getPlanChoice, setPlanChoice, readPlanFromHash } from './utils/planChoice';
 import {
   DndContext,
@@ -51,10 +52,6 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 
-// ---- Guest mode helpers (sessionStorage, cleared on tab close) ----
-const GUEST_TASKS_KEY = 'mh_guest_tasks';
-const GUEST_DONE_KEY = 'mh_guest_done';
-
 // ---- Offline cache ----
 // Last known task list, so the app opens with real content when the network is
 // unavailable rather than an empty screen. Read-only: edits still need the API.
@@ -68,14 +65,6 @@ function cacheTasks(tasks) {
 function loadCachedTasks() {
   try { return JSON.parse(localStorage.getItem(TASK_CACHE_KEY) || '[]'); }
   catch { return []; }
-}
-
-function loadGuest(key) {
-  try { return JSON.parse(sessionStorage.getItem(key) || '[]'); } catch { return []; }
-}
-
-function saveGuest(key, data) {
-  sessionStorage.setItem(key, JSON.stringify(data));
 }
 
 // ---- Guest Task App ----
@@ -95,7 +84,7 @@ function GuestTaskApp({ onSignUp, onLogin }) {
   const addTask = (taskData) => {
     let parsed;
     if (taskData.input) {
-      parsed = parseTasks(taskData.input, { plain: taskData.plain });
+      parsed = parseTasks(taskData.input);
     } else {
       parsed = [{ description: taskData.description || '', category: taskData.category || '', priority: taskData.priority || '', recurring: taskData.recurring || '', due: taskData.due || null }];
     }
@@ -512,11 +501,18 @@ function TaskApp() {
 
   // Goals (goal-setting framework — max 3 active per hat)
   const [goals, setGoals] = useState([]);
+  // Goals sit above the task box once there are some. Before that, the box and
+  // the list come first, so a new person sees their first task arrive. Decided
+  // once per visit, so making a goal doesn't move the panel under their finger.
+  const [goalsOnTop, setGoalsOnTop] = useState(null);     // null = not loaded yet
   const fetchGoals = useCallback(async () => {
     try {
-      setGoals(asArray(await api.getGoals()));
+      const list = asArray(await api.getGoals());
+      setGoals(list);
+      setGoalsOnTop((was) => (was === null ? list.length > 0 : was));
     } catch (err) {
       console.error('Error fetching goals:', err);
+      setGoalsOnTop((was) => (was === null ? true : was));
     }
   }, []);
 
@@ -603,6 +599,14 @@ function TaskApp() {
       .finally(() => setDataSyncing(false));
   }, [fetchTasks, fetchDoneTasks, fetchGoals]);
 
+  // Tasks made in guest mode, in this tab, come along to the account.
+  useEffect(() => {
+    void moveGuestTasks({ add: api.addTask, keepAsThread: addLooseThread }).then(({ tasks: added, threads }) => {
+      if (threads) setThreadSaved(true);
+      if (added || threads) { void fetchTasks(); void refreshSubscription(); }
+    });
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Keep on-device reminders in step with the task list. No-op on the web;
   // in the app the device fires these itself, so they work offline.
   useEffect(() => {
@@ -645,8 +649,8 @@ function TaskApp() {
       : barHatId;
     try {
       setLimitError('');
-      const { plain, ...fields } = taskData;
-      if (fields.input) fields.input = toServerInput(fields.input, { plain });
+      const fields = { ...taskData };
+      if (fields.input) fields.input = toServerInput(fields.input);
       await api.addTask({ ...fields, hat_id });
       await fetchTasks();
       await refreshSubscription();
@@ -838,6 +842,30 @@ function TaskApp() {
     else alert('Your browser wouldn’t save that. Copy it somewhere safe for now.');
   };
 
+  const goalsStrip = (
+    <GoalsStrip
+      goals={goals}
+      hats={hats}
+      selectedHatIds={selectedHatIds}
+      onCreate={createGoal}
+      onCheckin={checkinGoal}
+      onAchieve={achieveGoal}
+      onArchive={archiveGoal}
+      onToggleMilestone={toggleMilestone}
+      onAddMilestone={addMilestone}
+      onRemoveMilestone={removeMilestone}
+      onRenameGoal={renameGoal}
+      onRenameMilestone={renameMilestone}
+      onMilestoneDue={setMilestoneDue}
+      onReorderMilestones={reorderMilestones}
+      onFetchPastGoals={fetchPastGoals}
+      onRestoreGoal={restoreGoal}
+      onDeleteGoal={deleteGoalForever}
+      tasks={getVisibleTasks()}
+      onAddLinkedTask={addLinkedTask}
+    />
+  );
+
   return (
     <div className="app">
       <Header
@@ -915,27 +943,7 @@ function TaskApp() {
 
           <div className="view-content">          {viewMode === 'active' && (
             <>
-              <GoalsStrip
-                goals={goals}
-                hats={hats}
-                selectedHatIds={selectedHatIds}
-                onCreate={createGoal}
-                onCheckin={checkinGoal}
-                onAchieve={achieveGoal}
-                onArchive={archiveGoal}
-                onToggleMilestone={toggleMilestone}
-                onAddMilestone={addMilestone}
-                onRemoveMilestone={removeMilestone}
-                onRenameGoal={renameGoal}
-                onRenameMilestone={renameMilestone}
-                onMilestoneDue={setMilestoneDue}
-                onReorderMilestones={reorderMilestones}
-                onFetchPastGoals={fetchPastGoals}
-                onRestoreGoal={restoreGoal}
-                onDeleteGoal={deleteGoalForever}
-                tasks={getVisibleTasks()}
-                onAddLinkedTask={addLinkedTask}
-              />
+              {goalsOnTop && goalsStrip}
               {atLimit ? (
                 <>
                   <div className="limit-banner" role="status">
@@ -949,7 +957,7 @@ function TaskApp() {
               ) : (
                 <TaskForm onAdd={addTask} categories={getCategories()} hats={hats} />
               )}
-              <TaskFilters
+              {(getVisibleTasks().length > 1 || filter !== 'all') && <TaskFilters
                 filter={filter}
                 setFilter={setFilter}
                 categories={getCategories()}
@@ -957,7 +965,7 @@ function TaskApp() {
                 setSelectedCategory={setSelectedCategory}
                 selectedPriority={selectedPriority}
                 setSelectedPriority={setSelectedPriority}
-              />
+              />}
               <TaskList
                 tasks={getFilteredTasks()}
                 onUpdate={updateTask}
@@ -978,6 +986,7 @@ function TaskApp() {
                 onBulkDelete={bulkDelete}
                 onBulkUpdate={bulkUpdate}
               />
+              {goalsOnTop === false && goalsStrip}
               <Stats tasks={getVisibleTasks()} doneTasks={doneTasks} />
               {(subscription?.tier === 'premium') && (
                 <TodayWins doneTasks={doneTasks} onUnmarkDone={unmarkDone} />

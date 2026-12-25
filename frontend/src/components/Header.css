@@ -125,6 +125,9 @@
 }
 
 @media (max-width: 580px) {
+  /* Also on the Account page, so a phone's header can stay on one row. */
+  .header-btn--on-account { display: none; }
+
   .header {
     margin-bottom: 16px;
   }

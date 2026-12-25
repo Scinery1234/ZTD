@@ -159,13 +159,29 @@ def missing_token_callback(error):
 
 stripe.api_key = os.getenv('STRIPE_SECRET_KEY', '')
 
+def _visitor_ip():
+    """The visitor's own address: Railway's proxy puts it in X-Real-IP."""
+    return request.headers.get('X-Real-IP') or get_remote_address()
+
+
+def _login_email():
+    """Password guesses are also counted per account, whatever address they come from."""
+    data = request.get_json(silent=True)
+    email = data.get('email') if isinstance(data, dict) else None
+    return f"login:{str(email or '').lower().strip()[:200]}"
+
+
 # --- Rate limiter (in-memory; swap storage_uri for Redis in production) ---
 limiter = Limiter(
-    get_remote_address,
+    _visitor_ip,
     app=app,
     default_limits=[],
     storage_uri='memory://',
 )
+
+@app.errorhandler(429)
+def too_many_requests(error):
+    return jsonify({'error': 'That’s a few too many tries. Please wait a while, then try again.'}), 429
 
 # --- Security headers ---
 @app.after_request
@@ -1447,6 +1463,7 @@ def register():
 
 @app.route('/api/auth/login', methods=['POST'])
 @limiter.limit('10 per minute; 50 per hour')
+@limiter.limit('10 per minute; 30 per hour', key_func=_login_email)
 def login():
     data = request.json
     if not data or not data.get('email') or not data.get('password'):
@@ -3994,13 +4011,8 @@ def _coaching_service():
                            uncomplete_task=_uncomplete_task)
 
 
-def _visitor_ip():
-    """The visitor's own address: Railway's proxy puts it in X-Real-IP."""
-    return request.headers.get('X-Real-IP') or get_remote_address()
-
-
 @app.route('/api/guest/coach', methods=['POST'])
-@limiter.limit('5 per hour; 10 per day', key_func=_visitor_ip)
+@limiter.limit('5 per hour; 10 per day')
 @limiter.limit(lambda: f"{os.getenv('GUEST_COACH_DAILY_LIMIT', '200')} per day",
                key_func=lambda: 'guest-coach')      # caps what the open endpoint can cost
 def guest_coach():

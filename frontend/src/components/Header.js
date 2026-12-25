@@ -120,7 +120,7 @@ const Header = ({ onShowPricing, onShowAccount, onTogglePomodoro, pomodoroOpen, 
                   sell subscriptions outside StoreKit, so the native build shows
                   no plans/upgrade route at all. */}
               {!isNative() && (
-                <button className="header-btn" onClick={onShowPricing}>
+                <button className={`header-btn${tier === 'premium' ? ' header-btn--on-account' : ''}`} onClick={onShowPricing}>
                   Plans
                 </button>
               )}
@@ -129,7 +129,7 @@ const Header = ({ onShowPricing, onShowAccount, onTogglePomodoro, pomodoroOpen, 
                   Account
                 </button>
               )}
-              <button className="header-btn logout-btn" onClick={logout}>
+              <button className={`header-btn logout-btn${onShowAccount ? ' header-btn--on-account' : ''}`} onClick={logout}>
                 Sign out
               </button>
               {/* Deleting the account lives on the Account page; kept here only

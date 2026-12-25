@@ -171,8 +171,8 @@ function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange, onHatDeleted 
             <button className="hat-delete-btn" onClick={() => handleDelete(hat)} disabled={busy} title="Delete hat" aria-label={`Delete hat ${hat.name}`}>🗑</button>
           </div>
         ) : (
+          <React.Fragment key={hat.id}>
           <button
-            key={hat.id}
             className={`hat-pill ${selectedHatIds.has(hat.id) ? 'active' : ''}`}
             style={selectedHatIds.has(hat.id)
               ? { background: hat.color + '22', borderColor: hat.color + '66', boxShadow: `inset 0 -3px 0 ${hat.color}` }
@@ -184,6 +184,14 @@ function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange, onHatDeleted 
             <span className="hat-pill-emoji">{hat.emoji}</span>
             <span className="hat-pill-name">{hat.name}</span>
           </button>
+          {/* A phone has no double-click to discover: picking a hat shows its Edit. */}
+          {selectedHatIds.size === 1 && selectedHatIds.has(hat.id) && (
+            <button type="button" className="hat-add-btn" onClick={() => startEdit(hat)}
+              title="Rename or delete" aria-label={`Edit hat ${hat.name}`}>
+              Edit
+            </button>
+          )}
+          </React.Fragment>
         )
       )}
 
@@ -213,7 +221,7 @@ function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange, onHatDeleted 
             className="hat-edit-input"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="Workspace name…"
+            placeholder="Hat name…"
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleCreate();
               if (e.key === 'Escape') { setAdding(false); setShowPickerFor(null); }
@@ -224,7 +232,7 @@ function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange, onHatDeleted 
           <button className="hat-cancel-btn" onClick={() => { setAdding(false); setShowPickerFor(null); }}>✕</button>
         </div>
       ) : (
-        <button className="hat-add-btn" onClick={() => setAdding(true)} title="New workspace">
+        <button className="hat-add-btn" onClick={() => setAdding(true)} title="New hat">
           + Hat
         </button>
       )}

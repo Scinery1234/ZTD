@@ -254,6 +254,11 @@
   transition: background 0.2s, color 0.2s;
 }
 
+.auth-guest-btn--first {
+  margin: 0 0 14px;
+  color: rgba(255, 255, 255, 0.85);
+}
+
 .auth-guest-btn:hover {
   background: rgba(255, 255, 255, 0.1);
   color: rgba(255, 255, 255, 0.85);
@@ -315,6 +320,9 @@
   border-color: rgba(0, 0, 0, 0.08);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
+
+[data-theme="light"] .auth-error { color: #b91c1c; }
+[data-theme="light"] .auth-info { color: #065f46; }
 
 [data-theme="light"] .auth-tagline {
   color: rgba(28, 18, 9, 0.38);
@@ -427,3 +435,5 @@
 .auth-plan strong { display: block; font-size: 16px; }
 .auth-plan p { margin: 4px 0 8px; }
 [data-theme="light"] .auth-plan { color: rgba(28, 18, 9, 0.85); }
+
+[data-theme="light"] .auth-guest-btn--first { color: rgba(28, 18, 9, 0.85); }

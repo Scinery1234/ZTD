@@ -31,7 +31,7 @@ const PHRASE = [
 const REPEAT = `every (?:day|week|month|${DAY})`;
 // "fri" and "sat" are only dates after a word that makes them one: "by fri".
 const LEAD = '(?:(?:due|by|on|due by|due on) )?';
-const AT_END = new RegExp(`^(.+?)[\\s]+${LEAD}(${REPEAT}|${PHRASE})( at \\d{1,2}(?:[:.]\\d{2})? ?(?:am|pm)?)?[.!]?$`, 'i');
+const AT_END = new RegExp(`^(.+?)[\\s]+${LEAD}(${REPEAT}|${PHRASE})( at \\d{1,2}(?:[:.]\\d{2})? ?(?:am|pm)?| morning| afternoon| evening| night)?[.!]?$`, 'i');
 const SHORT_AT_END = new RegExp(`^(.+?)\\s+(?:by|on|due) (${DAY_SHORT})[.!]?$`, 'i');
 const AT_START = new RegExp(`^(today|tonight|tomorrow|tmrw|${REPEAT}|next week|(?:on |next |this )(?:${DAY}))[,:]? +(.+)$`, 'i');
 
@@ -113,6 +113,13 @@ function repeatOf(phrase, now) {
   return { recurring: 'weekly', due: iso(phraseToDate(`this ${word}`, now)) };
 }
 
+// The time stays in the title: "ring Sam tomorrow morning" → "ring Sam in the morning".
+function timeWords(t = '') {
+  const part = t.trim().toLowerCase();
+  if (part === 'night') return ' at night';
+  return /^(?:morning|afternoon|evening)$/.test(part) ? ` in the ${part}` : t;
+}
+
 function fromWords(text, now) {
   const none = { description: text, due: null, recurring: '' };
   const use = (rest, phrase, time = '') => {
@@ -124,7 +131,7 @@ function fromWords(text, now) {
     return d ? { description, due: iso(d), recurring: '' } : null;
   };
   let m;
-  if ((m = text.match(AT_END))) { const r = use(m[1], m[2], m[3] || ''); if (r) return r; }
+  if ((m = text.match(AT_END))) { const r = use(m[1], m[2], timeWords(m[3])); if (r) return r; }
   if ((m = text.match(SHORT_AT_END))) { const r = use(m[1], `this ${m[2]}`); if (r) return r; }
   if ((m = text.match(AT_START))) {
     // "Today is hard" is a sentence, not a task for today.

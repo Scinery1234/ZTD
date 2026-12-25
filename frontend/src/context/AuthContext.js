@@ -109,12 +109,13 @@ export function AuthProvider({ children }) {
   }, []);
 
   // Accounts marked "Don't count" in the admin panel: this browser stops
-  // sending website and /plan counts (stays set after signing out).
+  // sending website and /plan counts (stays set after signing out). A mark
+  // someone set by hand is left alone: only one from an account is removed.
   useEffect(() => {
     if (!user) return;
     try {
-      if (user.no_stats) localStorage.setItem('mh_no_stats', '1');
-      else localStorage.removeItem('mh_no_stats');
+      if (user.no_stats) localStorage.setItem('mh_no_stats', 'account');
+      else if (localStorage.getItem('mh_no_stats') === 'account') localStorage.removeItem('mh_no_stats');
     } catch { /* ignore */ }
   }, [user]);
 

@@ -19,6 +19,8 @@ test.each([
   ['call mum at 3pm tomorrow', 'call mum at 3pm', '2026-12-26'],
   ['pay invoice 42 tomorrow', 'pay invoice 42', '2026-12-26'],
   ['tomorrow call mum', 'call mum', '2026-12-26'],
+  ['ring Sam tomorrow morning', 'ring Sam in the morning', '2026-12-26'],
+  ['movie Saturday night', 'movie at night', '2026-12-26'],
 ])('%s', (typed, description, due) => {
   expect(read(typed).slice(0, 2)).toEqual([description, due]);
 });
@@ -26,7 +28,7 @@ test.each([
 test.each([
   'plan for tomorrow', 'watch The Day After Tomorrow', 'Black Friday shopping list',
   'shortlist for Black Friday', 'notes from Monday', 'tomorrow', 'get some sun',
-  'read chapter 3', "write Monday's agenda", 'prepare slides for 3 March', 'march to the shops',
+  'plan for tomorrow morning', 'read chapter 3', "write Monday's agenda", 'prepare slides for 3 March', 'march to the shops',
   'Today is hard', 'fix 32/13', 'book room 12 May',
 ])('left alone: %s', (typed) => {
   expect(read(typed)).toEqual([typed, null, '']);

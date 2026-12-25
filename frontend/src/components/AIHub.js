@@ -1333,8 +1333,8 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
 
   if (!standalone && !isDock && !open) {
     return (
-      <button className="aih-fab" onClick={() => setOpen(true)} aria-label="Open AI hub" title="AI Hub — assistant & coaching">
-        ✨
+      <button className="aih-fab" onClick={() => setOpen(true)}>
+        <span aria-hidden="true">✨</span> Ask a coach
       </button>
     );
   }

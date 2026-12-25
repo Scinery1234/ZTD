@@ -63,7 +63,7 @@ export default function GuestStart({ onAddTask, onSignUp }) {
           </div>
         )}
         <button type="button" className="guest-start__more" onClick={onSignUp}>
-          Create a free account to keep talking
+          Create a free account to save your list and talk to the coach
         </button>
       </section>
     );

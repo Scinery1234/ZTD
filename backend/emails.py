@@ -107,8 +107,8 @@ def verify_html(name: str, verify_url: str, frontend_url: str) -> str:
         Confirm your email
       </h1>
       <p style="margin:0 0 4px;font-size:15px;color:rgba(255,255,255,0.55);line-height:1.65;">
-        Hi <strong style="color:rgba(255,255,255,0.8);">{name}</strong> — one quick step before you dive in.
-        Click below to verify your email address and activate your account.
+        Hi <strong style="color:rgba(255,255,255,0.8);">{name}</strong>, your account is ready to use.
+        Click below to confirm this is your email address.
       </p>
 
       {_btn(verify_url, "Verify my email →")}

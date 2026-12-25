@@ -160,7 +160,8 @@ export default function CoachApp() {
     );
   }
 
-  if (!user) return <CoachAuth googleNext={window.location.pathname.replace(/\/+$/, '') || '/coach'} />;
+  // Someone sent a link to one coach is usually new here.
+  if (!user) return <CoachAuth startMode={initialCoach ? 'register' : 'login'} googleNext={window.location.pathname.replace(/\/+$/, '') || '/coach'} />;
 
   return (
     <div className="coach-app">

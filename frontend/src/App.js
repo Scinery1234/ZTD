@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import './App.css';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { isNative, syncReminders } from './native';
@@ -363,6 +363,12 @@ function TaskApp() {
     try { localStorage.setItem('mh_main_collapsed', v ? '1' : '0'); } catch { /* ignore */ }
   };
   const mainIsCollapsed = mainCollapsed && isWideLayout;
+  // "Back to tasks" in the AI hub.
+  useEffect(() => {
+    const show = () => { toggleMainCollapsed(false); setViewMode('active'); };
+    window.addEventListener('mh-show-tasks', show);
+    return () => window.removeEventListener('mh-show-tasks', show);
+  }, []);
 
   const handlePomodoroComplete = useCallback(async (taskId) => {
     try {
@@ -627,6 +633,16 @@ function TaskApp() {
     });
   };
 
+  // The server keeps a deleted hat's tasks and goals, with no hat: match that.
+  const hatDeleted = (hatId) => {
+    const unfile = (list) => list.map((x) => (x.hat_id === hatId ? { ...x, hat_id: null } : x));
+    setHats((prev) => prev.filter((h) => h.id !== hatId));
+    setSelectedHatIds((prev) => new Set([...prev].filter((id) => id !== hatId)));
+    setTasks(unfile);
+    setDoneTasks(unfile);
+    setGoals(unfile);
+  };
+
   const addTask = async (taskData) => {
     const barHatId = selectedHatIds.size === 1 ? [...selectedHatIds][0] : null;
     const hat_id = (taskData.hat_id != null && taskData.hat_id !== '')
@@ -647,12 +663,22 @@ function TaskApp() {
     }
   };
 
+  // One task's saves go out one at a time, in the order they were made, and
+  // only the reply to the latest is shown. Ticking two subtasks quickly sends
+  // the whole list twice: out of order, the older list would win and undo a tick.
+  const saves = useRef(new Map());     // task id -> { latest, last }
   const updateTask = useCallback(async (taskId, taskData) => {
     setTasks(prev => prev.map(t => t.id === taskId ? { ...t, ...taskData } : t));
+    const queue = saves.current.get(taskId) || { latest: 0, last: Promise.resolve() };
+    saves.current.set(taskId, queue);
+    queue.latest += 1;
+    const mine = queue.latest;
+    const request = queue.last.then(() => api.updateTask(taskId, taskData));
+    queue.last = request.catch(() => {});
     try {
-      const updated = await api.updateTask(taskId, taskData);
+      const updated = await request;
       // Apply server response so natural-language fields (e.g. due date) are stored in parsed form
-      setTasks(prev => prev.map(t => t.id === taskId ? { ...t, ...updated } : t));
+      if (queue.latest === mine) setTasks(prev => prev.map(t => t.id === taskId ? { ...t, ...updated } : t));
     } catch (err) {
       console.error('Error updating task:', err);
       await fetchTasks();
@@ -715,7 +741,12 @@ function TaskApp() {
   const reorderTasks = async (reorderedTasks) => {
     try {
       await api.reorder(reorderedTasks);
-      setTasks(reorderedTasks);
+      // The list may be filtered (one hat, one category): keep the tasks it left out.
+      const moved = new Set(reorderedTasks.map((t) => t.id));
+      setTasks((prev) => [
+        ...reorderedTasks.map((t, i) => ({ ...t, position: i })),
+        ...prev.filter((t) => !moved.has(t.id)),
+      ]);
     } catch (err) {
       console.error('Error reordering tasks:', err);
       fetchTasks();
@@ -855,6 +886,7 @@ function TaskApp() {
             selectedHatIds={selectedHatIds}
             onToggleHat={toggleHat}
             onHatsChange={setHats}
+            onHatDeleted={hatDeleted}
           />
 
           {/* View tabs */}

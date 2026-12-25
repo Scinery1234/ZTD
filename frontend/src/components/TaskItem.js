@@ -1,28 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
-import { useSortable, SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
+import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { asSubtaskList } from '../utils/arrays';
+import { asSubtaskList, newSubtaskId } from '../utils/arrays';
+import { isCollapsed, saveCollapsed } from '../utils/collapsedSubtasks';
 import { useAuth } from '../context/AuthContext';
 import { startRoutine } from '../routines';
+import SubtaskEditor from './SubtaskEditor';
 import './TaskItem.css';
-
-// Sensor that won't start dragging when the user clicks an input or button
-class SmartPointerSensor extends PointerSensor {
-  static activators = [
-    {
-      eventName: 'onPointerDown',
-      handler: ({ nativeEvent: event }) => {
-        const tag = event.target?.tagName;
-        if (!event.isPrimary || event.button !== 0 ||
-            tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'SELECT') {
-          return false;
-        }
-        return true;
-      },
-    },
-  ];
-}
 
 // The task's hat, shown in the row and changeable from it. Hovering the pill
 // opens the list of hats (a short delay so brushing past doesn't flash it); one
@@ -30,6 +14,7 @@ class SmartPointerSensor extends PointerSensor {
 // the list is allowed a moment's grace so the pointer can travel from the pill.
 const HAT_OPEN_DELAY = 140;   // ms
 const HAT_CLOSE_DELAY = 220;  // ms
+const ARCHIVE_DELAY = 700;    // ms a ticked subtask stays before it's archived
 
 function HatSwitcher({ hats, hatId, onChange }) {
   const [open, setOpen] = useState(false);
@@ -111,42 +96,160 @@ function HatSwitcher({ hats, hatId, onChange }) {
   );
 }
 
-function SortableSubtaskRow({ st, onUpdate, onRemove, onAddNew, shouldFocus, onFocused }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: st.id });
-  const inputRef = useRef(null);
+const editFields = (task) => ({
+  description: task.description,
+  category: task.category || '',
+  priority: task.priority || '',
+  recurring: task.recurring || '',
+  due: task.due || '',
+  hat_id: task.hat_id ?? null,
+  subtasks: asSubtaskList(task.subtasks),
+  notes: task.notes || '',
+});
 
-  useEffect(() => {
-    if (shouldFocus && inputRef.current) {
-      inputRef.current.focus();
-      onFocused();
-    }
-  }, [shouldFocus]); // eslint-disable-line
+// Mounted when editing starts, so it always opens on the task as it is now, and
+// saves only what was changed: a subtask ticked or added since the list loaded
+// (here or by a coach) is never put back to how it was.
+function TaskEditForm({ task, hats, tier, onSave, onCancel }) {
+  const [editData, setEditData] = useState(() => editFields(task));
+  const original = useRef(editData);
+
+  const handleSave = () => {
+    const next = { ...editData, subtasks: asSubtaskList(editData.subtasks) };
+    const changes = {};
+    Object.keys(next).forEach((k) => {
+      if (JSON.stringify(next[k]) !== JSON.stringify(original.current[k])) changes[k] = next[k];
+    });
+    if (Object.keys(changes).length) onSave(changes);
+    else onCancel();
+  };
 
   return (
-    <div
-      ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1 }}
-      className="edit-subtask-row"
-    >
-      <span className="edit-subtask-drag" {...attributes} {...listeners}>⠿</span>
-      <input
-        ref={inputRef}
-        className="edit-subtask-input"
-        value={st.text}
-        placeholder="Subtask…"
-        onChange={(e) => onUpdate(st.id, e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') { e.preventDefault(); onAddNew(); }
-          if (e.key === 'Backspace' && st.text === '') onRemove(st.id);
-        }}
-      />
-      <button className="edit-subtask-remove" onClick={() => onRemove(st.id)} type="button">✕</button>
+    <div className="task-item editing">
+      <div className="task-edit-form">
+        <div className="edit-section">
+          <label className="edit-label">Description</label>
+          <input
+            type="text"
+            value={editData.description}
+            onChange={(e) => setEditData({ ...editData, description: e.target.value })}
+            className="edit-input"
+            placeholder="Task description"
+            autoFocus
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleSave();
+              else if (e.key === 'Escape') onCancel();
+            }}
+          />
+        </div>
+
+        <div className="edit-section">
+          <label className="edit-label">Details</label>
+          <div className="edit-fields">
+            <div className="edit-field-group">
+              <label className="edit-field-label">Category</label>
+              <input
+                type="text"
+                value={editData.category}
+                onChange={(e) => setEditData({ ...editData, category: e.target.value })}
+                className="edit-field"
+                placeholder="e.g. work"
+                onKeyDown={(e) => { if (e.key === 'Enter') handleSave(); }}
+              />
+            </div>
+            <div className="edit-field-group">
+              <label className="edit-field-label">Priority</label>
+              <select
+                value={editData.priority}
+                onChange={(e) => setEditData({ ...editData, priority: e.target.value })}
+                className="edit-field"
+              >
+                <option value="">None</option>
+                <option value="urgent">Urgent</option>
+                <option value="today">Today</option>
+                <option value="tomorrow">Tomorrow</option>
+                <option value="later">Later</option>
+              </select>
+            </div>
+            <div className="edit-field-group">
+              <label className="edit-field-label">Recurring</label>
+              <select
+                value={editData.recurring}
+                onChange={(e) => setEditData({ ...editData, recurring: e.target.value })}
+                className="edit-field"
+              >
+                <option value="">None</option>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+              </select>
+            </div>
+            <div className="edit-field-group">
+              <label className="edit-field-label">Due Date</label>
+              <input
+                type="text"
+                value={editData.due}
+                onChange={(e) => setEditData({ ...editData, due: e.target.value })}
+                className="edit-field"
+                placeholder="tomorrow, next Friday…"
+                onKeyDown={(e) => { if (e.key === 'Enter') handleSave(); }}
+              />
+            </div>
+            {hats && hats.length > 0 && (
+              <div className="edit-field-group">
+                <label className="edit-field-label">Hat</label>
+                <select
+                  className="edit-field"
+                  value={editData.hat_id ?? ''}
+                  onChange={(e) => setEditData({ ...editData, hat_id: e.target.value ? Number(e.target.value) : null })}
+                >
+                  <option value="">No Hat</option>
+                  {hats.map(h => (
+                    <option key={h.id} value={h.id}>{h.emoji} {h.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Subtasks editor */}
+        <div className="edit-section">
+          <label className="edit-label">Subtasks</label>
+          <SubtaskEditor
+            subtasks={editData.subtasks}
+            onChange={(fn) => setEditData((d) => ({ ...d, subtasks: fn(d.subtasks) }))}
+          />
+        </div>
+
+        {/* Notes (premium only) */}
+        {tier === 'premium' ? (
+          <div className="edit-section">
+            <label className="edit-label">Notes</label>
+            <textarea
+              className="edit-notes-textarea"
+              value={editData.notes}
+              onChange={(e) => setEditData({ ...editData, notes: e.target.value })}
+              placeholder="Add detailed notes, links, context…"
+              rows={4}
+            />
+          </div>
+        ) : (
+          <div className="edit-section edit-notes-upgrade">
+            <span className="edit-label">Notes</span>
+            <span className="edit-notes-upgrade-text">Premium feature — upgrade to add rich notes to tasks</span>
+          </div>
+        )}
+
+        <div className="edit-actions">
+          <span className="edit-hint">Enter to save · Esc to cancel</span>
+          <button onClick={onCancel} className="btn-cancel">Cancel</button>
+          <button onClick={handleSave} className="btn-save">Save</button>
+        </div>
+      </div>
     </div>
   );
 }
-
-let subtaskIdCounter = Date.now();
-const newSubtaskId = () => `st-${++subtaskIdCounter}`;
 
 const TaskItem = ({
   id,
@@ -184,22 +287,25 @@ const TaskItem = ({
     opacity: isDragging ? 0.5 : 1,
   };
 
-  const [editData, setEditData] = useState({
-    description: task.description,
-    category: task.category || '',
-    priority: task.priority || '',
-    recurring: task.recurring || '',
-    due: task.due || '',
-    hat_id: task.hat_id ?? '',
-    subtasks: asSubtaskList(task.subtasks),
-    notes: task.notes || '',
-  });
   const [notesExpanded, setNotesExpanded] = useState(false);
 
   // Local subtask state for view-mode toggling (without a full save)
   const [localSubtasks, setLocalSubtasks] = useState(() => asSubtaskList(task.subtasks));
   const [addingSubtask, setAddingSubtask] = useState(false);
   const [newSubtaskText, setNewSubtaskText] = useState('');
+  const [collapsed, setCollapsed] = useState(() => isCollapsed(taskId));
+  const [showArchived, setShowArchived] = useState(false);
+  // Just ticked: stays in place, crossed out, for a moment before it moves to
+  // the archive, so it's clear what happened and the next row doesn't jump
+  // under the pointer.
+  const [leaving, setLeaving] = useState(() => new Set());
+  const leaveTimers = useRef([]);
+  useEffect(() => () => leaveTimers.current.forEach(clearTimeout), []);
+
+  const setSubtasksCollapsed = (value) => {
+    setCollapsed(value);
+    saveCollapsed(taskId, value);
+  };
 
   // Inline due-date editing straight from the list row (no full edit mode).
   const [dueEditing, setDueEditing] = useState(false);
@@ -248,6 +354,19 @@ const TaskItem = ({
 
   // ---- Subtask helpers ----
   const toggleSubtaskInView = (stId) => {
+    const wasDone = localSubtasks.find((s) => s.id === stId)?.done;
+    setLeaving((prev) => {
+      const next = new Set(prev);
+      if (wasDone) next.delete(stId); else next.add(stId);
+      return next;
+    });
+    if (!wasDone) {
+      leaveTimers.current.push(setTimeout(() => setLeaving((prev) => {
+        const next = new Set(prev);
+        next.delete(stId);
+        return next;
+      }), ARCHIVE_DELAY));
+    }
     const updated = localSubtasks.map((s) => s.id === stId ? { ...s, done: !s.done } : s);
     setLocalSubtasks(updated);
     onUpdate({ subtasks: updated });
@@ -262,196 +381,33 @@ const TaskItem = ({
     onUpdate({ subtasks: updated });
   };
 
-  const handleSave = () => {
-    onUpdate(editData);
-  };
-
-  // ---- Edit subtask management ----
-  const [subtaskFocusId, setSubtaskFocusId] = useState(null);
-
-  const addEditSubtask = () => {
-    const id = newSubtaskId();
-    setSubtaskFocusId(id);
-    setEditData((d) => ({
-      ...d,
-      subtasks: [...d.subtasks, { id, text: '', done: false }],
-    }));
-  };
-
-  const updateEditSubtask = (stId, text) => {
-    setEditData((d) => ({
-      ...d,
-      subtasks: d.subtasks.map((s) => s.id === stId ? { ...s, text } : s),
-    }));
-  };
-
-  const removeEditSubtask = (stId) => {
-    setEditData((d) => ({
-      ...d,
-      subtasks: d.subtasks.filter((s) => s.id !== stId),
-    }));
-  };
-
-  const reorderEditSubtasks = ({ active, over }) => {
-    if (!over || active.id === over.id) return;
-    setEditData((d) => {
-      const oldIdx = d.subtasks.findIndex(s => s.id === active.id);
-      const newIdx = d.subtasks.findIndex(s => s.id === over.id);
-      return { ...d, subtasks: arrayMove(d.subtasks, oldIdx, newIdx) };
-    });
-  };
-
-  const subtaskSensors = useSensors(useSensor(SmartPointerSensor, { activationConstraint: { distance: 6 } }));
-
-  // ---- Edit mode ----
   if (isEditing) {
-    return (
-      <div className="task-item editing">
-        <div className="task-edit-form">
-          <div className="edit-section">
-            <label className="edit-label">Description</label>
-            <input
-              type="text"
-              value={editData.description}
-              onChange={(e) => setEditData({ ...editData, description: e.target.value })}
-              className="edit-input"
-              placeholder="Task description"
-              autoFocus
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleSave();
-                else if (e.key === 'Escape') onCancelEdit();
-              }}
-            />
-          </div>
-
-          <div className="edit-section">
-            <label className="edit-label">Details</label>
-            <div className="edit-fields">
-              <div className="edit-field-group">
-                <label className="edit-field-label">Category</label>
-                <input
-                  type="text"
-                  value={editData.category}
-                  onChange={(e) => setEditData({ ...editData, category: e.target.value })}
-                  className="edit-field"
-                  placeholder="e.g. work"
-                  onKeyDown={(e) => { if (e.key === 'Enter') handleSave(); }}
-                />
-              </div>
-              <div className="edit-field-group">
-                <label className="edit-field-label">Priority</label>
-                <select
-                  value={editData.priority}
-                  onChange={(e) => setEditData({ ...editData, priority: e.target.value })}
-                  className="edit-field"
-                >
-                  <option value="">None</option>
-                  <option value="urgent">Urgent</option>
-                  <option value="today">Today</option>
-                  <option value="tomorrow">Tomorrow</option>
-                  <option value="later">Later</option>
-                </select>
-              </div>
-              <div className="edit-field-group">
-                <label className="edit-field-label">Recurring</label>
-                <select
-                  value={editData.recurring}
-                  onChange={(e) => setEditData({ ...editData, recurring: e.target.value })}
-                  className="edit-field"
-                >
-                  <option value="">None</option>
-                  <option value="daily">Daily</option>
-                  <option value="weekly">Weekly</option>
-                  <option value="monthly">Monthly</option>
-                </select>
-              </div>
-              <div className="edit-field-group">
-                <label className="edit-field-label">Due Date</label>
-                <input
-                  type="text"
-                  value={editData.due}
-                  onChange={(e) => setEditData({ ...editData, due: e.target.value })}
-                  className="edit-field"
-                  placeholder="tomorrow, next Friday…"
-                  onKeyDown={(e) => { if (e.key === 'Enter') handleSave(); }}
-                />
-              </div>
-              {hats && hats.length > 0 && (
-                <div className="edit-field-group">
-                  <label className="edit-field-label">Hat</label>
-                  <select
-                    className="edit-field"
-                    value={editData.hat_id}
-                    onChange={(e) => setEditData({ ...editData, hat_id: e.target.value })}
-                  >
-                    <option value="">No Hat</option>
-                    {hats.map(h => (
-                      <option key={h.id} value={h.id}>{h.emoji} {h.name}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Subtasks editor */}
-          <div className="edit-section">
-            <label className="edit-label">Subtasks</label>
-            <div className="edit-subtasks">
-              <DndContext sensors={subtaskSensors} collisionDetection={closestCenter} onDragEnd={reorderEditSubtasks}>
-                <SortableContext items={editData.subtasks.map(s => s.id)} strategy={verticalListSortingStrategy}>
-                  {editData.subtasks.map((st) => (
-                    <SortableSubtaskRow
-                      key={st.id}
-                      st={st}
-                      onUpdate={updateEditSubtask}
-                      onRemove={removeEditSubtask}
-                      onAddNew={addEditSubtask}
-                      shouldFocus={subtaskFocusId === st.id}
-                      onFocused={() => setSubtaskFocusId(null)}
-                    />
-                  ))}
-                </SortableContext>
-              </DndContext>
-              <button className="edit-subtask-add" onClick={addEditSubtask} type="button">
-                + Add subtask
-              </button>
-            </div>
-          </div>
-
-          {/* Notes (premium only) */}
-          {tier === 'premium' ? (
-            <div className="edit-section">
-              <label className="edit-label">Notes</label>
-              <textarea
-                className="edit-notes-textarea"
-                value={editData.notes}
-                onChange={(e) => setEditData({ ...editData, notes: e.target.value })}
-                placeholder="Add detailed notes, links, context…"
-                rows={4}
-              />
-            </div>
-          ) : (
-            <div className="edit-section edit-notes-upgrade">
-              <span className="edit-label">Notes</span>
-              <span className="edit-notes-upgrade-text">Premium feature — upgrade to add rich notes to tasks</span>
-            </div>
-          )}
-
-          <div className="edit-actions">
-            <span className="edit-hint">Enter to save · Esc to cancel</span>
-            <button onClick={onCancelEdit} className="btn-cancel">Cancel</button>
-            <button onClick={handleSave} className="btn-save">Save</button>
-          </div>
-        </div>
-      </div>
-    );
+    return <TaskEditForm task={task} hats={hats} tier={tier} onSave={onUpdate} onCancel={onCancelEdit} />;
   }
 
   // ---- View mode ----
   const doneCount = localSubtasks.filter((s) => s.done).length;
   const totalCount = localSubtasks.length;
   const progress = totalCount > 0 ? (doneCount / totalCount) * 100 : 0;
+  // A finished task is itself the archive, so it shows its whole checklist.
+  const archives = viewMode === 'active';
+  const shownSubtasks = archives
+    ? localSubtasks.filter((s) => !s.done || leaving.has(s.id)) : localSubtasks;
+  const archivedSubtasks = archives
+    ? localSubtasks.filter((s) => s.done && !leaving.has(s.id)) : [];
+  const canTick = viewMode === 'active' && !selectMode;
+  const subtaskRow = (st) => (
+    <label key={st.id} className={`subtask-item ${st.done ? 'done' : ''}`}>
+      <input
+        type="checkbox"
+        checked={st.done}
+        onChange={() => canTick && toggleSubtaskInView(st.id)}
+        onClick={(e) => e.stopPropagation()}
+        disabled={!canTick}
+      />
+      <span className="subtask-text">{st.text}</span>
+    </label>
+  );
 
   return (
     <div
@@ -561,9 +517,17 @@ const TaskItem = ({
               >＋ due</button>
             ) : null}
             {totalCount > 0 && (
-              <span className="subtask-progress-pill">
-                {doneCount}/{totalCount}
-              </span>
+              <button
+                type="button"
+                className="subtask-progress-pill"
+                aria-expanded={!collapsed}
+                onClick={(e) => { e.stopPropagation(); setSubtasksCollapsed(!collapsed); }}
+                onDoubleClick={(e) => e.stopPropagation()}
+                title={collapsed ? 'Show subtasks' : 'Hide subtasks'}
+              >
+                <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+                {' '}{doneCount}/{totalCount} subtasks
+              </button>
             )}
             {tier === 'premium' && task.pomodoro_count > 0 && (
               <span className="task-pomodoro-pill" title="Focus sessions logged">
@@ -589,25 +553,27 @@ const TaskItem = ({
           )}
 
           {/* Subtask checklist */}
-          {localSubtasks.length > 0 && (
-            <div className="subtask-list">
+          {totalCount > 0 && !collapsed && (
+            <div className="subtask-list" onDoubleClick={(e) => e.stopPropagation()}>
               {totalCount > 1 && (
                 <div className="subtask-progress-bar">
                   <div className="subtask-progress-fill" style={{ width: `${progress}%` }} />
                 </div>
               )}
-              {localSubtasks.map((st, i) => (
-                <label key={st.id ?? i} className={`subtask-item ${st.done ? 'done' : ''}`}>
-                  <input
-                    type="checkbox"
-                    checked={st.done}
-                    onChange={() => viewMode === 'active' && !selectMode && toggleSubtaskInView(st.id)}
-                    onClick={(e) => e.stopPropagation()}
-                    disabled={viewMode !== 'active' || selectMode}
-                  />
-                  <span className="subtask-text">{st.text}</span>
-                </label>
-              ))}
+              {shownSubtasks.map(subtaskRow)}
+              {archivedSubtasks.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    className="subtask-archive-toggle"
+                    aria-expanded={showArchived}
+                    onClick={(e) => { e.stopPropagation(); setShowArchived((v) => !v); }}
+                  >
+                    <span aria-hidden="true">{showArchived ? '▾' : '▸'}</span> Archived subtasks ({archivedSubtasks.length})
+                  </button>
+                  {showArchived && archivedSubtasks.map(subtaskRow)}
+                </>
+              )}
             </div>
           )}
 
@@ -648,7 +614,7 @@ const TaskItem = ({
             >⚡<span className="btn-stuck__label">Stuck</span></button>
             <button
               className="btn-subtask"
-              onClick={(e) => { e.stopPropagation(); setAddingSubtask(true); }}
+              onClick={(e) => { e.stopPropagation(); setSubtasksCollapsed(false); setAddingSubtask(true); }}
               title="Add subtask"
             >+</button>
             <button onClick={(e) => { e.stopPropagation(); onDelete(); }} className="btn-delete" title="Delete">✕</button>

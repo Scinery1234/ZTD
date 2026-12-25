@@ -21,12 +21,13 @@ class FakeRec {
 
 let useVoice;
 let cancelled = 0;
+const spoken = [];
 beforeAll(() => {
   global.IS_REACT_ACT_ENVIRONMENT = true;
   // A device voice that never finishes on its own, so "stopped" is visible.
   window.speechSynthesis = {
     getVoices: () => [], addEventListener() {}, removeEventListener() {},
-    speak(u) { if (u.onstart) u.onstart(); }, cancel() { cancelled += 1; },
+    speak(u) { spoken.push(u); if (u.onstart) u.onstart(); }, cancel() { cancelled += 1; },
   };
   window.SpeechSynthesisUtterance = function U(t) { this.text = t; };
   window.webkitSpeechRecognition = FakeRec;
@@ -94,11 +95,60 @@ test('reading aloud stops as soon as the person starts talking', () => {
   const before = cancelled;
   act(() => ref.startListening(() => {}));     // tapping the mic
   expect(cancelled).toBeGreaterThan(before);
-  // A reply that starts reading while the mic is open stops when they speak.
+  expect(ref.speaking).toBe(false);
+  // Nothing starts reading while the mic is open...
+  const mid = spoken.length;
   act(() => ref.speak('Another reply'));
-  const mid = cancelled;
-  act(() => instances[instances.length - 1].say('wait', false));
-  expect(cancelled).toBeGreaterThan(mid);
+  expect(spoken).toHaveLength(mid);
+  // ...and reading works again once they've finished.
   act(() => ref.stopListening());
+  act(() => ref.speak('Another reply'));
+  expect(spoken).toHaveLength(mid + 1);
+  unmount();
+});
+
+test('the mic stops a reply started by another screen', () => {
+  const first = mount();
+  const second = mount();
+  act(() => first.ref.speak('Read by the first screen'));
+  expect(second.ref.speaking).toBe(true);
+  act(() => second.ref.startListening(() => {}));
+  expect(first.ref.speaking).toBe(false);
+  first.unmount();
+  second.unmount();
+});
+
+test('a reply for a screen that was left is not read aloud', () => {
+  const { ref, unmount } = mount();
+  act(() => ref.toggleEnabled());
+  const late = ref.speakIfEnabled;        // held by the request still in flight
+  unmount();
+  const before = spoken.length;
+  act(() => late('Too late'));
+  expect(spoken).toHaveLength(before);
+  localStorage.clear();
+});
+
+test('a reply that arrives after voice is switched off is not read aloud', () => {
+  const { ref, unmount } = mount();
+  act(() => ref.toggleEnabled());
+  const late = ref.speakIfEnabled;
+  act(() => ref.toggleEnabled());
+  const before = spoken.length;
+  act(() => late('Too late'));
+  expect(spoken).toHaveLength(before);
+  unmount();
+  localStorage.clear();
+});
+
+test('speech a phone starts after it was cancelled is cancelled again', () => {
+  const { ref, unmount } = mount();
+  act(() => ref.speak('Slow to start'));
+  const utterance = spoken[spoken.length - 1];
+  act(() => ref.startListening(() => {}));
+  const before = cancelled;
+  act(() => utterance.onstart());
+  expect(cancelled).toBeGreaterThan(before);
+  expect(ref.speaking).toBe(false);
   unmount();
 });

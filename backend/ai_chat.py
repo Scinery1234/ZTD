@@ -74,6 +74,16 @@ except ImportError:  # loaded standalone (no backend/ on sys.path)
     _spec3.loader.exec_module(_tc)
     thread_context_block = _tc.thread_context_block
 
+try:
+    import subtasks as subtasks_mod
+except ImportError:  # loaded standalone (no backend/ on sys.path)
+    import importlib.util as _ilu4
+    _spec4 = _ilu4.spec_from_file_location(
+        'subtasks', os.path.join(os.path.dirname(__file__), 'subtasks.py')
+    )
+    subtasks_mod = _ilu4.module_from_spec(_spec4)
+    _spec4.loader.exec_module(subtasks_mod)
+
 MODEL = "claude-opus-4-8"
 MAX_MESSAGE_CHARS = 2000
 MAX_HISTORY_TURNS = 12        # client-supplied prior turns to carry into context
@@ -147,29 +157,40 @@ def _parse_due(value, now=None):
     return parsed.strftime("%Y-%m-%d") if parsed else text
 
 
-_subtask_seq = 0
+def _parse_iso(value):
+    try:
+        return datetime.fromisoformat(value) if value else None
+    except (TypeError, ValueError):
+        return None
 
 
-def _new_subtask_id():
-    """Unique-per-process subtask id (matches the client's `st-*` convention)."""
-    global _subtask_seq
-    _subtask_seq += 1
-    return f"st-ai-{_subtask_seq}"
+# How the AI should use a task's age. Shared with the coaches (coaching.py).
+TASK_AGE_GUIDANCE = (
+    "\n\nTASK AGE: every task shows when it was added, so you always know how "
+    "long it has been on the list; if they ask when something was added, tell "
+    "them.\n"
+    "- Use it to judge whether a task still matters. A one-off task with no "
+    "date that was added weeks or months ago may be finished, overtaken by "
+    "events or no longer wanted; one added this week almost certainly still "
+    "matters. A repeating task is meant to be old.\n"
+    "- When an old task would change your answer (planning a day, prioritising, "
+    "tidying the list), say how long it's been there and ask whether it's "
+    "still relevant: one or two at a time, never a long list. Leave it alone "
+    "when they're upset or talking about something else.\n"
+    "- Age alone never settles it: don't complete, delete or reschedule a task "
+    "for being old unless they say so."
+)
 
 
-def _normalize_subtasks(raw):
-    """Coerce a stored subtask list into [{id, text, done}] dicts."""
-    items = []
-    for s in raw or []:
-        if isinstance(s, dict):
-            items.append({
-                "id": s.get("id") or _new_subtask_id(),
-                "text": (s.get("text") or "").strip(),
-                "done": bool(s.get("done")),
-            })
-        elif s is not None:
-            items.append({"id": _new_subtask_id(), "text": str(s).strip(), "done": False})
-    return items
+def added_when(task, tz_name=None):
+    """When a task was created, in words the model can weigh."""
+    return scheduling.stamp(getattr(task, "created_at", None), tz_name)
+
+
+def subtask_note(task):
+    """'2/5 subtasks done', or None when the task has no checklist."""
+    done, total = subtasks_mod.progress(task.subtasks_list())
+    return f"{done}/{total} subtasks done" if total else None
 
 
 # ---- Tool schemas (strict so inputs validate exactly) ----
@@ -181,8 +202,9 @@ TOOLS = [
             "request refers to existing tasks (e.g. 'delete my shopping tasks', "
             "'make everything due tomorrow urgent') so you can resolve them to "
             "real task ids before modifying or deleting. Returns id, description, "
-            "category, priority, recurring, due, hat_id and the calendar slot "
-            "(scheduled_time, scheduled_date, duration) for each match."
+            "category, priority, recurring, due, hat_id, the calendar slot "
+            "(scheduled_time, scheduled_date, duration), when the task was added "
+            "and its subtasks for each match."
         ),
         "strict": True,
         "input_schema": {
@@ -369,8 +391,10 @@ TOOLS = [
             "Add, rename, check off / uncheck, or remove the subtasks (checklist "
             "items) of a single task. Call list_tasks first to get the task's id "
             "and its current subtasks — each is returned with a 1-based `index`. "
-            "Reference existing subtasks by that index for update/remove. Use "
-            "empty arrays for the operations you don't need."
+            "Reference existing subtasks by that index for update/remove. The "
+            "app hides checked-off subtasks in an archive, so when the user "
+            "says 'the second subtask' they mean the second one not yet done. "
+            "Use empty arrays for the operations you don't need."
         ),
         "strict": True,
         "input_schema": {
@@ -618,6 +642,12 @@ class TaskChatService:
                 if t.duration:
                     when += f" ({t.duration}min)"
                 bits.append(when)
+            if t.recurring:
+                bits.append(f"repeats {t.recurring}")
+            checklist = subtask_note(t)
+            if checklist:
+                bits.append(checklist)
+            bits.append(f"added {added_when(t, self._tz)}")
             lines.append("  " + " · ".join(bits))
         if truncated:
             lines.append("  … (more tasks exist — use list_tasks, with hat_id for a "
@@ -693,6 +723,7 @@ class TaskChatService:
             "The user's current tasks (may be truncated — ids are real; ⏰ marks "
             "a planned slot on their calendar):\n"
             f"{snapshot}"
+            f"{TASK_AGE_GUIDANCE}"
             f"{scheduling.SCHEDULING_GUIDANCE}"
             f"{memory}"
             f"{threads}"
@@ -793,10 +824,11 @@ class TaskChatService:
                 "scheduled_time": t.scheduled_time,
                 "scheduled_date": t.scheduled_date,
                 "duration": t.duration,
+                "added": added_when(t, getattr(self, "_tz", None)),
                 # 1-based indices so manage_subtasks can target them directly.
                 "subtasks": [
                     {"index": i + 1, "text": s.get("text", ""), "done": bool(s.get("done"))}
-                    for i, s in enumerate(_normalize_subtasks(t.subtasks_list()))
+                    for i, s in enumerate(subtasks_mod.normalize(t.subtasks_list()))
                 ],
             })
         return {"content": {"tasks": rows, "count": len(rows)}}
@@ -1016,7 +1048,7 @@ class TaskChatService:
             return {"content": {"error": "Task not found."}, "is_error": True}
 
         before = task.to_dict()  # full snapshot (includes subtasks) for undo
-        items = _normalize_subtasks(task.subtasks_list())
+        items = subtasks_mod.normalize(task.subtasks_list())
         n = len(items)
 
         # Apply edits first (no length change), then removals high→low, then adds,
@@ -1038,7 +1070,7 @@ class TaskChatService:
         for txt in (args.get("add") or []):
             text = (str(txt) if txt is not None else "").strip()
             if text:
-                items.append({"id": _new_subtask_id(), "text": text, "done": False})
+                items.append({"id": subtasks_mod.new_id(), "text": text, "done": False})
 
         task.subtasks = json.dumps(items)
         self.db.session.commit()
@@ -1071,15 +1103,15 @@ class TaskChatService:
             return {"content": {"error": "No other tasks to combine."}, "is_error": True}
 
         before_keep = keep.to_dict()          # for the update inverse
-        items = _normalize_subtasks(keep.subtasks_list())
+        items = subtasks_mod.normalize(keep.subtasks_list())
         removed = []
         for m in merge_tasks:
             # The merged task becomes a subtask; its own subtasks carry across.
-            items.append({"id": _new_subtask_id(),
+            items.append({"id": subtasks_mod.new_id(),
                           "text": (m.description or "").strip(),
                           "done": False})
-            for s in _normalize_subtasks(m.subtasks_list()):
-                items.append({"id": _new_subtask_id(), "text": s["text"], "done": s["done"]})
+            for s in subtasks_mod.normalize(m.subtasks_list()):
+                items.append({"id": subtasks_mod.new_id(), "text": s["text"], "done": s["done"]})
             removed.append(m.to_dict())
             self.db.session.delete(m)
 
@@ -1138,9 +1170,12 @@ class TaskChatService:
     def _task_from_dict(self, user_id, d):
         max_pos = (self.db.session.query(self.db.func.max(self.Task.position))
                    .filter_by(user_id=user_id).scalar() or 0)
+        # The hat may have been deleted since the task was.
+        hat = (self.Hat.query.filter_by(id=d.get("hat_id"), user_id=user_id).first()
+               if d.get("hat_id") else None)
         return self.Task(
             user_id=user_id,
-            hat_id=d.get("hat_id"),
+            hat_id=hat.id if hat else None,
             description=d.get("description", ""),
             category=d.get("category", "") or "",
             priority=d.get("priority", "") or "",
@@ -1152,6 +1187,8 @@ class TaskChatService:
             scheduled_time=d.get("scheduled_time"),
             scheduled_date=d.get("scheduled_date"),
             notes=d.get("notes") or None,
+            # An undone delete is the same task, so it keeps its age.
+            created_at=_parse_iso(d.get("created_at")) or datetime.utcnow(),
         )
 
     def _save_undo(self, user_id, undo_ops, actions):

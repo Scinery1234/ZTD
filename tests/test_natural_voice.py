@@ -392,6 +392,24 @@ class VoiceTrialAndAddonTests(unittest.TestCase):
         self.assertEqual(st['addon']['left_minutes'], 0)
         self.assertEqual(st['topup_minutes'], 5)
 
+    def test_says_when_minutes_next_come_back(self):
+        """Weekly on Monday, an add-on on the 1st, whichever is sooner; trial
+        and bought minutes never refill, so there is no date to give."""
+        from datetime import datetime
+        wed, sun_31 = datetime(2027, 1, 27, 12), datetime(2027, 1, 31, 12)   # Monday is 1 Feb
+        fri = datetime(2027, 4, 30, 12)                                     # the 1st is a Saturday
+        def refills(now, **plan):
+            plan = {'premium': False, 'addon': None, 'trial_started': None, **plan}
+            return voice_minutes.studio_remaining(VoiceMinutes, VoiceTopup, self.user.id,
+                                                  now=now, plan=plan)['refills_at']
+        self.assertEqual(refills(wed, premium=True), '2027-02-01T00:00:00Z')
+        self.assertEqual(refills(sun_31, premium=True), '2027-02-01T00:00:00Z')
+        self.assertEqual(refills(fri, addon='light'), '2027-05-01T00:00:00Z')
+        self.assertEqual(refills(fri, premium=True, addon='light'), '2027-05-01T00:00:00Z')
+        self.assertIsNone(refills(wed, trial_started=wed))
+        voice_minutes.add_topup(db, VoiceTopup, VoiceTopupPurchase, self.user.id, 10, 'cs_r')
+        self.assertIsNone(refills(wed))
+
     def test_addon_checkout_webhook_and_cancel_never_touch_the_plan(self):
         env = {'STRIPE_VOICE_DAILY_PRICE_ID': 'price_daily', 'STRIPE_VOICE_LIGHT_PRICE_ID': 'price_light'}
         with mock.patch.dict(os.environ, env), mock.patch.object(appmod.stripe, 'api_key', 'sk_test'):

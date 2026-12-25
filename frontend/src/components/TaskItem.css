@@ -527,7 +527,11 @@
   color: #6ee7b7;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
 }
+.subtask-progress-pill:hover { background: rgba(52, 211, 153, 0.25); }
 .subtask-list {
   margin-top: 8px;
   display: flex;

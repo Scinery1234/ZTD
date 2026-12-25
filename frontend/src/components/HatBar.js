@@ -40,7 +40,7 @@ function EmojiColorPicker({ emoji, color, onEmojiChange, onColorChange }) {
   );
 }
 
-function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange }) {
+function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange, onHatDeleted }) {
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
   const [newEmoji, setNewEmoji] = useState('🎩');
@@ -50,6 +50,8 @@ function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange }) {
   const [editEmoji, setEditEmoji] = useState('🎩');
   const [editColor, setEditColor] = useState('#f97316');
   const [showPickerFor, setShowPickerFor] = useState(null); // 'new' | hat_id
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const inputRef = useRef(null);
   const editInputRef = useRef(null);
 
@@ -61,30 +63,54 @@ function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange }) {
     if (editingId && editInputRef.current) editInputRef.current.focus();
   }, [editingId]);
 
-  const handleCreate = async () => {
-    if (!newName.trim()) return;
-    const hat = await api.createHat({ name: newName.trim(), emoji: newEmoji, color: newColor });
-    onHatsChange([...hats, hat]);
-    setAdding(false);
-    setNewName('');
-    setNewEmoji('🎩');
-    setNewColor('#f97316');
-    setShowPickerFor(null);
-    onToggleHat(hat.id);
+  // Run one change to the hats, saying so if it didn't work: without this a
+  // refused delete looked like a button that does nothing.
+  const run = async (what, fn) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+    } catch (err) {
+      setError(`Couldn't ${what}: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleUpdate = async (id) => {
-    const hat = await api.updateHat(id, { name: editName, emoji: editEmoji, color: editColor });
-    onHatsChange(hats.map((h) => (h.id === id ? hat : h)));
+  const stopEditing = () => {
     setEditingId(null);
     setShowPickerFor(null);
+    setError('');
   };
 
-  const handleDelete = async (id) => {
-    await api.deleteHat(id);
-    const next = hats.filter((h) => h.id !== id);
-    onHatsChange(next);
-    if (selectedHatIds.has(id)) onToggleHat(id);
+  const handleCreate = () => {
+    if (!newName.trim()) return;
+    run('add the hat', async () => {
+      const hat = await api.createHat({ name: newName.trim(), emoji: newEmoji, color: newColor });
+      onHatsChange([...hats, hat]);
+      setAdding(false);
+      setNewName('');
+      setNewEmoji('🎩');
+      setNewColor('#f97316');
+      setShowPickerFor(null);
+      onToggleHat(hat.id);
+    });
+  };
+
+  const handleUpdate = (id) => run('save the hat', async () => {
+    const hat = await api.updateHat(id, { name: editName, emoji: editEmoji, color: editColor });
+    onHatsChange(hats.map((h) => (h.id === id ? hat : h)));
+    stopEditing();
+  });
+
+  const handleDelete = (hat) => {
+    if (!window.confirm(`Delete the hat "${hat.name}"? Its tasks and goals are kept, without a hat.`)) return;
+    run('delete the hat', async () => {
+      await api.deleteHat(hat.id);
+      stopEditing();
+      onHatDeleted(hat.id);
+    });
   };
 
   const startEdit = (hat) => {
@@ -93,6 +119,7 @@ function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange }) {
     setEditEmoji(hat.emoji);
     setEditColor(hat.color);
     setAdding(false);
+    setError('');
   };
 
   return (
@@ -135,13 +162,13 @@ function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange }) {
               onChange={(e) => setEditName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleUpdate(hat.id);
-                if (e.key === 'Escape') { setEditingId(null); setShowPickerFor(null); }
+                if (e.key === 'Escape') stopEditing();
               }}
               style={{ borderColor: editColor + '88' }}
             />
-            <button className="hat-save-btn" onClick={() => handleUpdate(hat.id)}>✓</button>
-            <button className="hat-cancel-btn" onClick={() => { setEditingId(null); setShowPickerFor(null); }}>✕</button>
-            <button className="hat-delete-btn" onClick={() => handleDelete(hat.id)}>🗑</button>
+            <button className="hat-save-btn" onClick={() => handleUpdate(hat.id)} disabled={busy} title="Save" aria-label="Save hat">✓</button>
+            <button className="hat-cancel-btn" onClick={stopEditing} title="Cancel" aria-label="Cancel">✕</button>
+            <button className="hat-delete-btn" onClick={() => handleDelete(hat)} disabled={busy} title="Delete hat" aria-label={`Delete hat ${hat.name}`}>🗑</button>
           </div>
         ) : (
           <button
@@ -152,7 +179,7 @@ function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange }) {
               : { boxShadow: `inset 0 -3px 0 ${hat.color}55` }}
             onClick={() => onToggleHat(hat.id)}
             onDoubleClick={() => startEdit(hat)}
-            title="Double-click to rename"
+            title="Double-click to rename or delete"
           >
             <span className="hat-pill-emoji">{hat.emoji}</span>
             <span className="hat-pill-name">{hat.name}</span>
@@ -193,7 +220,7 @@ function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange }) {
             }}
             style={{ borderColor: newColor + '88' }}
           />
-          <button className="hat-save-btn" onClick={handleCreate}>✓</button>
+          <button className="hat-save-btn" onClick={handleCreate} disabled={busy}>✓</button>
           <button className="hat-cancel-btn" onClick={() => { setAdding(false); setShowPickerFor(null); }}>✕</button>
         </div>
       ) : (
@@ -201,6 +228,7 @@ function HatBar({ hats, selectedHatIds, onToggleHat, onHatsChange }) {
           + Hat
         </button>
       )}
+      {error && <div className="hat-error" role="alert">{error}</div>}
     </div>
   );
 }

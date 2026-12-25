@@ -1,27 +1,12 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { DndContext, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
 import { useSortable, SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { CSS as DndCSS } from '@dnd-kit/utilities';
 import { asSubtaskList } from '../utils/arrays';
+import { firstFree, isPlanned, planDay, roundUp } from '../utils/autoSchedule';
 import { api } from '../api';
+import SubtaskEditor, { SmartPointerSensor } from './SubtaskEditor';
 import './TimeboxView.css';
-
-// Sensor that won't activate when the user clicks inside an input/button
-class SmartPointerSensor extends PointerSensor {
-  static activators = [
-    {
-      eventName: 'onPointerDown',
-      handler: ({ nativeEvent: event }) => {
-        const tag = event.target?.tagName;
-        if (!event.isPrimary || event.button !== 0 ||
-            tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'SELECT') {
-          return false;
-        }
-        return true;
-      },
-    },
-  ];
-}
 
 // ── Constants ───────────────────────────────────────────────────────────────
 const PX_PER_HOUR = 64;
@@ -139,19 +124,6 @@ function isOnDaysGrid(task, date) {
   if (!task.scheduled_date && task.due === date) return true;
   if (task.scheduled_date === nextDay && parseMinutes(task.scheduled_time) < OVERFLOW_HOURS * 60) return true;
   return false;
-}
-
-// Advance cursor past blocked slots in grid minutes (0–1740) — used by auto-schedule
-function advancePastBlockedGrid(cursor, dur, blocked) {
-  let c = cursor;
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const b of blocked) {
-      if (c < b.end && c + dur > b.start) { c = b.end; changed = true; }
-    }
-  }
-  return c;
 }
 
 // Hop: find nearest free slot (before or after) in grid minutes.
@@ -303,6 +275,33 @@ function calBusyGrid(events, dateStr) {
   });
 }
 
+/** Everything already taking up time on a day's grid: blocked time, meetings and
+ *  scheduled tasks, including the next morning's in the overflow zone. */
+function busyOnGrid(date, tasks, blocks, calEvents) {
+  const blocked = (day, offset) => blocksForDate(blocks, day)
+    .map(b => ({ start: parseMinutes(b.start) + offset, end: parseMinutes(b.end) + offset }));
+  return [
+    ...blocked(date, 0),
+    ...blocked(addDays(date, 1), 1440),
+    ...calBusyGrid(calEvents, date),
+    ...tasks.filter(t => isOnDaysGrid(t, date)).map(t => {
+      const start = taskGridMinutes(t, date);
+      return { start, end: start + (t.duration || 30) };
+    }),
+  ];
+}
+
+// Where automatic planning may start: the day's window, or now if that's later.
+function planFrom(date, windowStart) {
+  const now = new Date();
+  if (date !== toLocalDateStr(now)) return windowStart;
+  return Math.max(windowStart, roundUp(now.getHours() * 60 + now.getMinutes(), SNAP));
+}
+
+const byPosition = (a, b) => (a.position ?? 9999) - (b.position ?? 9999);
+const countTasks = (n) => `${n} task${n === 1 ? '' : 's'}`;
+const endLabel = (mins) => (mins === 1440 ? 'midnight' : formatGridTime(mins));
+
 function loadMit() {
   try { return JSON.parse(localStorage.getItem('mh_mit_tasks') || '[]'); }
   catch { return []; }
@@ -434,45 +433,6 @@ function SlotPopup({ slot, date, onAddTask, onBlockTime, onCancel }) {
   );
 }
 
-// ── TaskEditModal subtask drag row ────────────────────────────────────────────
-function SortableModalSubtaskRow({ st, onUpdate, onRemove, onAddNew, shouldFocus, onFocused }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: st.id });
-  const inputRef = useRef(null);
-
-  useEffect(() => {
-    if (shouldFocus && inputRef.current) {
-      inputRef.current.focus();
-      onFocused();
-    }
-  }, [shouldFocus]); // eslint-disable-line
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={{ transform: DndCSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1 }}
-      className="tef-subtask-row"
-    >
-      <span className="tef-subtask-drag" {...attributes} {...listeners}>⠿</span>
-      <input
-        ref={inputRef}
-        className="tef-subtask-input"
-        value={st.text}
-        placeholder="Subtask…"
-        onChange={e => onUpdate(st.id, e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter') { e.preventDefault(); onAddNew(); }
-          if (e.key === 'Backspace' && st.text === '') onRemove(st.id);
-        }}
-      />
-      <button className="tef-subtask-remove" onClick={() => onRemove(st.id)}>✕</button>
-    </div>
-  );
-}
-
-// ── TaskEditModal ─────────────────────────────────────────────────────────────
-let _stIdCounter = Date.now();
-const newStId = () => `st-${++_stIdCounter}`;
-
 // ── Changing a meeting (opt-in) ──────────────────────────────────────────────
 // Two steps: edit (time, length, name), then confirm. Nothing reaches the
 // calendar until the user presses "Change in Google Calendar".
@@ -577,13 +537,14 @@ function MeetingEditModal({ edit, onChange, onConfirm, onClose }) {
   );
 }
 
+// ── TaskEditModal ─────────────────────────────────────────────────────────────
 function TaskEditModal({ task, hats, onSave, onClose }) {
   const [editData, setEditData] = useState({
     description: task.description,
     category: task.category || '',
     priority: task.priority || '',
     hat_id: task.hat_id ?? '',
-    subtasks: asSubtaskList(task.subtasks).map((s) => ({ ...s })),
+    subtasks: asSubtaskList(task.subtasks),
   });
 
   const handleSave = () => {
@@ -592,34 +553,9 @@ function TaskEditModal({ task, hats, onSave, onClose }) {
       category: editData.category.trim(),
       priority: editData.priority,
       hat_id: editData.hat_id !== '' ? Number(editData.hat_id) : null,
-      subtasks: editData.subtasks,
+      subtasks: asSubtaskList(editData.subtasks),
     });
   };
-
-  const [focusId, setFocusId] = useState(null);
-
-  const addSubtask = () => {
-    const id = newStId();
-    setFocusId(id);
-    setEditData(d => ({ ...d, subtasks: [...d.subtasks, { id, text: '', done: false }] }));
-  };
-
-  const updateSubtask = (stId, text) =>
-    setEditData(d => ({ ...d, subtasks: d.subtasks.map(s => s.id === stId ? { ...s, text } : s) }));
-
-  const removeSubtask = (stId) =>
-    setEditData(d => ({ ...d, subtasks: d.subtasks.filter(s => s.id !== stId) }));
-
-  const reorderSubtasks = ({ active, over }) => {
-    if (!over || active.id === over.id) return;
-    setEditData(d => {
-      const oldIdx = d.subtasks.findIndex(s => s.id === active.id);
-      const newIdx = d.subtasks.findIndex(s => s.id === over.id);
-      return { ...d, subtasks: arrayMove(d.subtasks, oldIdx, newIdx) };
-    });
-  };
-
-  const subtaskSensors = useSensors(useSensor(SmartPointerSensor, { activationConstraint: { distance: 6 } }));
 
   return (
     <>
@@ -686,24 +622,11 @@ function TaskEditModal({ task, hats, onSave, onClose }) {
 
           <div className="tef-field">
             <label className="tef-label">Subtasks</label>
-            <div className="tef-subtasks">
-              <DndContext sensors={subtaskSensors} collisionDetection={closestCenter} onDragEnd={reorderSubtasks}>
-                <SortableContext items={editData.subtasks.map(s => s.id)} strategy={verticalListSortingStrategy}>
-                  {editData.subtasks.map((st, i) => (
-                    <SortableModalSubtaskRow
-                      key={st.id}
-                      st={st}
-                      onUpdate={updateSubtask}
-                      onRemove={removeSubtask}
-                      onAddNew={addSubtask}
-                      shouldFocus={focusId === st.id}
-                      onFocused={() => setFocusId(null)}
-                    />
-                  ))}
-                </SortableContext>
-              </DndContext>
-              <button className="tef-subtask-add" onClick={addSubtask}>+ Add subtask</button>
-            </div>
+            <SubtaskEditor
+              prefix="tef"
+              subtasks={editData.subtasks}
+              onChange={(fn) => setEditData(d => ({ ...d, subtasks: fn(d.subtasks) }))}
+            />
           </div>
         </div>
 
@@ -717,7 +640,7 @@ function TaskEditModal({ task, hats, onSave, onClose }) {
 }
 
 // ── TimeboxDayColumn ─────────────────────────────────────────────────────────
-function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks, calEvents, canEditMeetings, onProposeMeetingChange, onBlockCreate, onBlockRename, onBlockDelete, mitIds, onToggleMit, onUpdateTask, onAddTask, onApplyTaskUpdates, onMarkDone, isWeekView, onEditTask, dismissedIds, onCalendarDeleteEvent, autoRemovesEvents, onPinPomodoro, externalDragPreview }) {
+function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks, calEvents, canEditMeetings, onProposeMeetingChange, onBlockCreate, onBlockRename, onBlockDelete, mitIds, onToggleMit, onUpdateTask, onAddTask, onApplyTaskUpdates, onMarkDone, isWeekView, onEditTask, dismissedIds, onNotice, onCalendarDeleteEvent, autoRemovesEvents, onPinPomodoro, externalDragPreview }) {
   const gridRef = useRef(null);
   const wrapperRef = useRef(null);
   const dragRafRef = useRef(null);
@@ -732,6 +655,7 @@ function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks
   const [unscheduledOpen, setUnscheduledOpen] = useState(true);
   const [dragOverMins, setDragOverMins] = useState(null);
   const [editingBlockIdx, setEditingBlockIdx] = useState(null);   // blocked-slot being named
+  const [autoBusy, setAutoBusy] = useState(false);
 
   // Refs so drag handlers always read the latest state without re-registering listeners
   const localTasksRef = useRef(localTasks);
@@ -772,53 +696,58 @@ function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks
   }, []); // eslint-disable-line
 
   // ── Auto-schedule ──────────────────────────────────────────────────────────
-  const handleAutoSchedule = useCallback(async () => {
-    const nextDayDate = addDays(date, 1);
-    // Exclude tasks already on today's grid, locked, and dismissed
-    const pool = localTasks.filter(t =>
-      !isOnDaysGrid(t, date) && !t.locked && !(dismissedIds && dismissedIds.has(t.id))
-    );
-    const ordered = [...pool].sort((a, b) => (a.position ?? 9999) - (b.position ?? 9999));
-    // Build blocked list in grid minutes (0–1740) so we can schedule past midnight
-    const allBlockedGrid = [
-      ...[
-        ...blocksForDate(blocks, date),
-        ...blocksForDate(blocks, nextDayDate).map(b => ({ ...b, _next: true })),
-      ].map(b => {
-        const offset = b._next ? 1440 : 0;
-        return { start: parseMinutes(b.start) + offset, end: parseMinutes(b.end) + offset };
-      }),
-      ...calBusyGrid(calEvents, date),
-      ...localTasks
-        .filter(t => isOnDaysGrid(t, date))
-        .map(t => {
-          const gs = taskGridMinutes(t, date);
-          return { start: gs, end: gs + (t.duration || 30) };
-        }),
-    ];
-    const now = new Date();
-    const nowMins = now.getHours() * 60 + now.getMinutes();
-    const isToday = date === toLocalDateStr(now);
-    let cursor = isToday ? Math.max(windowStart, snapMinutes(nowMins)) : windowStart;
-    const updates = [];
-    for (const task of ordered) {
-      const dur = task.duration || 30;
-      const slotStart = advancePastBlockedGrid(cursor, dur, allBlockedGrid);
-      if (slotStart + dur > windowEnd) continue;
-      const scheduled = gridMinsToSchedule(slotStart, date);
-      updates.push({ id: task.id, ...scheduled });
-      cursor = slotStart + dur;
-      allBlockedGrid.push({ start: slotStart, end: slotStart + dur });
+  // Fills the day from the pool, top to bottom, and always says what it did: a
+  // button that quietly does nothing looks broken.
+  const handleAutoSchedule = async () => {
+    if (autoBusy) return;
+    const today = toLocalDateStr(new Date());
+    if (date < today) {
+      onNotice('That day has passed. Go to today or a later day to auto-schedule.');
+      return;
     }
-    if (updates.length === 0) return;
-    const updatedMap = {};
-    updates.forEach(u => { updatedMap[u.id] = u; });
-    setLocalTasks(prev => prev.map(t => updatedMap[t.id] ? { ...t, ...updatedMap[t.id] } : t));
-    await Promise.all(updates.map(u =>
-      api.updateTask(u.id, { scheduled_time: u.scheduled_time, scheduled_date: u.scheduled_date })
-    ));
-    if (onApplyTaskUpdates) onApplyTaskUpdates(updates);
-  }, [localTasks, blocks, calEvents, date, windowStart, windowEnd, dismissedIds, onApplyTaskUpdates]);
+    const inPool = localTasks.filter(t => !isOnDaysGrid(t, date) && !dismissedIds.has(t.id));
+    const elsewhere = inPool.filter(t => isPlanned(t, today)).length;
+    const pool = inPool.filter(t => !isPlanned(t, today)).sort(byPosition);
+    const left = elsewhere ? ` ${countTasks(elsewhere)} planned for another day stayed there.` : '';
+    if (pool.length === 0) {
+      onNotice(`Nothing to schedule: every task already has a time or was taken out of the pool.${left}`);
+      return;
+    }
+    const { placed, noRoom } = planDay({
+      tasks: pool,
+      busy: busyOnGrid(date, localTasks, blocks, calEvents),
+      from: planFrom(date, windowStart),
+      until: windowEnd,
+    });
+    if (placed.length === 0) {
+      onNotice(`Nothing fits before ${endLabel(windowEnd)}. Drag the end of the day later, or pick another day.`);
+      return;
+    }
+
+    const updates = placed.map(({ task, start }) => ({
+      id: task.id,
+      ...gridMinsToSchedule(start, date),
+      ...(task.locked ? { locked: false } : {}),     // it was locked to a slot that has gone
+    }));
+    const show = (list, changes) => {
+      const map = new Map(changes.map(u => [u.id, u]));
+      return list.map(t => (map.has(t.id) ? { ...t, ...map.get(t.id) } : t));
+    };
+    setAutoBusy(true);
+    setLocalTasks(prev => show(prev, updates));
+    const results = await Promise.allSettled(
+      updates.map(({ id, ...changes }) => api.updateTask(id, changes)));
+    const saved = updates.filter((_, i) => results[i].status === 'fulfilled');
+    const failed = updates.length - saved.length;
+    if (failed) setLocalTasks(show(localTasks, saved));
+    if (saved.length) onApplyTaskUpdates(saved);
+    setAutoBusy(false);
+    onNotice([
+      saved.length ? `Scheduled ${countTasks(saved.length)}.` : '',
+      failed ? `${countTasks(failed)} couldn’t be saved. Check your connection and try again.` : '',
+      noRoom.length ? `${countTasks(noRoom.length)} didn’t fit before ${endLabel(windowEnd)}.` : '',
+    ].filter(Boolean).join(' ') + left);
+  };
 
   // ── Task / window drag ─────────────────────────────────────────────────────
   const startPointerDrag = useCallback((type, extra, e) => {
@@ -1296,7 +1225,7 @@ function TimeboxDayColumn({ date, tasks, hats, dayWindow, onWindowChange, blocks
         <div className="timebox-col-date">{formatDateLabel(date)}</div>
         <div className="timebox-col-actions">
           <span className="timebox-mit-count">⭐ {[...mitIds].filter(id => columnTasks.some(t => t.id === id)).length}/3</span>
-          <button className="timebox-auto-btn" onClick={handleAutoSchedule} title="Auto-schedule tasks">
+          <button className="timebox-auto-btn" onClick={handleAutoSchedule} disabled={autoBusy} title="Fill this day from the task pool">
             ⚡ Auto
           </button>
         </div>
@@ -1844,7 +1773,36 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
     const d = new Date(); d.setDate(d.getDate() + 0);
     return loadDismissed(toLocalDateStr(d));
   });
-  const [futureTasks, setFutureTasks] = useState(null);
+  // Repeating tasks due by the future day on screen. The app's own list leaves
+  // them out until they're due, so they're kept here, and every change made in
+  // the timebox goes to both lists.
+  const [upcoming, setUpcoming] = useState([]);
+  const viewTasks = useMemo(() => {
+    if (upcoming.length === 0) return tasks;
+    const have = new Set(tasks.map(t => t.id));
+    return [...tasks, ...upcoming.filter(t => !have.has(t.id))].sort(byPosition);
+  }, [tasks, upcoming]);
+  const applyUpdates = useCallback((updates) => {
+    const map = new Map(updates.map(u => [u.id, u]));
+    setUpcoming(prev => prev.map(t => (map.has(t.id) ? { ...t, ...map.get(t.id) } : t)));
+    if (onApplyTaskUpdates) onApplyTaskUpdates(updates);
+  }, [onApplyTaskUpdates]);
+  const updateTask = useCallback((id, data) => {
+    setUpcoming(prev => prev.map(t => (t.id === id ? { ...t, ...data } : t)));
+    return onUpdate(id, data);
+  }, [onUpdate]);
+  const markDone = useCallback((id) => {
+    setUpcoming(prev => prev.filter(t => t.id !== id));
+    return onMarkDone(id);
+  }, [onMarkDone]);
+
+  // What the last automatic change did, shown for a few seconds.
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(''), 10000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const poolSensors = useSensors(useSensor(SmartPointerSensor, { activationConstraint: { distance: 6 } }));
 
   // Touch drag from the sidebar pool onto the day grid (HTML5 DnD is mouse-only).
@@ -1889,11 +1847,11 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const result = await api.calendarPull(pullStart, pullEnd, timezone);
       setCalEvents(result.events || []);
-      if (result.tasks?.length && onApplyTaskUpdates) onApplyTaskUpdates(result.tasks);
+      if (result.tasks?.length) applyUpdates(result.tasks);
     } catch (err) {
       console.error('Could not read calendars:', err);
     }
-  }, [calendarConnected, pullStart, pullEnd, onApplyTaskUpdates]);
+  }, [calendarConnected, pullStart, pullEnd, applyUpdates]);
 
   useEffect(() => { pullCalendars(); }, [pullCalendars, calendarSyncNonce]);
 
@@ -2016,7 +1974,7 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
       document.removeEventListener('touchcancel', onCancel);
       const drag = chipDragRef.current;
       if (commit && drag && drag.overMins != null) {
-        onUpdate(drag.task.id, gridMinsToSchedule(drag.overMins, selectedDay));
+        updateTask(drag.task.id, gridMinsToSchedule(drag.overMins, selectedDay));
       }
       setChipDrag(null);
     };
@@ -2112,10 +2070,10 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
 
   // ── Undo for scheduling changes ────────────────────────────────────────────
   // Every persisted schedule change (drag, auto-schedule, quick-schedule, clear)
-  // funnels through here first. `tasks` still holds the pre-change values at
+  // funnels through here first. `viewTasks` still holds the pre-change values at
   // this point, so we can snapshot them before the new state lands.
-  const tasksRef = useRef(tasks);
-  useEffect(() => { tasksRef.current = tasks; }, [tasks]);
+  const tasksRef = useRef(viewTasks);
+  useEffect(() => { tasksRef.current = viewTasks; }, [viewTasks]);
 
   const pushUndo = useCallback((ids, label) => {
     const idSet = new Set(ids);
@@ -2131,60 +2089,48 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
     if (Array.isArray(updates) && updates.length) {
       pushUndo(updates.map(u => u.id), updates.length > 1 ? 'schedule change' : 'move');
     }
-    if (onApplyTaskUpdates) onApplyTaskUpdates(updates);
-  }, [onApplyTaskUpdates, pushUndo]);
+    applyUpdates(updates);
+  }, [applyUpdates, pushUndo]);
 
   const handleUndo = useCallback(async () => {
     const entry = undoStack[undoStack.length - 1];
     if (!entry) return;
     setUndoStack(prev => prev.slice(0, -1));
     for (const t of entry.before) {
-      await onUpdate(t.id, {
+      await updateTask(t.id, {
         scheduled_time: t.scheduled_time,
         scheduled_date: t.scheduled_date,
         ...(t.duration != null ? { duration: t.duration } : {}),
       });
     }
-  }, [undoStack, onUpdate]);
+  }, [undoStack, updateTask]);
 
   // Clear the day: send everything scheduled on this date back to the pool.
   const handleClearDay = useCallback(async () => {
-    const onDay = tasks.filter(t => isOnDaysGrid(t, selectedDay));
+    const onDay = viewTasks.filter(t => isOnDaysGrid(t, selectedDay));
     if (onDay.length === 0) return;
     if (!window.confirm(
       `Clear ${onDay.length} scheduled task${onDay.length === 1 ? '' : 's'} from this day? `
       + 'They go back to the task pool — nothing is deleted.')) return;
     pushUndo(onDay.map(t => t.id), 'clear day');
     for (const t of onDay) {
-      await onUpdate(t.id, { scheduled_time: null, scheduled_date: null });
+      await updateTask(t.id, { scheduled_time: null, scheduled_date: null });
     }
-  }, [tasks, selectedDay, onUpdate, pushUndo]);
+  }, [viewTasks, selectedDay, updateTask, pushUndo]);
 
-  const handleQuickSchedule = useCallback(async (task) => {
-    const date = selectedDay;
-    const win = dayWindows[date] || { start: '07:00', end: '24:00' };
-    const wStart = parseMinutes(win.start);
-    const wEnd = parseMinutes(win.end);
-    const now = new Date();
-    const isToday = date === toLocalDateStr(now);
-    const nowMins = now.getHours() * 60 + now.getMinutes();
-    const taskSource = (dayOffset > 0 && futureTasks) ? futureTasks : tasks;
-    const allBlocked = [
-      ...blocksForDate(blocks, date)
-        .map(b => ({ start: parseMinutes(b.start), end: parseMinutes(b.end) })),
-      ...calBusyGrid(calEvents, date),
-      ...taskSource
-        .filter(t => isOnDaysGrid(t, date))
-        .map(t => { const gs = taskGridMinutes(t, date); return { start: gs, end: gs + (t.duration || 30) }; }),
-    ];
-    const cursor = isToday ? Math.max(wStart, snapMinutes(nowMins)) : wStart;
+  const handleQuickSchedule = async (task) => {
+    const win = getWindowForDate(selectedDay);
+    const until = parseMinutes(win.end);
     const dur = task.duration || 30;
-    const slot = advancePastBlockedGrid(cursor, dur, allBlocked);
-    if (slot + dur > wEnd) return;
-    const scheduled = gridMinsToSchedule(slot, date);
+    const slot = firstFree(planFrom(selectedDay, parseMinutes(win.start)), dur,
+      busyOnGrid(selectedDay, viewTasks, blocks, calEvents));
+    if (slot + dur > until) {
+      setNotice(`No free ${dur} minutes before ${endLabel(until)}. Drag the end of the day later, or pick another day.`);
+      return;
+    }
     pushUndo([task.id], 'schedule');
-    await onUpdate(task.id, { scheduled_time: scheduled.scheduled_time, scheduled_date: scheduled.scheduled_date });
-  }, [selectedDay, dayWindows, blocks, calEvents, tasks, futureTasks, dayOffset, onUpdate, pushUndo]); // eslint-disable-line react-hooks/exhaustive-deps
+    await updateTask(task.id, gridMinsToSchedule(slot, selectedDay));
+  };
 
   const handleToggleMit = (taskId) => {
     setMitIds(prev => {
@@ -2220,11 +2166,13 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
         }
       })
       .catch(() => {});
+    setUpcoming([]);
     if (dayOffset > 0) {
-      setFutureTasks(null);
-      api.getTasksForDate(dateStr).then(setFutureTasks).catch(() => setFutureTasks(null));
-    } else {
-      setFutureTasks(null);
+      api.getTasksForDate(dateStr).then((all) => {
+        if (!alive) return;
+        const have = new Set(tasksRef.current.map(t => t.id));
+        setUpcoming(all.filter(t => t.recurring && !have.has(t.id)));
+      }).catch(() => {});
     }
     return () => { alive = false; };
   }, [dayOffset]);
@@ -2244,19 +2192,19 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
   const handlePoolDragEnd = useCallback((event) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const taskSource = (dayOffset > 0 && futureTasks) ? futureTasks : tasks;
-    const pool = taskSource.filter(t => !isOnDaysGrid(t, selectedDay) && !dismissed.has(t.id));
+    const pool = viewTasks
+      .filter(t => !isOnDaysGrid(t, selectedDay) && !dismissed.has(t.id)).sort(byPosition);
     const oldIdx = pool.findIndex(t => t.id === active.id);
     const newIdx = pool.findIndex(t => t.id === over.id);
     if (oldIdx === -1 || newIdx === -1) return;
     const reordered = arrayMove(pool, oldIdx, newIdx);
     const posUpdates = reordered.map((t, i) => ({ id: t.id, position: i }));
-    if (onApplyTaskUpdates) onApplyTaskUpdates(posUpdates);
+    applyUpdates(posUpdates);
     api.reorder(posUpdates).catch(() => {});
-  }, [dayOffset, futureTasks, tasks, selectedDay, dismissed, onApplyTaskUpdates]);
+  }, [viewTasks, selectedDay, dismissed, applyUpdates]);
 
   const sharedProps = {
-    tasks,
+    tasks: viewTasks,
     hats,
     blocks,
     calEvents,
@@ -2267,10 +2215,11 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
     onBlockDelete: handleBlockDelete,
     mitIds,
     onToggleMit: handleToggleMit,
-    onUpdateTask: onUpdate,
+    onUpdateTask: updateTask,
+    onNotice: setNotice,
     onAddTask,
     onApplyTaskUpdates: trackedApplyTaskUpdates,
-    onMarkDone,
+    onMarkDone: markDone,
     onEditTask: setEditingTask,
     onCalendarDeleteEvent,
     autoRemovesEvents,
@@ -2292,7 +2241,7 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
           task={editingTask}
           hats={hats}
           onSave={async (id, data) => {
-            await onUpdate(id, data);
+            await updateTask(id, data);
             setEditingTask(null);
           }}
           onClose={() => setEditingTask(null)}
@@ -2327,6 +2276,13 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
         )}
       </div>
 
+      {notice && (
+        <div className="timebox-notice" role="status">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice('')} aria-label="Dismiss">✕</button>
+        </div>
+      )}
+
       {subView === 'day' && (() => {
         return (
         <div className="timebox-day-layout">
@@ -2343,9 +2299,9 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
             <SidebarQuickAdd onAddTask={onAddTask} />
             <div className="timebox-task-sidebar-body">
               {(() => {
-                const taskSource = (dayOffset > 0 && futureTasks) ? futureTasks : tasks;
-                const pool = taskSource.filter(t => !isOnDaysGrid(t, selectedDay) && !dismissed.has(t.id));
-                const hasDismissed = taskSource.some(t => !isOnDaysGrid(t, selectedDay) && dismissed.has(t.id));
+                const pool = viewTasks
+                  .filter(t => !isOnDaysGrid(t, selectedDay) && !dismissed.has(t.id)).sort(byPosition);
+                const hasDismissed = viewTasks.some(t => !isOnDaysGrid(t, selectedDay) && dismissed.has(t.id));
                 if (pool.length === 0 && !hasDismissed) return <div className="timebox-pool-empty">All tasks scheduled ✓</div>;
                 if (pool.length === 0) return <div className="timebox-pool-empty">No tasks for today ✓</div>;
                 return (
@@ -2365,7 +2321,7 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
                           onEdit={setEditingTask}
                           onToggleMit={handleToggleMit}
                           onScheduleNow={handleQuickSchedule}
-                          onMarkDone={onMarkDone}
+                          onMarkDone={markDone}
                           onTouchDragStart={handleChipTouchDragStart}
                         />
                       ))}
@@ -2425,6 +2381,7 @@ function TimeboxView({ tasks, hats, onUpdate, onAddTask, onApplyTaskUpdates, onM
                 dayWindow={getWindowForDate(date)}
                 onWindowChange={handleWindowChange}
                 isWeekView
+                dismissedIds={loadDismissed(date)}
               />
             ))}
           </div>

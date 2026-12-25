@@ -48,6 +48,11 @@ except ImportError:  # imported as backend.app (tests, wsgi)
     from backend import calendar_prefs
 
 try:
+    import subtasks as subtasks_mod
+except ImportError:  # imported as backend.app (tests, wsgi)
+    from backend import subtasks as subtasks_mod
+
+try:
     import field_crypto
 except ImportError:  # imported as backend.app (tests, wsgi)
     from backend import field_crypto
@@ -290,15 +295,7 @@ class Task(db.Model):
     milestone_id = db.Column(db.Integer, nullable=True)      # links task → goal milestone
 
     def subtasks_list(self):
-        try:
-            raw = json.loads(self.subtasks or '[]')
-        except Exception:
-            return []
-        if isinstance(raw, list):
-            return raw
-        if isinstance(raw, dict):
-            return list(raw.values())
-        return []
+        return subtasks_mod.normalize(self.subtasks)
 
     def to_dict(self):
         return {
@@ -320,6 +317,7 @@ class Task(db.Model):
             'gcal_event_id': self.gcal_event_id,
             'ms_event_id': self.ms_event_id,
             'milestone_id': self.milestone_id,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
         }
 
 
@@ -335,18 +333,11 @@ class DoneTask(db.Model):
     last_done = db.Column(db.String(20), nullable=True)
     subtasks = db.Column(EncryptedText, default='[]')
     completed_at = db.Column(db.DateTime, default=datetime.utcnow)
+    added_at = db.Column(db.DateTime, nullable=True)   # the task's created_at, kept for restoring
     notes = db.Column(EncryptedText, nullable=True)
 
     def subtasks_list(self):
-        try:
-            raw = json.loads(self.subtasks or '[]')
-        except Exception:
-            return []
-        if isinstance(raw, list):
-            return raw
-        if isinstance(raw, dict):
-            return list(raw.values())
-        return []
+        return subtasks_mod.normalize(self.subtasks)
 
     def to_dict(self):
         return {
@@ -1889,9 +1880,19 @@ def delete_hat(hat_id):
     if not hat:
         return jsonify({'error': 'Hat not found'}), 404
 
-    # Move tasks in this hat to null (no hat) rather than deleting them
-    Task.query.filter_by(hat_id=hat_id, user_id=user_id).update({'hat_id': None})
-    DoneTask.query.filter_by(hat_id=hat_id, user_id=user_id).update({'hat_id': None})
+    # Keep everything filed under this hat, with no hat. Every table that
+    # points at hat.id has to be here: the database refuses to delete a hat
+    # that something still refers to.
+    for model in (Task, DoneTask, Goal):
+        model.query.filter_by(hat_id=hat_id, user_id=user_id).update({'hat_id': None})
+    # A calendar limited to certain hats must forget this one too, or its
+    # settings can't be saved again. An empty list stays empty ("no hats"):
+    # None would mean "every hat" and start sending tasks nobody chose to send.
+    for conn in CalendarConnection.query.filter_by(user_id=user_id).all():
+        prefs = conn.prefs_dict()
+        if prefs['hat_ids'] and hat_id in prefs['hat_ids']:
+            prefs['hat_ids'] = [h for h in prefs['hat_ids'] if h != hat_id]
+            conn.prefs = calendar_prefs.dump(prefs)
 
     db.session.delete(hat)
     db.session.commit()
@@ -2067,7 +2068,7 @@ def update_task(task_id):
         else:
             task.hat_id = None
     if 'subtasks' in data:
-        task.subtasks = json.dumps(data['subtasks'])
+        task.subtasks = json.dumps(subtasks_mod.normalize(data['subtasks']))
     if 'duration' in data:
         task.duration = int(data['duration']) if data['duration'] else 30
     if 'scheduled_time' in data:
@@ -2121,6 +2122,7 @@ def _complete_task(user_id, task):
         due=task.due,
         subtasks=task.subtasks,
         notes=task.notes,
+        added_at=task.created_at,
         last_done=today.strftime("%Y-%m-%d") if task.recurring else None,
     )
     db.session.add(done_task)
@@ -2160,11 +2162,7 @@ def _complete_task(user_id, task):
             next_due = today + timedelta(days=1)
 
         # Reset all subtasks to undone
-        try:
-            subtask_list = json.loads(task.subtasks or '[]')
-            reset_subtasks = json.dumps([{**s, 'done': False} for s in subtask_list])
-        except Exception:
-            reset_subtasks = '[]'
+        reset_subtasks = json.dumps([{**s, 'done': False} for s in task.subtasks_list()])
 
         max_pos = db.session.query(db.func.max(Task.position)).filter_by(user_id=user_id).scalar() or 0
         new_task = Task(
@@ -2178,6 +2176,7 @@ def _complete_task(user_id, task):
             subtasks=reset_subtasks,
             duration=task.duration,
             position=max_pos + 1,
+            created_at=task.created_at,     # the same task coming round again
         )
         db.session.add(new_task)
         db.session.flush()
@@ -2238,6 +2237,7 @@ def restore_done_task(done_task_id):
         due=done_task.due,
         subtasks=done_task.subtasks,
         notes=done_task.notes,
+        created_at=done_task.added_at or datetime.utcnow(),
     )
     db.session.add(task)
     db.session.delete(done_task)
@@ -4797,6 +4797,7 @@ def migrate_db():
             'ALTER TABLE task ADD COLUMN locked BOOLEAN DEFAULT FALSE',
             'ALTER TABLE task ADD COLUMN notes TEXT',
             'ALTER TABLE done_task ADD COLUMN notes TEXT',
+            'ALTER TABLE done_task ADD COLUMN added_at TIMESTAMP',
             'ALTER TABLE task ADD COLUMN pomodoro_count INTEGER DEFAULT 0',
             'ALTER TABLE "user" ADD COLUMN email_verified BOOLEAN DEFAULT FALSE',
             'ALTER TABLE task ADD COLUMN gcal_event_id VARCHAR(200)',

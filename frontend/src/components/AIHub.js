@@ -253,51 +253,71 @@ function ConsentGate({ onAccept, onCrisis }) {
 // ── Memory panel — view & delete what the hub remembers ─────────────────────
 function memorySource(coachId) {
   if (!coachId || coachId === 'assistant') return { icon: '✨', name: 'Task Assistant' };
-  const tool = TOOLS.find((t) => t.id === coachId);
+  const tool = [GUIDE_TOOL, ...TOOLS].find((t) => t.id === coachId);
   return tool ? { icon: tool.icon, name: tool.name } : { icon: '🧠', name: coachId };
 }
 
-function MemoryPanel({ onClose }) {
+function MemoryPanel({ onClose, onBackToTasks }) {
   const [notes, setNotes] = useState(null); // null = loading
   const [error, setError] = useState('');
-  const [confirmClear, setConfirmClear] = useState(false);
+  const [confirming, setConfirming] = useState(null);   // a note's id, 'all', or null
+  const closeRef = useRef(null);
 
+  const say = (err) => (err.data?.token_expired ? 'Please sign in again.' : err.message);
   const load = useCallback(async () => {
     try {
       setNotes(await api.coachMemoryList());
     } catch (err) {
-      setError(err.data?.token_expired ? 'Please sign in again.' : err.message);
-      setNotes([]);
+      setError(say(err));
+      setNotes((prev) => prev || []);
     }
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); closeRef.current?.focus(); }, [load]);
 
-  const remove = async (id) => {
-    setNotes((prev) => prev.filter((n) => n.id !== id));
-    try { await api.coachMemoryDelete(id); } catch { load(); }
-  };
+  // Escape closes this panel, not the whole hub behind it.
+  useEffect(() => {
+    const onEsc = (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onEsc, true);
+    return () => window.removeEventListener('keydown', onEsc, true);
+  }, [onClose]);
 
-  const clearAll = async () => {
-    setConfirmClear(false);
-    setNotes([]);
-    try { await api.coachMemoryClear(); } catch { load(); }
+  // Take it off the list at once; if the server didn't, put things back as
+  // they really are and say so.
+  const forget = async (keep, request) => {
+    setConfirming(null);
+    setError('');
+    setNotes((prev) => (prev || []).filter(keep));
+    try {
+      await request();
+    } catch (err) {
+      setError(`That wasn’t forgotten: ${say(err)}`);
+      load();
+    }
   };
+  const forgetOne = (id) => forget((n) => n.id !== id, () => api.coachMemoryDelete(id));
+  const forgetAll = () => forget(() => false, () => api.coachMemoryClear());
 
   return (
-    <div className="aih-memory" role="dialog" aria-label="Memory">
+    <div className="aih-memory" role="dialog" aria-label="Memory"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="aih-memory__card">
+        <button className="aih-memory__back" onClick={onBackToTasks}>← Back to tasks</button>
         <div className="aih-memory__head">
           <span className="aih-memory__title">🧠 Memory</span>
-          <button className="aih-memory__close" onClick={onClose} aria-label="Close">✕</button>
+          <button className="aih-memory__close" ref={closeRef} onClick={onClose} aria-label="Close memory">✕</button>
         </div>
         <p className="aih-memory__lead">
           Things the hub has saved to remember you between conversations. Every
-          coach and the task assistant share this memory. Delete anything you
-          don’t want kept — or just tell a coach to “forget that”.
+          coach and the task assistant share this memory. Forget anything you
+          don’t want kept, or just tell a coach to “forget that”.
         </p>
+        {error && <div className="aih-memory__error" role="alert">{error}</div>}
         <div className="aih-memory__list">
           {notes === null && <div className="aih-memory__empty">Loading…</div>}
-          {notes !== null && error && <div className="aih-memory__empty">{error}</div>}
           {notes !== null && !error && notes.length === 0 && (
             <div className="aih-memory__empty">
               Nothing saved yet. As you talk, important things — goals, themes,
@@ -318,21 +338,31 @@ function MemoryPanel({ onClose }) {
                   )}
                 </div>
                 <div className="aih-memory__content">{n.content}</div>
-                <button className="aih-memory__del" onClick={() => remove(n.id)} title="Forget this">✕</button>
+                <div className="aih-memory__actions">
+                  {confirming === n.id ? (
+                    <>
+                      <span>Forget this for good?</span>
+                      <button className="aih-memory__danger" onClick={() => forgetOne(n.id)}>Yes, forget it</button>
+                      <button onClick={() => setConfirming(null)}>Keep</button>
+                    </>
+                  ) : (
+                    <button onClick={() => setConfirming(n.id)} aria-label={`Forget: ${n.content}`}>🗑 Forget</button>
+                  )}
+                </div>
               </div>
             );
           })}
         </div>
-        {(notes || []).length > 0 && (
+        {(notes || []).length > 1 && (
           <div className="aih-memory__foot">
-            {confirmClear ? (
+            {confirming === 'all' ? (
               <>
                 <span>Forget everything?</span>
-                <button className="aih-memory__danger" onClick={clearAll}>Yes, forget all</button>
-                <button onClick={() => setConfirmClear(false)}>Cancel</button>
+                <button className="aih-memory__danger" onClick={forgetAll}>Yes, forget all</button>
+                <button onClick={() => setConfirming(null)}>Cancel</button>
               </>
             ) : (
-              <button className="aih-memory__danger" onClick={() => setConfirmClear(true)}>
+              <button className="aih-memory__danger" onClick={() => setConfirming('all')}>
                 Forget everything
               </button>
             )}
@@ -393,6 +423,41 @@ function ModuleStrip({ onSelect }) {
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+// "Mon 28 Dec at 11:00 am", in the person's own time.
+function resetLabel(iso) {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return '';
+  const day = d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+  return `${day} at ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+}
+
+// When the natural voice runs out mid-conversation the replies change voice, so
+// say why and when it's back, right there. Shown until dismissed, once per reset.
+const USED_UP_SEEN_KEY = 'mh_voice_used_up_seen';
+function VoiceUsedUpNotice({ voice }) {
+  const [seen, setSeen] = useState(() => {
+    try { return localStorage.getItem(USED_UP_SEEN_KEY) || ''; } catch { return ''; }
+  });
+  const st = voice.naturalStatus;
+  const refills = st?.studio?.refills_at;
+  const usedUp = voice.enabled && voice.natural && st?.configured && st.entitled
+    && st.allowance_used_up && !st.paused;
+  if (!usedUp || !refills || seen === refills) return null;
+  const dismiss = () => {
+    setSeen(refills);
+    try { localStorage.setItem(USED_UP_SEEN_KEY, refills); } catch { /* ignore */ }
+  };
+  return (
+    <div className="aih-voice-out" role="status">
+      <span>
+        Your natural voice minutes are used up. They reset <strong>{resetLabel(refills)}</strong>.
+        Your device’s voice reads replies until then.
+      </span>
+      <button type="button" onClick={dismiss} aria-label="Dismiss">✕</button>
     </div>
   );
 }
@@ -481,8 +546,8 @@ function NaturalVoiceSection({ voice }) {
   if (studio.trial && studio.trial.active) {
     parts.push(`Free trial: ${mins(studio.trial.left_minutes)} left${studio.trial.ends_at ? `, ends ${dateLabel(studio.trial.ends_at)}` : ''}`);
   }
-  if (st.premium) parts.push(`${mins(studio.weekly_left_minutes)} left this week`);
-  if (st.addon) parts.push(`${st.addon.name}: ${mins(st.addon.left_minutes)} left this month`);
+  if (st.premium) parts.push(`${mins(studio.weekly_left_minutes)} left this week${studio.resets_at ? `, resets ${dateLabel(studio.resets_at)}` : ''}`);
+  if (st.addon) parts.push(`${st.addon.name}: ${mins(st.addon.left_minutes)} left this month${st.addon.resets_at ? `, resets ${dateLabel(st.addon.resets_at)}` : ''}`);
   if (studio.topup_minutes >= 1) parts.push(`${mins(studio.topup_minutes)} extra`);
 
   let hint;
@@ -491,7 +556,10 @@ function NaturalVoiceSection({ voice }) {
   } else if (st.available) {
     hint = parts.join(' · ');
   } else {
-    hint = 'Your natural voice minutes are used up — your voice below reads replies for now.';
+    const when = resetLabel(studio.refills_at);
+    hint = when
+      ? `Your natural voice minutes are used up. They reset ${when}. Your voice below reads replies until then.`
+      : 'Your natural voice minutes are used up and don’t renew by themselves. Your voice below reads replies for now.';
   }
   const showOffers = !st.paused && (!st.available || (studio.trial && studio.trial.active));
 
@@ -551,11 +619,17 @@ function VoiceMenu({ voice }) {
 
   if (!voice.supported) return null;
 
+  // Minutes used elsewhere, or a reset since this loaded: show today's figures.
+  const toggleMenu = () => {
+    if (!open) voice.refreshNaturalStatus();
+    setOpen((v) => !v);
+  };
+
   return (
     <div className="aih-voice" ref={ref}>
       <button
         className={`aih-voice__btn${voice.enabled ? ' aih-voice__btn--on' : ''}`}
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggleMenu}
         title={voice.enabled ? 'Voice on — replies read aloud' : 'Voice off'}
         aria-label="Voice options"
       >
@@ -1017,6 +1091,8 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
         </div>
       </div>
 
+      <VoiceUsedUpNotice voice={voice} />
+
       <div className="aih-composer">
         {voice.speaking && (
           <button
@@ -1233,7 +1309,16 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
     return () => window.removeEventListener('keydown', onEsc);
   }, [open, standalone, isDock]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const close = useCallback(() => { setOpen(false); setActive(null); }, []);
+  const close = useCallback(() => { setOpen(false); setActive(null); setMemoryOpen(false); }, []);
+  const closeMemory = useCallback(() => setMemoryOpen(false), []);
+  // The task list is under the hub on a phone, beside it on a wide screen (where
+  // it may be folded away), and a separate page from /coach.
+  const backToTasks = useCallback(() => {
+    setMemoryOpen(false);
+    if (standalone) window.location.href = '/app';
+    else if (!isDock) close();
+    window.dispatchEvent(new CustomEvent('mh-show-tasks'));
+  }, [standalone, isDock, close]);
 
   const acceptConsent = useCallback(() => {
     try { localStorage.setItem(CONSENT_KEY, JSON.stringify({ ts: Date.now() })); } catch { /* ignore */ }
@@ -1257,7 +1342,7 @@ export default function AIHub({ hatId, tasks, onTasksChanged, standalone = false
   const content = (
     <>
       {crisis && <CrisisOverlay onClose={() => setCrisis(false)} />}
-      {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} />}
+      {memoryOpen && <MemoryPanel onClose={closeMemory} onBackToTasks={backToTasks} />}
       {!consented ? (
         <ConsentGate onAccept={acceptConsent} onCrisis={showCrisis} />
       ) : active ? (

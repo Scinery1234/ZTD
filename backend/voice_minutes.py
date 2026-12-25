@@ -209,6 +209,13 @@ def studio_remaining(VoiceMinutes, VoiceTopup, user_id: int, now=None, plan=None
                  "minutes": addon_minutes(p["addon"]),
                  "left_minutes": round(bl.get("addon", 0) / 60, 1),
                  "resets_at": next_month_start(now).isoformat() + "Z"}
+    # When minutes next come back by themselves. Trial and bought minutes never
+    # do, so someone with only those has no date to be told.
+    refills = []
+    if p["premium"] and studio_minutes_per_week() > 0:
+        refills.append(next_week_start(now))
+    if addon and addon["minutes"] > 0:
+        refills.append(next_month_start(now))
     return {
         "weekly_minutes": studio_minutes_per_week() if p["premium"] else 0,
         "used_minutes": round(used / 60, 1),
@@ -219,6 +226,7 @@ def studio_remaining(VoiceMinutes, VoiceTopup, user_id: int, now=None, plan=None
         "left_seconds": sum(bl.values()),
         "has_source": bool(p["premium"] or addon or trial["active"] or bl.get("topup", 0) > 0),
         "resets_at": next_week_start(now).isoformat() + "Z",
+        "refills_at": min(refills).isoformat() + "Z" if refills else None,
     }
 
 

@@ -1060,6 +1060,12 @@ class CoachingService:
                 if t.scheduled_date:
                     when += f" on {t.scheduled_date}"
                 bits.append(f"scheduled: {when}")
+            if t.recurring:
+                bits.append(f"repeats {t.recurring}")
+            checklist = _ai_chat.subtask_note(t)
+            if checklist:
+                bits.append(checklist)
+            bits.append(f"added {_ai_chat.added_when(t, self._tz)}")
             lines.append("  - " + " · ".join(bits))
         if truncated:
             # Say so plainly, with real per-hat totals, so a hat whose tasks
@@ -1091,7 +1097,8 @@ class CoachingService:
         lines = [f"  {sum(counts.values())} tasks in all ({per_hat}). Only what's due "
                  "today or urgent is listed; use list_tasks if you need the rest."]
         for t in pressing:
-            lines.append(f"  - [#{t.id}] {t.description or ''}")
+            lines.append(f"  - [#{t.id}] {t.description or ''} · "
+                         f"added {_ai_chat.added_when(t, self._tz)}")
         return "\n".join(lines)
 
     def _hats_block(self, user_id):
@@ -1174,6 +1181,7 @@ class CoachingService:
             f"{self._hats_block(user.id)}"
             f"\nThe user's current happen tasks (⏰/scheduled = a planned "
             f"slot on their calendar):\n{snapshot}"
+            f"{_ai_chat.TASK_AGE_GUIDANCE}"
             f"{goals_block}"
             f"{scheduling.SCHEDULING_GUIDANCE}"
             f"{memory}"

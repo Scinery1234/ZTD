@@ -1,0 +1,51 @@
+.guest-start {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(249, 115, 22, 0.35);
+  border-radius: 16px;
+  padding: 20px;
+  margin-bottom: 20px;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.guest-start h2 { font-size: 20px; margin: 0 0 10px; }
+.guest-start p { margin: 0 0 12px; }
+.guest-start textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 11px;
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.07);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+.guest-start textarea::placeholder { color: rgba(255, 255, 255, 0.6); }
+.guest-start textarea:focus { outline: 2px solid #f97316; outline-offset: 1px; }
+.guest-start .add-btn:disabled { opacity: 0.6; cursor: default; transform: none; }
+.guest-start__note { font-size: 13px; margin: 12px 0 0 !important; color: rgba(255, 255, 255, 0.7); }
+.guest-start__said { color: rgba(255, 255, 255, 0.7); overflow-wrap: anywhere; }
+.guest-start__reply { white-space: pre-line; }
+.guest-start__step {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  padding: 14px; margin-bottom: 14px; border-radius: 12px; background: rgba(249, 115, 22, 0.14);
+}
+.guest-start__step span { flex: 1 1 220px; }
+.guest-start__more {
+  background: none; border: none; padding: 6px 0; cursor: pointer;
+  font: inherit; font-weight: 600; color: #fbbf24; text-decoration: underline;
+}
+.guest-start__error { color: #fca5a5; }
+.guest-start__crisis { padding-left: 18px; margin: 0 0 14px; }
+.guest-start__crisis a { color: inherit; }
+
+[data-theme="light"] .guest-start { background: rgba(255, 255, 255, 0.92); color: #1c1209; }
+[data-theme="light"] .guest-start textarea { background: #fff; border-color: rgba(28, 18, 9, 0.45); }
+[data-theme="light"] .guest-start textarea::placeholder,
+[data-theme="light"] .guest-start__note,
+[data-theme="light"] .guest-start__said { color: rgba(28, 18, 9, 0.7); }
+[data-theme="light"] .guest-start__more { color: #b43c05; }
+[data-theme="light"] .guest-start__error { color: #b91c1c; }

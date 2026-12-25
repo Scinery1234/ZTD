@@ -188,13 +188,12 @@ TIERS = {
 
 # Keep in step with frontend/src/constants/tiers.js and the homepage.
 TIER_FEATURES = {
-    'free':    ['Up to 10 active tasks', 'Hats, goals and Timebox', 'All AI coaches', '3 Loose Threads', '30 days of history'],
-    'pro':     ['Unlimited tasks', 'Focus timer', 'Export to CSV or JSON', '10 Loose Threads', '90 days of history'],
-    'premium': ['Everything in Pro', 'Natural voice, 1 hour a week', 'Calendar sync', 'Task notes', "Today's wins and analytics", 'Unlimited Loose Threads and full history'],
+    'free':    ['Up to 10 active tasks', 'Hats, goals and Timebox', 'All AI coaches', 'Unlimited Loose Threads', '30 days of history'],
+    'pro':     ['Unlimited tasks', 'Focus timer', 'Export to CSV or JSON', '90 days of history'],
+    'premium': ['Everything in Pro', 'Natural voice, 1 hour a week', 'Calendar sync', 'Task notes', "Today's wins and analytics", 'Full history'],
 }
 
 ARCHIVE_DAYS = {'free': 30, 'pro': 90, 'premium': None}   # None = unlimited
-LT_LIMITS    = {'free': 3,  'pro': 10,  'premium': None}   # Loose Threads count limits
 
 
 # --- Models ---
@@ -3993,6 +3992,37 @@ def _coaching_service():
                            ChatThread=ChatThread, CalendarBusy=CalendarBusy,
                            complete_task=_complete_task_by_id,
                            uncomplete_task=_uncomplete_task)
+
+
+def _visitor_ip():
+    """The visitor's own address: Railway's proxy puts it in X-Real-IP."""
+    return request.headers.get('X-Real-IP') or get_remote_address()
+
+
+@app.route('/api/guest/coach', methods=['POST'])
+@limiter.limit('5 per hour; 10 per day', key_func=_visitor_ip)
+@limiter.limit(lambda: f"{os.getenv('GUEST_COACH_DAILY_LIMIT', '200')} per day",
+               key_func=lambda: 'guest-coach')      # caps what the open endpoint can cost
+def guest_coach():
+    """One coach reply before signing up. Nothing the person writes is stored."""
+    message = str((request.get_json(silent=True) or {}).get('message') or '').strip()
+    if not message:
+        return jsonify({'error': 'Message is required'}), 400
+    coaching = _coaching_module()
+    if len(message) > coaching.GUEST_MAX_CHARS:
+        return jsonify({'error': f'Please keep it under {coaching.GUEST_MAX_CHARS} characters.'}), 400
+    if not coaching.coaching_available():
+        return jsonify({'error': 'AI coaching is not configured on this server.', 'unavailable': True}), 503
+    try:
+        return jsonify(coaching.guest_reply(message))
+    except Exception as e:
+        # The type only: an API error can quote what the person wrote.
+        app.logger.error('Guest coach failed: %s', type(e).__name__)
+        if coaching.detect_crisis(message):       # never leave this one unanswered
+            return jsonify({'reply': "I'm glad you said that. Please talk to someone now.",
+                            'first_step': '', 'crisis': True,
+                            'crisis_resources': coaching.CRISIS_RESOURCES})
+        return jsonify({'error': "The coach couldn't answer just now."}), 502
 
 
 @app.route('/api/coach', methods=['POST'])

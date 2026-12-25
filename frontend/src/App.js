@@ -32,6 +32,10 @@ import AccountPage from './pages/AccountPage';
 import CoachApp from './pages/CoachApp';
 import PlanPage from './pages/PlanYourYear';
 import { startRoutine } from './routines';
+import GuestStart from './components/GuestStart';
+import { parseTasks, toServerInput } from './utils/naturalTask';
+import { addLooseThread } from './utils/looseThreads';
+import { getPlanChoice, setPlanChoice, readPlanFromHash } from './utils/planChoice';
 import {
   DndContext,
   closestCenter,
@@ -74,20 +78,6 @@ function saveGuest(key, data) {
   sessionStorage.setItem(key, JSON.stringify(data));
 }
 
-function parseGuestInput(input) {
-  const m = input.trim().match(/^(.+?)(?:\s+@([^!~^]+))?(?:\s*!\s*(urgent|today|tomorrow|later))?(?:\s*~\s*(daily|weekly|monthly))?(?:\s*\^\s*(.+))?$/i);
-  if (m) {
-    return {
-      description: m[1].trim(),
-      category: (m[2] || '').trim(),
-      priority: (m[3] || '').trim(),
-      recurring: (m[4] || '').trim(),
-      due: m[5] ? m[5].trim() : null,
-    };
-  }
-  return { description: input.trim(), category: '', priority: '', recurring: '', due: null };
-}
-
 // ---- Guest Task App ----
 function GuestTaskApp({ onSignUp, onLogin }) {
   const [tasks, setTasks] = useState(() => loadGuest(GUEST_TASKS_KEY));
@@ -105,12 +95,12 @@ function GuestTaskApp({ onSignUp, onLogin }) {
   const addTask = (taskData) => {
     let parsed;
     if (taskData.input) {
-      parsed = parseGuestInput(taskData.input);
+      parsed = parseTasks(taskData.input, { plain: taskData.plain });
     } else {
-      parsed = { description: taskData.description || '', category: taskData.category || '', priority: taskData.priority || '', recurring: taskData.recurring || '', due: taskData.due || null };
+      parsed = [{ description: taskData.description || '', category: taskData.category || '', priority: taskData.priority || '', recurring: taskData.recurring || '', due: taskData.due || null }];
     }
-    const newTask = { id: Date.now(), ...parsed, position: tasks.length };
-    persist([...tasks, newTask], undefined);
+    const id = Date.now();
+    persist([...tasks, ...parsed.map((t, i) => ({ id: id + i, ...t, position: tasks.length + i }))], undefined);
   };
 
   const updateTask = (id, data) => {
@@ -189,8 +179,9 @@ function GuestTaskApp({ onSignUp, onLogin }) {
 
           {viewMode === 'active' && (
             <>
-              <TaskForm onAdd={addTask} categories={getCategories()} />
-              <TaskList
+              <GuestStart onAddTask={addTask} onSignUp={onSignUp} />
+              <TaskForm onAdd={addTask} categories={getCategories()} autoFocus={false} />
+              {tasks.length > 0 && <TaskList
                 tasks={getFilteredTasks()}
                 onUpdate={updateTask}
                 onDelete={deleteTask}
@@ -200,8 +191,8 @@ function GuestTaskApp({ onSignUp, onLogin }) {
                 onBulkDone={bulkMarkDone}
                 onBulkDelete={bulkDelete}
                 onBulkUpdate={bulkUpdate}
-              />
-              <TaskFilters
+              />}
+              {tasks.length > 1 && <TaskFilters
                 filter={filter}
                 setFilter={setFilter}
                 categories={getCategories()}
@@ -209,8 +200,8 @@ function GuestTaskApp({ onSignUp, onLogin }) {
                 setSelectedCategory={setSelectedCategory}
                 selectedPriority={selectedPriority}
                 setSelectedPriority={setSelectedPriority}
-              />
-              <Stats tasks={tasks} doneTasks={doneTasks} />
+              />}
+              {(tasks.length > 0 || doneTasks.length > 0) && <Stats tasks={tasks} doneTasks={doneTasks} />}
             </>
           )}
 
@@ -334,9 +325,13 @@ function TaskApp() {
   const [viewMode, setViewMode] = useState('active');
   const [dataSyncing, setDataSyncing] = useState(true);
   const [categoryOrder, setCategoryOrder] = useState([]);
-  const [showPricing, setShowPricing] = useState(false);
+  // Someone who chose Pro or Premium before signing up goes to that plan first.
+  const [chosenPlan] = useState(() => (isNative() ? null : getPlanChoice()));
+  const [showPricing, setShowPricing] = useState(Boolean(chosenPlan));
+  useEffect(() => { setPlanChoice(null); }, []);
   const [showAccount, setShowAccount] = useState(false);
   const [limitError, setLimitError] = useState('');
+  const [threadSaved, setThreadSaved] = useState(false);
   // Apple requires digital purchases to go through StoreKit and rejects apps
   // that sell subscriptions through anything else, so the native build never
   // opens the pricing/checkout flow. Upgrades stay on the web.
@@ -650,7 +645,9 @@ function TaskApp() {
       : barHatId;
     try {
       setLimitError('');
-      await api.addTask({ ...taskData, hat_id });
+      const { plain, ...fields } = taskData;
+      if (fields.input) fields.input = toServerInput(fields.input, { plain });
+      await api.addTask({ ...fields, hat_id });
       await fetchTasks();
       await refreshSubscription();
     } catch (err) {
@@ -824,7 +821,7 @@ function TaskApp() {
     localStorage.setItem('mh_category_order', JSON.stringify(newOrder));
   };
 
-  if (showPricing) return <PricingPage onBack={() => setShowPricing(false)} />;
+  if (showPricing) return <PricingPage chosenPlan={chosenPlan} onBack={() => setShowPricing(false)} />;
   if (showAccount) {
     return (
       <AccountPage
@@ -835,6 +832,11 @@ function TaskApp() {
   }
 
   const atLimit = subscription?.at_limit;
+  // The free plan's task list is full: the idea is still kept, as a Loose Thread.
+  const keepAsThread = ({ input, description }) => {
+    if (addLooseThread(input || description)) setThreadSaved(true);
+    else alert('Your browser wouldn’t save that. Copy it somewhere safe for now.');
+  };
 
   return (
     <div className="app">
@@ -935,10 +937,15 @@ function TaskApp() {
                 onAddLinkedTask={addLinkedTask}
               />
               {atLimit ? (
-                <div className="limit-banner">
-                  Task limit reached.{' '}
-                  <button className="limit-upgrade-btn" onClick={openPricing}>Upgrade to add more</button>
-                </div>
+                <>
+                  <div className="limit-banner" role="status">
+                    {threadSaved
+                      ? 'Saved in Loose Threads. Finish a task to make room for it.'
+                      : 'Your task list is full. New ideas go to Loose Threads, so nothing gets lost.'}{' '}
+                    {!nativeApp && <button className="limit-upgrade-btn" onClick={openPricing}>Get unlimited tasks</button>}
+                  </div>
+                  <TaskForm onAdd={keepAsThread} categories={[]} simple />
+                </>
               ) : (
                 <TaskForm onAdd={addTask} categories={getCategories()} hats={hats} />
               )}
@@ -1102,6 +1109,7 @@ function readAuthFromHash() {
 // ---- Root with auth gate ----
 function AppRoot() {
   const { user, loading } = useAuth();
+  useState(readPlanFromHash);   // once, before the hash is read or cleared
   const { guestMode: hGuest, authView: hView, resetToken: hToken } = readAuthFromHash();
   const [authView, setAuthView] = useState(hView);
   const [guestMode, setGuestMode] = useState(hGuest);
@@ -1123,7 +1131,8 @@ function AppRoot() {
   const goRegister = useCallback(() => {
     setGuestMode(false);
     setAuthView('register');
-    window.location.hash = 'register';
+    const plan = getPlanChoice();
+    window.location.hash = plan ? `register?plan=${plan}` : 'register';
     window.scrollTo(0, 0);
   }, []);
 
@@ -1137,6 +1146,7 @@ function AppRoot() {
   const goGuest = useCallback(() => {
     setGuestMode(true);
     setAuthView('login');
+    setPlanChoice(null);
     window.location.hash = 'guest';
     window.scrollTo(0, 0);
   }, []);

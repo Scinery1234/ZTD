@@ -399,3 +399,31 @@
 [data-theme="light"] .auth-primary-alt-label {
   color: rgba(28, 18, 9, 0.45);
 }
+
+/* Links were pale yellow on white in light mode */
+[data-theme="light"] .auth-link { color: #b43c05; }
+[data-theme="light"] .auth-link:hover { color: #7c2d12; }
+[data-theme="light"] .auth-subtitle,
+[data-theme="light"] .auth-switch,
+[data-theme="light"] .auth-legal,
+[data-theme="light"] .auth-legal a,
+[data-theme="light"] .auth-guest-btn { color: rgba(28, 18, 9, 0.7); }
+
+/* Password with a Show button */
+.auth-password { position: relative; display: flex; }
+.auth-password input { flex: 1; min-width: 0; padding-right: 64px; }
+.auth-show-btn {
+  position: absolute; right: 4px; top: 0; bottom: 0; min-width: 52px;
+  background: none; border: none; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, 0.75);
+}
+[data-theme="light"] .auth-show-btn { color: rgba(28, 18, 9, 0.72); }
+
+/* The plan chosen on the home page */
+.auth-plan {
+  border: 1.5px solid #f97316; border-radius: 12px; padding: 14px 16px; margin: 14px 0 20px;
+  font-size: 14px; line-height: 1.5; color: rgba(255, 255, 255, 0.85);
+}
+.auth-plan strong { display: block; font-size: 16px; }
+.auth-plan p { margin: 4px 0 8px; }
+[data-theme="light"] .auth-plan { color: rgba(28, 18, 9, 0.85); }

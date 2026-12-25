@@ -341,3 +341,11 @@
 }
 .manage-sub-btn:disabled { opacity: 0.6; cursor: default; }
 [data-theme="light"] .manage-sub-btn { color: #b45309; }
+
+/* The heading was pale on pale in light mode */
+[data-theme="light"] .pricing-header h1 {
+  background: none;
+  -webkit-text-fill-color: #1c1209;
+  color: #1c1209;
+}
+[data-theme="light"] .pricing-header p { color: rgba(28, 18, 9, 0.7); }

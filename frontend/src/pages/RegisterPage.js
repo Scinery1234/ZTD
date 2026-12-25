@@ -1,5 +1,8 @@
 import GoogleButton, { googleErrorMessage } from '../components/GoogleButton';
 import React, { useState } from 'react';
+import PasswordField from '../components/PasswordField';
+import { isNative } from '../native';
+import { getPlanChoice, setPlanChoice, planLabel } from '../utils/planChoice';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../hooks/useTheme';
 import './AuthPages.css';
@@ -7,7 +10,8 @@ import './AuthPages.css';
 function RegisterPage({ onSwitch, onGuest }) {
   const { register } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' });
+  const [form, setForm] = useState({ name: '', email: '', password: '' });
+  const [plan, setPlan] = useState(() => (isNative() ? null : getPlanChoice()));
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [loading, setLoading] = useState(false);
@@ -20,7 +24,6 @@ function RegisterPage({ onSwitch, onGuest }) {
     const name = form.name.trim();
     const email = form.email.trim();
     const password = form.password;
-    const confirm = form.confirm;
 
     if (!name) {
       setError('Name is required.');
@@ -37,10 +40,6 @@ function RegisterPage({ onSwitch, onGuest }) {
 
     if (!password) {
       setError('Password is required.');
-      return;
-    }
-    if (password !== confirm) {
-      setError('Passwords do not match.');
       return;
     }
     if (password.length < 8) {
@@ -78,7 +77,17 @@ function RegisterPage({ onSwitch, onGuest }) {
         </div>
 
         <h2 className="auth-title">Create your account</h2>
-        <p className="auth-subtitle">Free forever — no credit card required</p>
+        {plan ? (
+          <div className="auth-plan">
+            <strong>{planLabel(plan)}</strong>
+            <p>Next, you’ll confirm the plan and pay on Stripe’s secure page. Cancel any time. 14-day money-back guarantee.</p>
+            <button type="button" className="auth-link" onClick={() => { setPlanChoice(null); setPlan(null); }}>
+              Start with the free plan instead
+            </button>
+          </div>
+        ) : (
+          <p className="auth-subtitle">Free to start. No card needed.</p>
+        )}
 
         {(error || googleErrorMessage()) && <div className="auth-error">{error || googleErrorMessage()}</div>}
         {info && !error && <div className="auth-info">{info}</div>}
@@ -87,8 +96,10 @@ function RegisterPage({ onSwitch, onGuest }) {
 
         <form onSubmit={handleSubmit} className="auth-form" noValidate>
           <div className="auth-field">
-            <label>Name</label>
+            <label htmlFor="reg-name">Name</label>
             <input
+              id="reg-name"
+              autoComplete="name"
               type="text"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -99,8 +110,10 @@ function RegisterPage({ onSwitch, onGuest }) {
           </div>
 
           <div className="auth-field">
-            <label>Email</label>
+            <label htmlFor="reg-email">Email</label>
             <input
+              id="reg-email"
+              autoComplete="email"
               type="email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
@@ -109,30 +122,16 @@ function RegisterPage({ onSwitch, onGuest }) {
             />
           </div>
 
-          <div className="auth-field">
-            <label>Password</label>
-            <input
-              type="password"
-              value={form.password}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
-              placeholder="At least 8 characters"
-              required
-            />
-          </div>
-
-          <div className="auth-field">
-            <label>Confirm Password</label>
-            <input
-              type="password"
-              value={form.confirm}
-              onChange={(e) => setForm({ ...form, confirm: e.target.value })}
-              placeholder="Repeat your password"
-              required
-            />
-          </div>
+          <PasswordField
+            id="reg-password"
+            value={form.password}
+            onChange={(e) => setForm({ ...form, password: e.target.value })}
+            placeholder="At least 8 characters"
+            autoComplete="new-password"
+          />
 
           <button type="submit" className="auth-btn" disabled={loading}>
-            {loading ? 'Creating account...' : 'Create Free Account'}
+            {loading ? 'Creating account...' : (plan ? 'Create account and continue' : 'Create free account')}
           </button>
         </form>
 

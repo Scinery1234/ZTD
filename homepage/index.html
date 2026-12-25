@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <script>
+    /* One address, so sign-ins and saved notes are always found again. */
+    if (location.hostname === 'madehappen.com') location.replace('https://www.madehappen.com' + location.pathname + location.search + location.hash);
+  </script>
+  <link rel="canonical" href="https://www.madehappen.com/" />
   <title>happen — big ideas, made to happen</title>
   <meta name="description" content="happen is a planner and a team of AI coaches built for ADHD brains. Catch every idea, turn it into a first step, and give that step a time today." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -253,7 +258,7 @@
   <div class="wrap">
     <h2 id="h-title">Catch it. Shape it. Do it.</h2>
     <div class="steps">
-      <div class="step"><div class="n">1</div><h3>Catch it</h3><p>Type it the moment it shows up, like <em>email Sam @work ^tomorrow</em>, or park a half-formed idea in Loose Threads.</p></div>
+      <div class="step"><div class="n">1</div><h3>Catch it</h3><p>Type it the moment it shows up, like <em>email Sam tomorrow</em>, or park a half-formed idea in Loose Threads.</p></div>
       <div class="step"><div class="n">2</div><h3>Shape it</h3><p>Pick the smallest first step. Big ideas become goals with milestones you can actually see moving.</p></div>
       <div class="step"><div class="n">3</div><h3>Do it</h3><p>Drag it into your day in Timebox, or tap ⚡ Auto. “Later” becomes 10:30, and a coach is there if you stall.</p></div>
     </div>
@@ -351,22 +356,22 @@
         <div class="tier">Free</div>
         <div class="price">A$0</div>
         <div class="note" style="margin-top:0">No card needed</div>
-        <ul><li>Up to 10 active tasks</li><li>Hats, goals and Timebox</li><li>All AI coaches</li><li>3 Loose Threads</li><li>30 days of history</li></ul>
+        <ul><li>Up to 10 active tasks</li><li>Hats, goals and Timebox</li><li>All AI coaches</li><li>Unlimited Loose Threads</li><li>30 days of history</li></ul>
         <a class="btn btn-quiet" href="/app#register">Start free</a>
       </div>
       <div class="plan feat">
         <div class="tier">Pro</div>
         <div class="price">A$9 <small>a month</small></div>
         <div class="note" style="margin-top:0">For everything on your mind</div>
-        <ul><li>Unlimited tasks</li><li>Focus timer</li><li>Export to CSV or JSON</li><li>10 Loose Threads</li><li>90 days of history</li></ul>
-        <a class="btn btn-main" href="/app#register">Choose Pro</a>
+        <ul><li>Unlimited tasks</li><li>Focus timer</li><li>Export to CSV or JSON</li><li>90 days of history</li></ul>
+        <a class="btn btn-main" href="/app#register?plan=pro">Choose Pro</a>
       </div>
       <div class="plan">
         <div class="tier">Premium</div>
         <div class="price">A$19 <small>a month</small></div>
         <div class="note" style="margin-top:0">Everything, plus the extras</div>
-        <ul><li>Everything in Pro</li><li>Natural voice, 1 hour a week</li><li>Calendar sync</li><li>Task notes</li><li>Today's wins and analytics</li><li>Unlimited Loose Threads and full history</li></ul>
-        <a class="btn btn-quiet" href="/app#register">Choose Premium</a>
+        <ul><li>Everything in Pro</li><li>Natural voice, 1 hour a week</li><li>Calendar sync</li><li>Task notes</li><li>Today's wins and analytics</li><li>Full history</li></ul>
+        <a class="btn btn-quiet" href="/app#register?plan=premium">Choose Premium</a>
       </div>
     </div>
   </div>
@@ -381,7 +386,7 @@
       <details><summary>Are the coaches therapy?</summary><div class="a">No. They're AI coaches for reflection and getting unstuck, not therapy, diagnosis or treatment. The CBT Coach is CBT-informed. If something sounds serious, the coaches will suggest talking to a GP or psychologist, and crisis numbers are always one tap away.</div></details>
       <details><summary>What AI powers the coaches?</summary><div class="a">Claude, made by Anthropic. Your messages are sent to it to write each reply.</div></details>
       <details><summary>What do the coaches remember?</summary><div class="a">Each coach keeps its conversation so you can pick up where you left off. They also save short, dated notes about what matters to you. Open Memory in the app to see or delete any of them, or turn on incognito for a chat that isn't saved at all.</div></details>
-      <details><summary>Can I try it without an account?</summary><div class="a">Yes. Choose “Continue without account” on the sign-in screen. Guest tasks stay in that browser tab only. The coaches, hats, goals and Timebox need a free account.</div></details>
+      <details><summary>Can I try it without an account?</summary><div class="a">Yes. Choose “Continue without account” on the sign-in screen. You get one reply from the coach and a task list that lasts until you close the tab. Full coaching, hats, goals and Timebox need a free account.</div></details>
       <details><summary>Where can I learn more?</summary><div class="a">The <a href="/help.html">Help page</a> explains every feature, and there's a one-minute tour inside the app.</div></details>
     </div>
   </div>

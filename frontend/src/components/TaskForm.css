@@ -33,7 +33,7 @@
 }
 
 .task-input::placeholder {
-  color: rgba(255, 255, 255, 0.3);
+  color: rgba(255, 255, 255, 0.6);
 }
 
 .task-input:focus {
@@ -44,10 +44,12 @@
 }
 
 .input-hint {
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.3);
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.65);
   line-height: 1.7;
   padding: 0 2px;
+  margin: 0;
+  grid-column: 1 / -1;
 }
 
 .input-hint code {
@@ -90,8 +92,8 @@
 .toggle-advanced {
   background: none;
   border: none;
-  color: rgba(255, 255, 255, 0.38);
-  font-size: 12px;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 13px;
   cursor: pointer;
   padding: 0 2px;
   font-weight: 500;
@@ -175,7 +177,7 @@
 }
 
 [data-theme="light"] .task-input::placeholder {
-  color: rgba(28, 18, 9, 0.30);
+  color: rgba(28, 18, 9, 0.62);
 }
 
 [data-theme="light"] .task-input:focus {
@@ -185,7 +187,7 @@
 }
 
 [data-theme="light"] .input-hint {
-  color: rgba(28, 18, 9, 0.35);
+  color: rgba(28, 18, 9, 0.68);
 }
 
 [data-theme="light"] .input-hint code {
@@ -194,7 +196,7 @@
 }
 
 [data-theme="light"] .toggle-advanced {
-  color: rgba(28, 18, 9, 0.40);
+  color: rgba(28, 18, 9, 0.68);
 }
 
 [data-theme="light"] .toggle-advanced:hover {
@@ -231,3 +233,16 @@
   border-color: rgba(249, 115, 22, 0.45);
   background: rgba(0, 0, 0, 0.06);
 }
+
+/* What was read from plain words ("tomorrow"), before the task is added */
+.input-found { font-size: 13px; color: rgba(255, 255, 255, 0.75); }
+.input-found__chip {
+  display: inline-block; padding: 3px 10px; margin: 0 6px 4px 0; border-radius: 20px;
+  background: rgba(52, 211, 153, 0.16); color: #6ee7b7; font-weight: 600;
+}
+.input-found__toggle {
+  background: none; border: none; padding: 4px; cursor: pointer;
+  font: inherit; color: inherit; text-decoration: underline;
+}
+[data-theme="light"] .input-found { color: rgba(28, 18, 9, 0.7); }
+[data-theme="light"] .input-found__chip { background: rgba(4, 120, 87, 0.10); color: #036148; }

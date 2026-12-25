@@ -1,4 +1,5 @@
 import GoogleButton, { googleErrorMessage } from '../components/GoogleButton';
+import PasswordField from '../components/PasswordField';
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../hooks/useTheme';
@@ -141,16 +142,13 @@ function LoginPage({ onSwitch, onGuest, onRegister }) {
                 />
               </div>
 
-              <div className="auth-field">
-                <label>Password</label>
-                <input
-                  type="password"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  placeholder="Your password"
-                  required
-                />
-              </div>
+              <PasswordField
+                id="login-password"
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                placeholder="Your password"
+                autoComplete="current-password"
+              />
 
               <div className="auth-row">
                 <label className="auth-remember">

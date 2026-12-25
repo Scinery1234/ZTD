@@ -434,6 +434,11 @@
   color: rgba(28, 18, 9, 0.75);
 }
 
+[data-theme="light"] .guest-banner-btn--outline {
+  color: #9a3412;
+  border-color: #c2410c;
+}
+
 [data-theme="light"] .sync-banner {
   color: rgba(28, 18, 9, 0.50);
   background: rgba(249, 115, 22, 0.06);

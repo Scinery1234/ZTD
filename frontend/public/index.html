@@ -7,6 +7,8 @@
     <meta name="description" content="happen — get things done" />
     <link rel="icon" type="image/svg+xml" href="%PUBLIC_URL%/favicon.svg" />
     <script>
+      // One address, so sign-ins and saved notes are always found again.
+      if (location.hostname === 'madehappen.com') location.replace('https://www.madehappen.com' + location.pathname + location.search + location.hash);
       (function() {
         var t = localStorage.getItem('mh_theme') || 'light';
         document.documentElement.setAttribute('data-theme', t);

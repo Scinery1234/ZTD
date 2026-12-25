@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import { parseTasks, shortDate } from '../utils/naturalTask';
 import './TaskForm.css';
 
-const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats }) => {
+const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats, autoFocus = true, simple = false }) => {
   const [input, setInput] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState(defaultCategory || '');
@@ -10,6 +11,12 @@ const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats }) =>
   const [due, setDue] = useState('');
   const [hatId, setHatId] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [plain, setPlain] = useState(false);   // "keep as text": don't read dates
+
+  // What was understood from plain words, shown before the task is added.
+  const typed = input.trim() ? parseTasks(input) : [];
+  const literal = input.trim() ? parseTasks(input, { plain: true }) : [];
+  const found = typed.filter((t, i) => t.description !== literal[i]?.description);
 
   // Update category when defaultCategory changes
   useEffect(() => {
@@ -30,8 +37,9 @@ const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats }) =>
         if (recurring) taskInput += ` ~${recurring}`;
         if (due.trim()) taskInput += ` ^${due.trim()}`;
       }
-      onAdd({ input: taskInput, hat_id: hatId || null });
+      onAdd({ input: taskInput, hat_id: hatId || null, plain });
       setInput('');
+      setPlain(false);
       setCategory('');
       setPriority('');
       setRecurring('');
@@ -78,23 +86,34 @@ const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats }) =>
           <input
             type="text"
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => { setInput(e.target.value); if (!e.target.value) setPlain(false); }}
             onKeyDown={handleKeyDown}
-            placeholder="What needs to be done? (e.g., email boss @work !urgent ~daily ^tomorrow)"
+            placeholder={simple ? 'Catch an idea…' : 'Add a task, like “call the dentist tomorrow”'}
+            aria-label={simple ? 'New Loose Thread' : 'New task'}
             className="task-input"
-            autoFocus
+            autoFocus={autoFocus}
           />
           <button type="submit" className="add-btn">
             <span className="add-icon">+</span>
-            Add Task
+            {simple ? 'Save idea' : 'Add Task'}
           </button>
         </div>
 
-        <div className="input-hint">
-          💡 Tip: Use CLI shortcuts - @category !priority ~recurring ^due date (Press Enter to add)
-        </div>
+        {!simple && found.length > 0 && (
+          <div className="input-found" role="status">
+            {plain ? 'Keeping the date as text.' : found.map((t, i) => (
+              <span className="input-found__chip" key={i}>
+                {found.length > 1 && `${t.description}: `}
+                {[t.due && `Due ${shortDate(t.due)}`, t.recurring && `repeats ${t.recurring}`].filter(Boolean).join(', ')}
+              </span>
+            ))}{' '}
+            <button type="button" className="input-found__toggle" onClick={() => setPlain(!plain)}>
+              {plain ? 'Use as a date' : 'Keep as text'}
+            </button>
+          </div>
+        )}
 
-        <button
+        {!simple && <button
           type="button"
           onClick={() => {
             setShowAdvanced(!showAdvanced);
@@ -105,10 +124,10 @@ const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats }) =>
           }}
           className="toggle-advanced"
         >
-          {showAdvanced ? '▼' : '▶'} Advanced Options
-        </button>
+          {showAdvanced ? '▼' : '▶'} More options
+        </button>}
 
-        {showAdvanced && (
+        {!simple && showAdvanced && (
           <div className="form-advanced">
             {!hideCategory && (
               <div className="form-group">
@@ -208,6 +227,9 @@ const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats }) =>
                 </select>
               </div>
             )}
+            <p className="input-hint">
+              Prefer typing? You can also use @category, !urgent, ~daily and ^date.
+            </p>
           </div>
         )}
       </form>

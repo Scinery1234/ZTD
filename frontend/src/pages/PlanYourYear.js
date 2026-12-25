@@ -94,8 +94,8 @@ function clearDraft() {
   try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
 }
 
-// Park ideas they didn't pick in one Loose Threads note (one note, so the
-// free plan's note limit isn't used up).
+// Park ideas they didn't pick in one Loose Threads note (one note, to
+// keep the list short).
 function parkInLooseThreads(lines) {
   if (!lines.length) return false;
   try {

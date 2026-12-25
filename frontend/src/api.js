@@ -336,6 +336,11 @@ export const api = {
       body: JSON.stringify(undo_token != null ? { undo_token } : {}),
     }),
 
+  // One reply for a guest, before they have an account
+  guestCoach: (message) => apiFetch('/guest/coach', {
+    method: 'POST', skipAuth: true, timeoutMs: 60000, body: JSON.stringify({ message }),
+  }),
+
   // AI Coaching Hub (CBT, action, executive-function, charge, clarity coaches)
   coach: (coach_id, message, hat_id, history, opts = {}) =>
     apiFetch('/coach', {

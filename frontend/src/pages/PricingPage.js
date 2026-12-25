@@ -8,7 +8,7 @@ import './PricingPage.css';
 
 const TIER_ORDER = ['free', 'pro', 'premium'];
 
-function PricingPage({ onBack }) {
+function PricingPage({ onBack, chosenPlan }) {
   const { user, subscription } = useAuth();
   const [tiers, setTiers] = useState({});
   const [loading, setLoading] = useState(true);
@@ -46,6 +46,9 @@ function PricingPage({ onBack }) {
 
   const currentTier = subscription?.tier || user?.tier || 'free';
 
+  // The plan picked on the home page before signing up.
+  const chosen = chosenPlan && currentTier === 'free' ? chosenPlan : null;
+
   if (loading) {
     return (
       <div className="pricing-page">
@@ -60,22 +63,22 @@ function PricingPage({ onBack }) {
         <button className="pricing-back" onClick={onBack}>
           ← Back to Tasks
         </button>
-        <h1>Choose Your Plan</h1>
-        <p>Upgrade anytime. Cancel anytime.</p>
+        <h1>{chosen ? `One step to ${tiers[chosen]?.name}` : 'Choose Your Plan'}</h1>
+        <p>{chosen ? 'Your account is ready. Continue to payment, or go back and use happen for free.' : 'Upgrade anytime. Cancel anytime.'}</p>
       </div>
 
       {error && <div className="pricing-error">{error}</div>}
 
       <div className="pricing-grid">
-        {TIER_ORDER.map((tierKey) => {
+        {(chosen ? [chosen, ...TIER_ORDER.filter((t) => t !== chosen)] : TIER_ORDER).map((tierKey) => {
           const tier = tiers[tierKey];
           if (!tier) return null;
           const isCurrent = currentTier === tierKey;
-          const isPopular = tierKey === 'pro';
+          const isPopular = tierKey === (chosen || 'pro');
 
           return (
             <div key={tierKey} className={`pricing-card ${isPopular ? 'popular' : ''} ${isCurrent ? 'current' : ''}`}>
-              {isPopular && <div className="popular-badge">Most Popular</div>}
+              {isPopular && <div className="popular-badge">{chosen ? 'Your choice' : 'Most Popular'}</div>}
               {isCurrent && <div className="current-badge">Your Plan</div>}
 
               <div className="tier-name">{tier.name}</div>
@@ -110,6 +113,8 @@ function PricingPage({ onBack }) {
                   ? 'Current Plan'
                   : tierKey === 'free'
                   ? 'Free Forever'
+                  : chosen === tierKey
+                  ? 'Continue to payment'
                   : `Upgrade to ${tier.name}`}
               </button>
             </div>

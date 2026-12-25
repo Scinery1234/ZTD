@@ -869,6 +869,17 @@
   border-color: rgba(0, 0, 0, 0.08);
 }
 
+[data-theme="light"] .btn-subtask {
+  background: rgba(0, 0, 0, 0.05);
+  border-color: rgba(0, 0, 0, 0.08);
+  color: rgba(28, 18, 9, 0.75);
+}
+
+[data-theme="light"] .btn-subtask:hover {
+  background: rgba(249, 115, 22, 0.15);
+  color: #9a3412;
+}
+
 [data-theme="light"] .task-item.editing {
   background: rgba(249, 115, 22, 0.05);
 }
@@ -1133,3 +1144,7 @@
 }
 [data-theme="light"] .hat-switch__opt { color: #2b2219; }
 [data-theme="light"] .hat-switch__tick { color: #b45309; }
+
+/* Due dates were pale green on white in light mode */
+[data-theme="light"] .task-due:not(.overdue) { color: #047857; }
+[data-theme="light"] .task-due-add { color: rgba(0, 0, 0, 0.65); }

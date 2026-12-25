@@ -127,7 +127,7 @@ const TaskForm = ({ onAdd, categories, defaultCategory, hideCategory, hats }) =>
                         if (priority) inputStr += ` !${priority}`;
                         if (recurring) inputStr += ` ~${recurring}`;
                         if (due.trim()) inputStr += ` ^${due}`;
-                        onAdd({ input: inputStr.trim() });
+                        onAdd({ input: inputStr.trim(), hat_id: hatId || null });
                         setDescription('');
                         setCategory('');
                         setPriority('');

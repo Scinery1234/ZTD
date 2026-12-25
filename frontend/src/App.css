@@ -389,6 +389,13 @@
 }
 
 /* ---- Light mode ---- */
+.loading--message {
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 24px;
+  text-align: center;
+}
+
 [data-theme="light"] .loading {
   color: rgba(28, 18, 9, 0.55);
 }

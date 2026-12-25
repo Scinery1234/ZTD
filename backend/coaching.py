@@ -35,11 +35,6 @@ except ImportError:  # SDK optional — feature self-disables when absent
     anthropic = None
 
 try:
-    import dateparser
-except ImportError:  # pragma: no cover - dateparser ships with the app
-    dateparser = None
-
-try:
     from memory_notes import (MEMORY_TOOLS, MEMORY_TOOL_NAMES, INCOGNITO_NOTE,
                               memory_prompt_block, handle_memory_tool)
 except ImportError:  # loaded standalone (no backend/ on sys.path)
@@ -317,11 +312,7 @@ def detect_crisis(text: str) -> bool:
 def _parse_due(value, now=None):
     # `now` is the user's local time, so "tomorrow" isn't relative to the
     # server's UTC clock (a day out for anyone far enough east or west).
-    text = (value or "").strip()
-    if not text or dateparser is None:
-        return text or None
-    parsed = dateparser.parse(text, settings={"RELATIVE_BASE": now} if now else None)
-    return parsed.strftime("%Y-%m-%d") if parsed else text
+    return scheduling.parse_due(value, now)
 
 
 # ── Coach definitions ────────────────────────────────────────────────────────
@@ -1323,13 +1314,15 @@ class CoachingService:
             if key in self._run_created:
                 skipped_duplicate += 1
                 continue
-            recent = (self.Task.query
-                      .filter_by(user_id=user.id, description=desc, hat_id=item_hat_id,
-                                 scheduled_date=sched_date, scheduled_time=sched_time,
-                                 due=due_val)
-                      .filter(self.Task.created_at >= datetime.utcnow() - _ai_chat.DUP_WINDOW)
-                      .first())
-            if recent is not None:
+            # Names are encrypted in the database, so compare them here: the same
+            # words never encrypt to the same text twice.
+            recent = any(t.description == desc for t in
+                         self.Task.query
+                         .filter_by(user_id=user.id, hat_id=item_hat_id,
+                                    scheduled_date=sched_date, scheduled_time=sched_time,
+                                    due=due_val)
+                         .filter(self.Task.created_at >= datetime.utcnow() - _ai_chat.DUP_WINDOW))
+            if recent:
                 self._run_created.add(key)
                 skipped_duplicate += 1
                 continue

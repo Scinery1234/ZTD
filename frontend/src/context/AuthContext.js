@@ -15,10 +15,31 @@ function loadSubscriptionRaced() {
   ]);
 }
 
+const USER_CACHE_KEY = 'mh_user';
+
+function cachedUser() {
+  try { return JSON.parse(localStorage.getItem(USER_CACHE_KEY) || 'null'); } catch { return null; }
+}
+
+/** What this browser keeps for the person signed in. The next person to sign in
+ *  on it must never be shown the last one's tasks. */
+function forgetPerson() {
+  localStorage.removeItem('mh_token');
+  sessionStorage.removeItem('mh_token');
+  localStorage.removeItem(USER_CACHE_KEY);
+  localStorage.removeItem('mh_tasks_cache');
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [subscription, setSubscription] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [unreachable, setUnreachable] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    try { localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user)); } catch { /* optional */ }
+  }, [user]);
 
   const loadSubscription = useCallback(async () => {
     try {
@@ -61,12 +82,17 @@ export function AuthProvider({ children }) {
       return undefined;
     }
     let done = false; // set true on timeout, unmount, or after session load finishes
+    // No answer isn't "signed out": an update going out, a tunnel or a slow
+    // connection used to throw the sign-in away. Carry on as the same person.
+    const carryOn = () => {
+      const last = cachedUser();
+      if (last) setUser(last);
+      else setUnreachable(true);
+    };
     const t = window.setTimeout(() => {
       if (done) return;
       done = true;
-      localStorage.removeItem('mh_token');
-      setUser(null);
-      setSubscription(null);
+      carryOn();
       setLoading(false);
     }, 20000);
 
@@ -78,11 +104,11 @@ export function AuthProvider({ children }) {
         setUser(u);
         // Never await — can hang on Stripe; race inside loadSubscription caps wait time
         void loadSubscription();
-      } catch {
+      } catch (err) {
         if (done) return;
         window.clearTimeout(t);
-        localStorage.removeItem('mh_token');
-        sessionStorage.removeItem('mh_token');
+        if ([401, 404, 422].includes(err?.status)) forgetPerson();
+        else carryOn();
       } finally {
         if (!done) {
           done = true;
@@ -101,6 +127,7 @@ export function AuthProvider({ children }) {
   // Handle token expiry mid-session
   useEffect(() => {
     const handleExpiry = () => {
+      forgetPerson();
       setUser(null);
       setSubscription(null);
     };
@@ -180,8 +207,7 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
-    localStorage.removeItem('mh_token');
-    sessionStorage.removeItem('mh_token');
+    forgetPerson();
     setUser(null);
     setSubscription(null);
   };
@@ -189,7 +215,7 @@ export function AuthProvider({ children }) {
   const refreshSubscription = () => loadSubscription();
 
   return (
-    <AuthContext.Provider value={{ user, setUser, subscription, loading, login, register, signInWithToken, logout, refreshSubscription }}>
+    <AuthContext.Provider value={{ user, setUser, subscription, loading, unreachable, login, register, signInWithToken, logout, refreshSubscription }}>
       {children}
     </AuthContext.Provider>
   );

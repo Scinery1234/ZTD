@@ -70,6 +70,9 @@ export default function DeleteAccount({ onDeleted }) {
           onChange={(e) => setPassword(e.target.value)}
           disabled={busy}
         />
+        <p className="del-body">
+          Signed up with Google? Set a password first, on your Account page.
+        </p>
 
         <label className="del-label" htmlFor="del-word">
           Type <strong>{CONFIRM_WORD}</strong> to confirm

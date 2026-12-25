@@ -376,6 +376,12 @@ def handle_goal_tool(db, Goal, Hat, user, name, args, goal_actions,
         if args.get("checkin_every_days") in CHECKIN_CHOICES:
             goal.checkin_every_days = args["checkin_every_days"]
         if args.get("status") in GOAL_STATUSES:
+            if (args["status"] == "active" and goal.status != "active" and
+                    active_goal_count(Goal, user.id, goal.hat_id) >= MAX_ACTIVE_GOALS_PER_HAT):
+                db.session.rollback()
+                return {"content": {"error": f"That hat already has {MAX_ACTIVE_GOALS_PER_HAT} active "
+                                             "goals. Achieve or archive one first.",
+                                    "limit_reached": True}, "is_error": True}
             goal.status = args["status"]
             if goal.status == "achieved":
                 goal.achieved_at = datetime.utcnow()

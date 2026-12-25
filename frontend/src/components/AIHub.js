@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useKeyboardViewport } from '../hooks/useKeyboardViewport';
 import { useVoice } from '../hooks/useVoice';
 import { ROUTINES, routineForNow, routineWindowStart, startRoutine } from '../routines';
+import { localDay } from '../utils/dates';
 import './AIHub.css';
 
 /*
@@ -332,7 +333,7 @@ function MemoryPanel({ onClose, onBackToTasks }) {
                   <span>{src.icon} {src.name}</span>
                   {n.created_at && (
                     <span>
-                      {n.created_at.slice(0, 10)}
+                      {localDay(n.created_at)}
                       {n.updated_at && ` · updated ${n.updated_at.slice(0, 10)}`}
                     </span>
                   )}

@@ -158,6 +158,33 @@ function EmailForm({ user, setUser }) {
   );
 }
 
+// "Continue with Google" accounts have no password of their own, and changing
+// email or deleting the account asks for one.
+export function SetPasswordLink({ email }) {
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState(null);
+  const send = async () => {
+    setBusy(true); setStatus(null);
+    try {
+      await api.forgotPassword(email);
+      setStatus({ ok: true, text: `We’ve sent a link to ${email}. It works for an hour.` });
+    } catch (err) {
+      setStatus({ ok: false, text: err.message });
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="acct-form">
+      <p className="acct-hint acct-hint--block">
+        Signed up with Google, or forgotten it?{' '}
+        <button type="button" className="acct-link" onClick={send} disabled={busy}>
+          {busy ? 'Sending…' : 'Email me a link to set a password'}
+        </button>
+      </p>
+      <Status state={status} />
+    </div>
+  );
+}
+
 function PasswordForm() {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -302,6 +329,7 @@ export default function AccountPage({ onBack, onShowPricing }) {
 
         <Section title="Password">
           <PasswordForm />
+          <SetPasswordLink email={user.email} />
         </Section>
 
         <Section title="Daily reminders">
@@ -338,7 +366,7 @@ export default function AccountPage({ onBack, onShowPricing }) {
             <DeleteAccount onDeleted={logout} />
           </div>
           {billable && (
-            <p className="acct-hint acct-hint--block">On a paid plan? Cancel it in Manage billing before deleting your account.</p>
+            <p className="acct-hint acct-hint--block">Deleting your account also cancels your paid plan straight away.</p>
           )}
         </Section>
       </div>

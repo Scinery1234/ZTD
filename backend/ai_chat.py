@@ -26,7 +26,6 @@ try:
 except ImportError:  # SDK optional — feature self-disables when absent
     anthropic = None
 
-import dateparser
 
 try:
     from memory_notes import (MEMORY_TOOLS, MEMORY_TOOL_NAMES, INCOGNITO_NOTE,
@@ -145,16 +144,12 @@ def chat_available() -> bool:
 
 
 def _parse_due(value, now=None):
-    """Normalize a natural-language due date to YYYY-MM-DD (mirrors the REST route).
+    """Normalize a natural-language due date to YYYY-MM-DD (same as the REST route).
 
     `now` is the user's local time. Without it "tomorrow" is relative to the
     server's UTC clock, which is a day out for anyone far enough east or west.
     """
-    text = (value or "").strip()
-    if not text:
-        return None
-    parsed = dateparser.parse(text, settings={"RELATIVE_BASE": now} if now else None)
-    return parsed.strftime("%Y-%m-%d") if parsed else text
+    return scheduling.parse_due(value, now)
 
 
 def _parse_iso(value):
@@ -885,13 +880,15 @@ class TaskChatService:
             if key in self._run_created:
                 skipped_duplicate += 1
                 continue
-            recent = (self.Task.query
-                      .filter_by(user_id=user.id, description=desc, hat_id=hid,
-                                 scheduled_date=sched_date, scheduled_time=sched_time,
-                                 due=due_val)
-                      .filter(self.Task.created_at >= datetime.utcnow() - DUP_WINDOW)
-                      .first())
-            if recent is not None:
+            # Names are encrypted in the database, so compare them here: the same
+            # words never encrypt to the same text twice.
+            recent = any(t.description == desc for t in
+                         self.Task.query
+                         .filter_by(user_id=user.id, hat_id=hid,
+                                    scheduled_date=sched_date, scheduled_time=sched_time,
+                                    due=due_val)
+                         .filter(self.Task.created_at >= datetime.utcnow() - DUP_WINDOW))
+            if recent:
                 self._run_created.add(key)
                 skipped_duplicate += 1
                 continue
@@ -974,7 +971,10 @@ class TaskChatService:
                 if field not in upd:
                     continue
                 if field == "due":
-                    task.due = _parse_due(upd.get("due"), self._now)
+                    due = _parse_due(upd.get("due"), self._now)
+                    # Not a date: leave the one it has rather than wipe it.
+                    if due or not str(upd.get("due") or "").strip():
+                        task.due = due
                 elif field == "hat_id":
                     hid = upd.get("hat_id")
                     if hid:

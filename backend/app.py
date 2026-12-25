@@ -1,10 +1,12 @@
-from flask import Flask, request, jsonify, send_from_directory, Response, redirect, stream_with_context
+from flask import (Flask, request, jsonify, send_from_directory, Response, redirect,
+                   stream_with_context, has_request_context)
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from sqlalchemy import text, event as sa_event
-from sqlalchemy.exc import DatabaseError
+from sqlalchemy.exc import DatabaseError, DataError, IntegrityError
+from werkzeug.exceptions import HTTPException
 from contextlib import contextmanager
 import hmac
 import time as _time
@@ -16,9 +18,9 @@ from werkzeug.security import generate_password_hash, check_password_hash
 import os
 import re
 import json
+from html import escape as html_escape
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from datetime import datetime, timedelta
-import dateparser
 import stripe
 import resend
 from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
@@ -51,6 +53,11 @@ try:
     import subtasks as subtasks_mod
 except ImportError:  # imported as backend.app (tests, wsgi)
     from backend import subtasks as subtasks_mod
+
+try:
+    import scheduling
+except ImportError:  # imported as backend.app (tests, wsgi)
+    from backend import scheduling
 
 try:
     import field_crypto
@@ -109,6 +116,67 @@ def _allowed_origins(frontend_url, extra=''):
 
 
 CORS(app, origins=_allowed_origins(os.getenv('FRONTEND_URL'), os.getenv('CORS_ORIGINS')))
+
+
+# === Every /api answer is JSON the app can show ===
+# Flask's own error pages are HTML. The app can't read those, and told people
+# "Expected JSON but received HTML ... REACT_APP_API_URL" when all they had done
+# was mistype their password too many times.
+
+_ERROR_TEXT = {
+    400: "That request didn't make sense to the server. Please try again.",
+    404: 'Not found.',
+    405: "That isn't possible here.",
+    413: 'That is too big to send.',
+    415: 'The server expected JSON.',
+    429: 'Too many tries. Please wait a few minutes, then try again.',
+}
+
+
+@app.errorhandler(HTTPException)
+def _json_error(e):
+    if not request.path.startswith('/api/') or not e.code or e.code < 400 or e.response is not None:
+        return e
+    response = e.get_response()
+    response.data = json.dumps({'error': _ERROR_TEXT.get(
+        e.code, 'Something went wrong on our side. Please try again in a minute.')})
+    response.content_type = 'application/json'
+    return response
+
+
+@app.errorhandler(DataError)
+def _bad_data(e):
+    """The database wouldn't store a value: too long, or the wrong kind."""
+    db.session.rollback()
+    app.logger.warning('[bad-data] %s %s: %s', request.method, request.path, type(e.orig).__name__)
+    return jsonify({'error': "Something in that is too long or isn't valid, so it wasn't saved."}), 400
+
+
+def _drop_nul(value):
+    """Text pasted from some PDFs carries NUL characters, which Postgres refuses."""
+    if isinstance(value, str):
+        return value.replace('\x00', '')
+    if isinstance(value, list):
+        return [_drop_nul(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _drop_nul(v) for k, v in value.items()}
+    return value
+
+
+@app.before_request
+def _check_json_body():
+    """Every route here reads a JSON object: answer anything else once, here."""
+    if not request.path.startswith('/api/') or request.method in ('GET', 'HEAD', 'OPTIONS') \
+            or not request.is_json or request.path == '/api/stripe/webhook':
+        return None
+    data = request.get_json(silent=True)
+    if data is not None and not isinstance(data, dict):
+        return jsonify({'error': 'The server expected a JSON object.'}), 400
+    if data and b'\\u0000' in request.get_data():
+        cleaned = _drop_nul(data)        # same object, so request.json sees it too
+        data.clear()
+        data.update(cleaned)
+    return None
 
 # --- Configuration ---
 
@@ -335,6 +403,7 @@ class DoneTask(db.Model):
     completed_at = db.Column(db.DateTime, default=datetime.utcnow)
     added_at = db.Column(db.DateTime, nullable=True)   # the task's created_at, kept for restoring
     notes = db.Column(EncryptedText, nullable=True)
+    restore = db.Column(db.Text, nullable=True)        # JSON: _RESTORE_FIELDS, for un-ticking
 
     def subtasks_list(self):
         return subtasks_mod.normalize(self.subtasks)
@@ -810,38 +879,105 @@ class GoalMilestone(db.Model):
 
 
 # --- Helpers ---
-def parse_task_input(input_str):
-    pattern = r"(?P<desc>.+?)(?:\s+@(?P<cat>[^!~^]+))?(?:\s*!\s*(?P<prio>urgent|today|tomorrow|later))?(?:\s*~\s*(?P<recur>daily|weekly|monthly))?(?:\s*\^\s*(?P<due>.+))?$"
-    match = re.match(pattern, input_str.strip(), re.IGNORECASE)
-    if match:
-        desc = match.group("desc").strip()
-        cat = (match.group("cat") or "").strip()
-        prio = (match.group("prio") or "").strip()
-        recur = (match.group("recur") or "").strip()
-        due_text = (match.group("due") or "").strip()
-    else:
-        desc, cat, prio, recur, due_text = input_str.strip(), "", "", "", ""
-
-    due = None
-    if due_text:
-        parsed = dateparser.parse(due_text)
-        if parsed:
-            due = parsed.strftime("%Y-%m-%d")
-    return desc, cat, prio, recur, due
+# The shortcuts typed after a task: @category !priority ~repeat ^due date.
+_TASK_MARKERS = (
+    ('cat', re.compile(r'\s+@([^@!~^]+)$')),
+    ('prio', re.compile(r'\s*!\s*(urgent|today|tomorrow|later)$', re.IGNORECASE)),
+    ('recur', re.compile(r'\s*~\s*(daily|weekly|monthly)$', re.IGNORECASE)),
+    ('due', re.compile(r'\s*\^\s*([^@!~^]+)$')),
+)
 
 
-def check_task_limit(user):
+def parse_task_input(input_str, now=None):
+    """Split "Buy milk @home !urgent ^friday" into (description, category,
+    priority, repeat, due). The shortcuts can come in any order: they are read
+    off the end one at a time until what's left is the task itself."""
+    rest, found, again = (input_str or '').strip(), {}, True
+    while again:
+        again = False
+        for kind, pattern in _TASK_MARKERS:
+            m = None if kind in found else pattern.search(rest)
+            if not m or not rest[:m.start()].strip():
+                continue
+            value = m.group(1).strip()
+            if kind == 'due':
+                value = scheduling.parse_due(value, now)
+                if not value:
+                    continue        # not a date: leave the words where they were typed
+            found[kind] = value
+            rest, again = rest[:m.start()].strip(), True
+    return (rest, found.get('cat', '')[:100], found.get('prio', '').lower(),
+            found.get('recur', '').lower(), found.get('due'))
+
+
+def check_task_limit(user, adding=1):
     limit = TIERS[user.tier]['max_tasks']
     if limit is None:
         return None
     count = Task.query.filter_by(user_id=user.id).count()
+    if count + adding <= limit:
+        return None
     if count >= limit:
-        return {
-            'error': f'Task limit reached. The Free tier allows {limit} tasks. Upgrade to Pro for unlimited tasks.',
-            'upgrade_required': True,
-            'current_tier': user.tier,
-        }
-    return None
+        error = f'Task limit reached. The Free tier allows {limit} tasks. Upgrade to Pro for unlimited tasks.'
+    else:
+        error = (f'That would add {adding} tasks, and you have room for {limit - count} more. '
+                 f'The Free tier allows {limit} tasks. Upgrade to Pro for unlimited tasks.')
+    return {'error': error, 'upgrade_required': True, 'current_tier': user.tier}
+
+
+# === Reading what the app sends ===
+
+def _user_now():
+    """The person's own date and time. The app sends its time zone with every
+    request; the server's clock is UTC, which for someone in Sydney is still
+    yesterday until late morning."""
+    return scheduling.local_now(_user_tz())[0]
+
+
+def _user_tz():
+    return request.headers.get('X-Timezone') if has_request_context() else None
+
+
+def _body():
+    """The request's JSON object ({} when there isn't one)."""
+    data = request.get_json(silent=True) if request.is_json else None
+    return data if isinstance(data, dict) else {}
+
+
+def _text(value, limit=None):
+    """A trimmed string; anything that isn't text or a number becomes ''."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return ''
+    value = str(value).strip()
+    return value[:limit] if limit else value
+
+
+def _id(value):
+    """A row id from a request, or None."""
+    if isinstance(value, bool):
+        return None
+    try:
+        value = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if 0 < value < 2 ** 31 else None
+
+
+def _day(value):
+    """YYYY-MM-DD for a real date, else None."""
+    try:
+        return datetime.strptime(_text(value)[:10], '%Y-%m-%d').strftime('%Y-%m-%d')
+    except ValueError:
+        return None
+
+
+def _minutes(value):
+    """A task's length in minutes, or None if it isn't a usable number."""
+    try:
+        value = int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if 0 < value <= 24 * 60 else None
 
 
 # === Email helpers ===
@@ -1407,12 +1543,15 @@ def _pull_calendars(user_id, start_str, end_str, tz_name):
 @app.route('/api/auth/register', methods=['POST'])
 @limiter.limit('5 per minute; 20 per hour')
 def register():
-    data = request.json
-    if not data or not all(k in data for k in ('email', 'password', 'name')):
+    data = _body()
+    email, name = _text(data.get('email')).lower(), _text(data.get('name'), 100)
+    password = data.get('password')
+    if not email or not name or not isinstance(password, str) or not password:
         return jsonify({'error': 'Email, name, and password are required'}), 400
-
-    email = data['email'].lower().strip()
-    if len(data['password']) < 8:
+    # Loose on purpose: o'brien@example.com is a real address.
+    if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s.]+', email) or len(email) > 120:
+        return jsonify({'error': 'Please enter a valid email address'}), 400
+    if len(password) < 8:
         return jsonify({'error': 'Password must be at least 8 characters'}), 400
 
     if User.query.filter_by(email=email).first():
@@ -1420,12 +1559,16 @@ def register():
 
     user = User(
         email=email,
-        name=data['name'].strip(),
-        password_hash=generate_password_hash(data['password']),
+        name=name,
+        password_hash=generate_password_hash(password),
         signup_source=normalize_source(data.get('source')) if data.get('source') else None,
     )
     db.session.add(user)
-    db.session.flush()  # get user.id before commit
+    try:
+        db.session.flush()  # get user.id before commit
+    except IntegrityError:  # the button was pressed twice: the other one won
+        db.session.rollback()
+        return jsonify({'error': 'An account with this email already exists'}), 409
 
     # Create default "Main Hat" for new users
     main_hat = Hat(user_id=user.id, name='Main Hat', emoji='🎩', color='#667eea', position=0)
@@ -1438,7 +1581,8 @@ def register():
     verify_token = _make_signed_token(email, 'email-verify')
     verify_url = f"{frontend_url}/app#verify-email?token={verify_token}"
     html = verify_html(user.name, verify_url, frontend_url)
-    if not _send_email(email, VERIFY_SUBJECT, html):
+    _ok, reason = _send_email_result(email, VERIFY_SUBJECT, html)
+    if reason == 'not_configured':
         # Dev fallback: print the link so it can be tested without Resend
         print(f'[register] verify URL (set RESEND_API_KEY to email instead): {verify_url}', flush=True)
 
@@ -1449,14 +1593,14 @@ def register():
 @app.route('/api/auth/login', methods=['POST'])
 @limiter.limit('10 per minute; 50 per hour')
 def login():
-    data = request.json
-    if not data or not data.get('email') or not data.get('password'):
+    data = _body()
+    email, password = _text(data.get('email')).lower(), data.get('password')
+    if not email or not password or not isinstance(password, str):
         return jsonify({'error': 'Email and password are required'}), 400
 
-    email = data['email'].lower().strip()
     user = User.query.filter_by(email=email).first()
 
-    if not user or not check_password_hash(user.password_hash, data['password']):
+    if not user or not check_password_hash(user.password_hash, password):
         return jsonify({'error': 'Invalid email or password'}), 401
 
     _claim_tester_pass(user)
@@ -1566,7 +1710,7 @@ def google_login_callback():
 @limiter.limit('20 per minute')
 def google_login_exchange():
     """The page swaps the short-lived code from the callback for a sign-in token."""
-    code = ((request.json or {}).get('code') or '').strip()
+    code = _text(_body().get('code'))
     try:
         user_id = int(_load_signed_token(code, 'google-login-code', 120))
     except Exception:
@@ -1581,8 +1725,7 @@ def google_login_exchange():
 @app.route('/api/auth/forgot-password', methods=['POST'])
 @limiter.limit('3 per minute; 10 per hour')
 def forgot_password():
-    data = request.json or {}
-    email = data.get('email', '').lower().strip()
+    email = _text(_body().get('email')).lower()
     if not email:
         return jsonify({'error': 'Email is required'}), 400
 
@@ -1595,7 +1738,7 @@ def forgot_password():
         reset_url = f"{frontend_url}/app#reset-password?token={token}"
 
         html = (
-            f'<p>Hi {user.name},</p>'
+            f'<p>Hi {html_escape(user.name)},</p>'
             f'<p>Click the link below to reset your password. '
             f'The link expires in 1 hour.</p>'
             f'<p><a href="{reset_url}" style="color:#f97316;font-weight:600">'
@@ -1603,9 +1746,11 @@ def forgot_password():
             f'<p style="color:#888;font-size:13px">If you didn\'t request this, '
             f'you can safely ignore this email.</p>'
         )
-        if not _send_email(email, 'Reset your happen password', html):
-            # Dev fallback: print the link so it can be tested without Resend
-            app.logger.warning('[forgot-password] email not sent. Reset URL: %s', reset_url)
+        _ok, reason = _send_email_result(email, 'Reset your happen password', html)
+        if reason == 'not_configured':
+            # Dev fallback: print the link so it can be tested without Resend.
+            # Never when a real send fails: the link opens the account, and
+            # anyone who can read the server's logs could use it.
             print(f'[forgot-password] reset URL: {reset_url}', flush=True)
 
     return jsonify({'message': 'If an account exists with that email, a reset link has been sent.'}), 200
@@ -1614,11 +1759,11 @@ def forgot_password():
 @app.route('/api/auth/reset-password', methods=['POST'])
 @limiter.limit('5 per minute')
 def reset_password():
-    data = request.json or {}
-    token = data.get('token', '').strip()
-    new_password = data.get('password', '')
+    data = _body()
+    token = _text(data.get('token'))
+    new_password = data.get('password')
 
-    if not token or not new_password:
+    if not token or not new_password or not isinstance(new_password, str):
         return jsonify({'error': 'Token and new password are required'}), 400
     if len(new_password) < 8:
         return jsonify({'error': 'Password must be at least 8 characters'}), 400
@@ -1700,8 +1845,8 @@ def resend_verification():
     html = verify_html(user.name, verify_url, frontend_url)
     ok, reason = _send_email_result(user.email, VERIFY_SUBJECT, html)
     if not ok:
-        print(f'[resend-verification] verify URL: {verify_url}', flush=True)
         if reason == 'not_configured':
+            print(f'[resend-verification] verify URL: {verify_url}', flush=True)
             return jsonify({'error': "Email isn't set up yet. Please try again later."}), 503
         return jsonify({'error': "We couldn't send the email just now. Please try again later."}), 502
 
@@ -1726,7 +1871,7 @@ def update_me():
     user = db.session.get(User, int(get_jwt_identity()))
     if not user:
         return jsonify({'error': 'User not found'}), 404
-    name = ((request.json or {}).get('name') or '').strip()
+    name = _text(_body().get('name'))
     if not name:
         return jsonify({'error': 'Please enter a name'}), 400
     if len(name) > 100:
@@ -1743,9 +1888,9 @@ def change_password():
     user = db.session.get(User, int(get_jwt_identity()))
     if not user:
         return jsonify({'error': 'User not found'}), 404
-    data = request.json or {}
-    current = data.get('current_password') or ''
-    new = data.get('new_password') or ''
+    data = _body()
+    current, new = (v if isinstance(v, str) else '' for v in
+                    (data.get('current_password'), data.get('new_password')))
     if not check_password_hash(user.password_hash, current):
         return jsonify({'error': 'Your current password is incorrect'}), 401
     if len(new) < 8:
@@ -1766,10 +1911,11 @@ def change_email():
     user = db.session.get(User, int(get_jwt_identity()))
     if not user:
         return jsonify({'error': 'User not found'}), 404
-    data = request.json or {}
-    if not check_password_hash(user.password_hash, data.get('password') or ''):
+    data = _body()
+    password = data.get('password')
+    if not check_password_hash(user.password_hash, password if isinstance(password, str) else ''):
         return jsonify({'error': 'Your password is incorrect'}), 401
-    email = (data.get('email') or '').strip().lower()
+    email = _text(data.get('email')).lower()
     if not _EMAIL_RE.fullmatch(email) or len(email) > 120:
         return jsonify({'error': 'Please enter a valid email address'}), 400
     if email == user.email:
@@ -1782,8 +1928,8 @@ def change_email():
 
     frontend_url = _frontend_url()
     verify_url = f"{frontend_url}/app#verify-email?token={_make_signed_token(email, 'email-verify')}"
-    sent, _reason = _send_email_result(email, VERIFY_SUBJECT, verify_html(user.name, verify_url, frontend_url))
-    if not sent:
+    sent, reason = _send_email_result(email, VERIFY_SUBJECT, verify_html(user.name, verify_url, frontend_url))
+    if reason == 'not_configured':
         print(f'[change-email] verify URL: {verify_url}', flush=True)
     return jsonify({'user': user.to_dict(), 'verification_sent': sent})
 
@@ -1803,18 +1949,28 @@ def delete_account():
     if not user:
         return jsonify({'error': 'User not found'}), 404
 
-    password = (request.json or {}).get('password') or ''
-    if not check_password_hash(user.password_hash, password):
+    password = _body().get('password')
+    if not check_password_hash(user.password_hash, password if isinstance(password, str) else ''):
         return jsonify({'error': 'Password is incorrect'}), 401
 
-    # Every table that carries user data. Milestones go before goals so the
-    # child rows never outlive their parent.
-    for model in (GoalMilestone, Goal, CoachMemory, TimeboxDismissed,
-                  ChatThread, ChatUndo, DoneTask, Task, Hat, CalendarBusy, CalendarOrphan,
-                  CalendarConnection,
-                  VoiceUsage, VoiceMinutes, VoiceTopup, RoutineReminder, VoicePlan, YearPlan, PlanStat, PlanRun):
-        model.query.filter_by(user_id=user_id).delete(synchronize_session=False)
+    # Stop the payments first: with the account gone, nobody could.
+    voice = _voice_plan_row(user_id)
+    for subscription_id in (user.stripe_subscription_id, voice and voice.addon_subscription_id):
+        if subscription_id and not _cancel_subscription(subscription_id):
+            return jsonify({'error': "We couldn't cancel your subscription just now, so nothing was "
+                                     'deleted. Please try again in a minute.'}), 502
 
+    # Everything with this person's id on it, read from the tables themselves:
+    # the database refuses to delete a user that any row still points at, so a
+    # list kept by hand breaks this the day someone adds a table. Children
+    # (milestones) go before their parents (goals).
+    for table in reversed(db.metadata.sorted_tables):
+        if 'user_id' in table.c:
+            db.session.execute(table.delete().where(table.c.user_id == user_id))
+    PendingPlan.query.filter(db.or_(PendingPlan.claimed_by == user_id, PendingPlan.email == user.email)) \
+        .delete(synchronize_session=False)
+
+    db.session.expire_all()
     db.session.delete(user)
     db.session.commit()
     return jsonify({'deleted': True,
@@ -1831,20 +1987,33 @@ def get_hats():
     return jsonify([h.to_dict() for h in hats])
 
 
+def _emoji(value):
+    """One emoji. Families and flags are several characters joined together, and
+    cutting one in the middle leaves a broken symbol: too long is refused."""
+    value = _text(value)
+    return value if len(value) <= 10 else ''
+
+
+def _colour(value):
+    value = _text(value)
+    return value if len(value) <= 20 else ''
+
+
 @app.route('/api/hats', methods=['POST'])
 @jwt_required()
 def create_hat():
     user_id = int(get_jwt_identity())
-    data = request.json
-    if not data or not data.get('name', '').strip():
+    data = _body()
+    name = _text(data.get('name'), 100)
+    if not name:
         return jsonify({'error': 'Hat name is required'}), 400
 
     max_pos = db.session.query(db.func.max(Hat.position)).filter_by(user_id=user_id).scalar() or 0
     hat = Hat(
         user_id=user_id,
-        name=data['name'].strip(),
-        emoji=data.get('emoji', '🎩'),
-        color=data.get('color', '#667eea'),
+        name=name,
+        emoji=_emoji(data.get('emoji')) or '🎩',
+        color=_colour(data.get('color')) or '#667eea',
         position=max_pos + 1,
     )
     db.session.add(hat)
@@ -1860,13 +2029,16 @@ def update_hat(hat_id):
     if not hat:
         return jsonify({'error': 'Hat not found'}), 404
 
-    data = request.json
+    data = _body()
     if 'name' in data:
-        hat.name = data['name'].strip()
+        name = _text(data['name'], 100)
+        if not name:
+            return jsonify({'error': 'Hat name is required'}), 400
+        hat.name = name
     if 'emoji' in data:
-        hat.emoji = data['emoji']
+        hat.emoji = _emoji(data['emoji']) or hat.emoji
     if 'color' in data:
-        hat.color = data['color']
+        hat.color = _colour(data['color']) or hat.color
 
     db.session.commit()
     return jsonify(hat.to_dict())
@@ -1903,10 +2075,10 @@ def delete_hat(hat_id):
 @jwt_required()
 def reorder_hats():
     user_id = int(get_jwt_identity())
-    data = request.json
-    hat_ids = data.get('hat_ids', [])
-    for position, hat_id in enumerate(hat_ids):
-        hat = Hat.query.filter_by(id=hat_id, user_id=user_id).first()
+    hat_ids = _body().get('hat_ids')
+    mine = {h.id: h for h in Hat.query.filter_by(user_id=user_id).all()}
+    for position, hat_id in enumerate(hat_ids if isinstance(hat_ids, list) else []):
+        hat = mine.get(_id(hat_id))
         if hat:
             hat.position = position
     db.session.commit()
@@ -1921,9 +2093,8 @@ def reorder_hats():
 def get_tasks():
     user_id = int(get_jwt_identity())
     hat_id = request.args.get('hat_id', type=int)
-    today = datetime.today().strftime("%Y-%m-%d")
     # view_date lets the frontend request tasks visible on a future date (e.g. tomorrow's pool)
-    view_date = request.args.get('view_date') or today
+    view_date = _day(request.args.get('view_date')) or _user_now().strftime('%Y-%m-%d')
     q = Task.query.filter_by(user_id=user_id)
     if hat_id is not None:
         q = q.filter_by(hat_id=hat_id)
@@ -1946,46 +2117,56 @@ def get_tasks():
     return jsonify([t.to_dict() for t in tasks])
 
 
+def _my_hat_id(user_id, hat_id):
+    """The id if it's one of this person's hats, else None."""
+    hat_id = _id(hat_id)
+    hat = Hat.query.filter_by(id=hat_id, user_id=user_id).first() if hat_id else None
+    return hat.id if hat else None
+
+
+def _main_hat_id(user_id):
+    """Where a task goes when no hat was picked. Hat names are encrypted, so the
+    database can't look one up by name: compare here."""
+    hats = Hat.query.filter_by(user_id=user_id).order_by(Hat.position, Hat.id).all()
+    return next((h.id for h in hats if h.name == 'Main Hat'), None)
+
+
+def _hhmm_or_none(value):
+    """HH:MM, or None."""
+    value = _text(value)
+    return value if re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', value) else None
+
+
 @app.route('/api/tasks', methods=['POST'])
 @jwt_required()
 def add_task():
     try:
         user_id = int(get_jwt_identity())
-        user = User.query.get(user_id)
-        data = request.json
-
+        user = db.session.get(User, user_id)
+        if not user:
+            return jsonify({'error': 'User not found'}), 404
+        data = _body()
         if not data:
             return jsonify({'error': 'No data provided'}), 400
 
-        limit_error = check_task_limit(user)
+        input_str = _text(data.get('input'))
+        # A comma starts another task, except the one in "Jan 5, 2027".
+        tasks_raw = [t.strip() for t in re.split(r',(?!\s*\d{4}\s*(?:$|[,@!~^]))', input_str) if t.strip()]
+
+        limit_error = check_task_limit(user, adding=max(1, len(tasks_raw)))
         if limit_error:
             return jsonify(limit_error), 403
 
-        hat_id = data.get('hat_id') or None
-        # Validate hat belongs to user
-        if hat_id:
-            hat = Hat.query.filter_by(id=hat_id, user_id=user_id).first()
-            if not hat:
-                hat_id = None
-        # Default to Main Hat if no hat specified
-        if hat_id is None:
-            main_hat = Hat.query.filter_by(user_id=user_id, name='Main Hat').first()
-            if main_hat:
-                hat_id = main_hat.id
+        hat_id = _my_hat_id(user_id, data.get('hat_id')) or _main_hat_id(user_id)
 
-        max_pos_q = Task.query.filter_by(user_id=user_id)
-        if hat_id:
-            max_pos_q = max_pos_q.filter_by(hat_id=hat_id)
         max_pos = db.session.query(db.func.max(Task.position)).filter_by(user_id=user_id).scalar() or 0
         next_pos = max_pos + 1
 
-        input_str = data.get('input', '').strip()
         all_tasks = []
 
         if input_str:
-            tasks_raw = [t.strip() for t in input_str.split(",") if t.strip()]
             for task_raw in tasks_raw:
-                desc, cat, prio, recur, due = parse_task_input(task_raw)
+                desc, cat, prio, recur, due = parse_task_input(task_raw, _user_now())
                 if not desc:
                     continue
                 task = Task(user_id=user_id, hat_id=hat_id, description=desc, category=cat,
@@ -1994,16 +2175,11 @@ def add_task():
                 all_tasks.append(task)
                 next_pos += 1
         else:
-            description = data.get('description', '').strip()
+            description = _text(data.get('description'))
             if not description:
                 return jsonify({'error': 'Task description is required'}), 400
-            due_raw = (data.get('due', '') or '').strip()
-            if due_raw:
-                _parsed = dateparser.parse(due_raw)
-                due_val = _parsed.strftime("%Y-%m-%d") if _parsed else due_raw
-            else:
-                due_val = None
-            milestone_id = data.get('milestone_id') or None
+            due_val = scheduling.parse_due(_text(data.get('due')), _user_now())
+            milestone_id = _id(data.get('milestone_id'))
             if milestone_id:
                 m = GoalMilestone.query.filter_by(id=milestone_id, user_id=user_id).first()
                 milestone_id = m.id if m else None
@@ -2011,15 +2187,15 @@ def add_task():
                 user_id=user_id,
                 hat_id=hat_id,
                 description=description,
-                category=data.get('category', '').strip(),
-                priority=data.get('priority', '').strip(),
-                recurring=data.get('recurring', '').strip(),
+                category=_text(data.get('category'), 100),
+                priority=_text(data.get('priority'), 50).lower(),
+                recurring=_text(data.get('recurring'), 50).lower(),
                 due=due_val,
                 position=next_pos,
-                duration=int(data['duration']) if data.get('duration') else 30,
-                scheduled_time=data.get('scheduled_time') or None,
-                scheduled_date=data.get('scheduled_date') or None,
-                notes=data.get('notes') or None,
+                duration=_minutes(data.get('duration')) or 30,
+                scheduled_time=_hhmm_or_none(data.get('scheduled_time')),
+                scheduled_date=_day(data.get('scheduled_date')),
+                notes=_text(data.get('notes')) or None,
                 milestone_id=milestone_id,
             )
             db.session.add(task)
@@ -2031,9 +2207,13 @@ def add_task():
         db.session.commit()
         return jsonify(all_tasks[-1].to_dict()), 201
 
-    except Exception as e:
+    except (HTTPException, DataError):
+        raise
+    except Exception:
+        # Never the exception's own text: it can hold the query and its values.
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('[tasks] adding a task failed')
+        return jsonify({'error': "Something went wrong and the task wasn't added. Please try again."}), 500
 
 
 @app.route('/api/tasks/<int:task_id>', methods=['PUT'])
@@ -2044,43 +2224,38 @@ def update_task(task_id):
     if not task:
         return jsonify({'error': 'Task not found'}), 404
 
-    data = request.json
+    # A value that can't be used leaves the task as it was, so one bad field
+    # never costs someone the rest of their edit.
+    data = _body()
     if 'description' in data:
-        task.description = data['description']
+        task.description = _text(data['description']) or task.description
     if 'category' in data:
-        task.category = data.get('category', '')
+        task.category = _text(data['category'], 100)
     if 'priority' in data:
-        task.priority = data.get('priority', '')
+        task.priority = _text(data['priority'], 50).lower()
     if 'recurring' in data:
-        task.recurring = data.get('recurring', '')
+        task.recurring = _text(data['recurring'], 50).lower()
     if 'due' in data:
-        due_text = data.get('due', '')
-        if due_text:
-            parsed = dateparser.parse(due_text)
-            task.due = parsed.strftime("%Y-%m-%d") if parsed else due_text
-        else:
-            task.due = None
+        due_text = _text(data['due'])
+        task.due = (scheduling.parse_due(due_text, _user_now()) or task.due) if due_text else None
     if 'hat_id' in data:
-        hat_id = data['hat_id']
-        if hat_id:
-            hat = Hat.query.filter_by(id=hat_id, user_id=user_id).first()
-            task.hat_id = hat.id if hat else None
-        else:
-            task.hat_id = None
+        task.hat_id = _my_hat_id(user_id, data['hat_id'])
     if 'subtasks' in data:
         task.subtasks = json.dumps(subtasks_mod.normalize(data['subtasks']))
     if 'duration' in data:
-        task.duration = int(data['duration']) if data['duration'] else 30
+        task.duration = (_minutes(data['duration']) or task.duration) if data['duration'] else 30
     if 'scheduled_time' in data:
-        task.scheduled_time = data['scheduled_time'] or None
+        task.scheduled_time = (_hhmm_or_none(data['scheduled_time']) or task.scheduled_time
+                               if data['scheduled_time'] else None)
     if 'scheduled_date' in data:
-        task.scheduled_date = data['scheduled_date'] or None
+        task.scheduled_date = (_day(data['scheduled_date']) or task.scheduled_date
+                               if data['scheduled_date'] else None)
     if 'locked' in data:
         task.locked = bool(data.get('locked', False))
     if 'notes' in data:
-        task.notes = data.get('notes') or None
+        task.notes = _text(data['notes']) or None
     if 'milestone_id' in data:
-        mid = data.get('milestone_id')
+        mid = _id(data['milestone_id'])
         if mid:
             m = GoalMilestone.query.filter_by(id=mid, user_id=user_id).first()
             task.milestone_id = m.id if m else task.milestone_id
@@ -2105,12 +2280,19 @@ def delete_task(task_id):
     return jsonify({'message': 'Task deleted', 'task': task_dict})
 
 
+_RESTORE_FIELDS = ('duration', 'scheduled_time', 'scheduled_date', 'locked', 'position',
+                   'milestone_id', 'pomodoro_count', 'gcal_event_id', 'ms_event_id',
+                   'gcal_synced_slot', 'ms_synced_slot')
+
+
 def _complete_task(user_id, task):
     """Move a task to Done, exactly as ticking it in the app does: keep its
     calendar event, tick off a finished milestone, and bring a repeating task
     back with its next due date. Returns (done_task, respawned_task_or_None).
     Doesn't commit."""
-    today = datetime.today().date()
+    today = _user_now().date()
+    # What Done doesn't show but un-ticking needs, to put the task back as it was.
+    before = {field: getattr(task, field) for field in _RESTORE_FIELDS}
 
     done_task = DoneTask(
         user_id=user_id,
@@ -2143,14 +2325,16 @@ def _complete_task(user_id, task):
             if milestone and not milestone.done:
                 milestone.done = True
                 milestone.done_at = datetime.utcnow()
+                before['finished_milestone'] = True
 
     # Respawn recurring tasks with next due date, subtasks reset to undone
     if task.recurring:
-        if task.recurring == 'daily':
+        repeat = task.recurring.strip().lower()      # "~Weekly" used to be stored as typed
+        if repeat == 'daily':
             next_due = today + timedelta(days=1)
-        elif task.recurring == 'weekly':
+        elif repeat == 'weekly':
             next_due = today + timedelta(weeks=1)
-        elif task.recurring == 'monthly':
+        elif repeat == 'monthly':
             # same day next month
             month = today.month + 1
             year = today.year + (month - 1) // 12
@@ -2174,13 +2358,16 @@ def _complete_task(user_id, task):
             recurring=task.recurring,
             due=next_due.strftime("%Y-%m-%d"),
             subtasks=reset_subtasks,
+            notes=task.notes,
             duration=task.duration,
             position=max_pos + 1,
             created_at=task.created_at,     # the same task coming round again
         )
         db.session.add(new_task)
         db.session.flush()
+        done_task.restore = json.dumps({**before, 'respawn_id': new_task.id})
         return done_task, new_task
+    done_task.restore = json.dumps(before)
     db.session.flush()
     return done_task, None
 
@@ -2239,6 +2426,26 @@ def restore_done_task(done_task_id):
         notes=done_task.notes,
         created_at=done_task.added_at or datetime.utcnow(),
     )
+    try:
+        before = json.loads(done_task.restore or '{}')
+    except ValueError:
+        before = {}
+    for field in _RESTORE_FIELDS:
+        if before.get(field) is not None:
+            setattr(task, field, before[field])
+    if task.milestone_id:
+        milestone = GoalMilestone.query.filter_by(id=task.milestone_id, user_id=user_id).first()
+        if milestone is None:
+            task.milestone_id = None        # deleted since
+        elif before.get('finished_milestone'):
+            milestone.done, milestone.done_at = False, None
+    # A repeating task already came back for next time. Un-ticking means that
+    # hasn't happened yet, so take the next one away again, unless its day has
+    # come and it's in the list being worked on.
+    if before.get('respawn_id'):
+        nxt = Task.query.filter_by(id=before['respawn_id'], user_id=user_id).first()
+        if nxt and nxt.due and nxt.due > _user_now().strftime('%Y-%m-%d'):
+            db.session.delete(nxt)
     db.session.add(task)
     db.session.delete(done_task)
     db.session.commit()
@@ -2283,26 +2490,21 @@ def get_tasks_by_category():
 @app.route('/api/tasks/reorder', methods=['POST'])
 @jwt_required()
 def reorder_tasks():
-    try:
-        user_id = int(get_jwt_identity())
-        data = request.json
-        new_tasks = data.get('tasks', [])
-        if not new_tasks:
-            return jsonify({'error': 'No tasks provided'}), 400
+    user_id = int(get_jwt_identity())
+    sent = _body().get('tasks')
+    if not sent or not isinstance(sent, list):
+        return jsonify({'error': 'No tasks provided'}), 400
 
-        for position, task_data in enumerate(new_tasks):
-            task_id = task_data.get('id')
-            if task_id:
-                task = Task.query.filter_by(id=task_id, user_id=user_id).first()
-                if task:
-                    task.position = position
-
-        db.session.commit()
-        tasks = Task.query.filter_by(user_id=user_id).order_by(Task.position, Task.id).all()
-        return jsonify({'message': 'Tasks reordered successfully', 'tasks': [t.to_dict() for t in tasks]}), 200
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+    everything = Task.query.filter_by(user_id=user_id).order_by(Task.position, Task.id).all()
+    left = {t.id: t for t in everything}
+    moved = [left.pop(_id(t.get('id')), None) for t in sent if isinstance(t, dict)]
+    # One hat or category can be dragged on its own: the tasks it left out keep
+    # their order after it, as the app shows them, instead of sharing numbers.
+    tasks = [t for t in moved if t] + list(left.values())
+    for position, task in enumerate(tasks):
+        task.position = position
+    db.session.commit()
+    return jsonify({'message': 'Tasks reordered successfully', 'tasks': [t.to_dict() for t in tasks]}), 200
 
 
 # === Pomodoro count (premium) ===
@@ -2334,7 +2536,7 @@ def get_analytics():
     if not user or user.tier != 'premium':
         return jsonify({'error': 'Premium required', 'upgrade_required': True}), 403
 
-    today = datetime.utcnow().date()
+    today = _user_now().date()
     thirty_ago = datetime.utcnow() - timedelta(days=30)
 
     done_all = DoneTask.query.filter_by(user_id=user_id).all()
@@ -2344,7 +2546,7 @@ def get_analytics():
     # Completions by day (last 30 days)
     by_day = defaultdict(int)
     for dt in done_30:
-        by_day[dt.completed_at.date().isoformat()] += 1
+        by_day[scheduling.local_day(dt.completed_at, _user_tz()).isoformat()] += 1
 
     completed_by_day = [
         {'date': (today - timedelta(days=i)).isoformat(),
@@ -2463,8 +2665,9 @@ def create_checkout_session():
     try:
         user_id = int(get_jwt_identity())
         user = User.query.get(user_id)
-        data = request.json
-        tier = data.get('tier')
+        if not user:
+            return jsonify({'error': 'User not found'}), 404
+        tier = _text(_body().get('tier'))
 
         price_map = {
             'pro':     os.getenv('STRIPE_PRO_PRICE_ID'),
@@ -2485,8 +2688,9 @@ def create_checkout_session():
             payment_method_types=['card'],
             line_items=[{'price': price_id, 'quantity': 1}],
             mode='subscription',
-            success_url=f"{frontend_url}/?upgrade=success",
-            cancel_url=f"{frontend_url}/pricing",
+            # The app itself: "/" is the marketing page, and there is no /pricing.
+            success_url=f"{frontend_url}/app?upgrade=success",
+            cancel_url=f"{frontend_url}/app",
             metadata={'user_id': str(user_id), 'tier': tier},
         )
         return jsonify({'url': session.url})
@@ -2513,6 +2717,24 @@ def billing_portal():
     except stripe.error.StripeError as e:
         app.logger.error('[billing-portal] %s', e)
         return jsonify({'error': "Couldn't open billing just now. Please try again later."}), 502
+
+
+def _cancel_subscription(subscription_id, **options):
+    """End a Stripe subscription now. True if it's over (or already was).
+    prorate=True credits the unused time to the customer's next invoice."""
+    if not stripe.api_key:
+        return True
+    try:
+        stripe.Subscription.cancel(subscription_id, **options)
+        return True
+    except stripe.error.InvalidRequestError as e:
+        if e.code == 'resource_missing' or 'canceled' in str(e).lower():
+            return True
+        app.logger.error('[billing] could not cancel %s: %s', subscription_id, e)
+        return False
+    except stripe.error.StripeError as e:
+        app.logger.error('[billing] could not cancel %s: %s', subscription_id, e)
+        return False
 
 
 def _checkout_user(session):
@@ -2575,11 +2797,16 @@ def stripe_webhook():
         if tier in ('pro', 'premium'):
             user = _checkout_user(session)
             if user:
+                replaced = user.stripe_subscription_id
                 user.tier = tier
                 user.stripe_subscription_id = subscription_id
                 user.premium_until = None        # paying ends any free pass
                 user.pass_prev_tier = None
                 db.session.commit()
+                # Going from Pro to Premium makes a new subscription. Without
+                # this the old one goes on charging, and nothing here knows it.
+                if replaced and subscription_id and replaced != subscription_id:
+                    _cancel_subscription(replaced, prorate=True)
                 if (session.get('metadata') or {}).get('kind') == 'plan_trial':
                     _start_card_trial(user, subscription_id,
                                       (session.get('metadata') or {}).get('new_account') == '1')
@@ -2601,7 +2828,9 @@ def stripe_webhook():
 @jwt_required()
 def get_subscription():
     user_id = int(get_jwt_identity())
-    user = User.query.get(user_id)
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
     tier = user.tier
     active_count = Task.query.filter_by(user_id=user_id).count()
     max_tasks = TIERS[tier]['max_tasks']
@@ -2639,17 +2868,12 @@ def health():
         try:
             raw = os.environ.get("PREMIUM_USERS") or ""
             emails = [e.strip().lower() for e in raw.split(",") if e.strip()]
-            print(f"[health/PREMIUM_USERS] env={raw!r}", flush=True)
             for email in emails:
                 user = User.query.filter_by(email=email).first()
-                if user is None:
-                    print(f"[health/PREMIUM_USERS] no account for {email}", flush=True)
-                elif user.tier != "premium":
+                if user is not None and user.tier != "premium":
                     user.tier = "premium"
                     db.session.commit()
-                    print(f"[health/PREMIUM_USERS] upgraded {email} -> premium", flush=True)
-                else:
-                    print(f"[health/PREMIUM_USERS] {email} already premium", flush=True)
+                    print(f"[health/PREMIUM_USERS] upgraded user {user.id} to premium", flush=True)
         except Exception as e:
             print(f"[health/PREMIUM_USERS] error: {e}", flush=True)
     # AI readiness booleans (no secrets) — lets a deployer see at a glance why
@@ -2978,7 +3202,7 @@ def _site_stats(since, users):
 def plan_event():
     """Count one /plan event. Works signed in or not. Keeps the name they gave
     and how far they got (see PlanRun), never what they wrote."""
-    event = ((request.json or {}).get('event') or '').strip()
+    event = _text(_body().get('event'))
     if event not in PLAN_EVENTS:
         return jsonify({'error': 'Unknown event'}), 400
     user_id = 0
@@ -3889,6 +4113,19 @@ def _chat_service():
                            uncomplete_task=_uncomplete_task)
 
 
+def _ai_error_text(e):
+    """What to tell someone when an AI turn fails. The details go to the log."""
+    status = getattr(e, 'status_code', None)
+    if status in (401, 403):
+        return "The AI is switched off just now: the server's AI key was refused. Your tasks are safe."
+    if status == 400 and 'credit balance' in str(e).lower():
+        return 'The AI is switched off just now: its account is out of credit. Your tasks are safe.'
+    if status in (408, 429) or (status or 0) >= 500 or 'timeout' in type(e).__name__.lower() \
+            or type(e).__name__ == 'APIConnectionError':
+        return 'The AI is very busy just now. Please try again in a minute.'
+    return "The AI couldn't answer that just now. Please try again."
+
+
 @app.route('/api/chat', methods=['POST'])
 @jwt_required()
 @limiter.limit('30 per minute')
@@ -3903,12 +4140,12 @@ def ai_chat():
     if not user:
         return jsonify({'error': 'User not found'}), 404
 
-    data = request.json or {}
-    message = (data.get('message') or '').strip()
+    data = _body()
+    message = _text(data.get('message'))
     if not message:
         return jsonify({'error': 'Message is required'}), 400
-    hat_id = data.get('hat_id') or None
-    history = data.get('history') or []
+    hat_id = _id(data.get('hat_id'))
+    history = data.get('history') if isinstance(data.get('history'), list) else []
 
     try:
         # Strictly True, not truthy: the string "false" must not turn it on.
@@ -3931,7 +4168,7 @@ def ai_chat():
     except Exception as e:
         db.session.rollback()
         app.logger.exception('AI chat failed')
-        return jsonify({'error': f'AI chat failed: {e}'}), 500
+        return jsonify({'error': _ai_error_text(e)}), 500
 
 
 @app.route('/api/chat/undo', methods=['POST'])
@@ -3952,10 +4189,10 @@ def ai_chat_undo():
     try:
         result = service.undo(user, undo_token)
         return jsonify(result)
-    except Exception as e:
+    except Exception:
         db.session.rollback()
         app.logger.exception('AI chat undo failed')
-        return jsonify({'error': f'Undo failed: {e}'}), 500
+        return jsonify({'error': "Couldn't undo that. Please try again."}), 500
 
 
 # === AI Coaching Hub Endpoints ===
@@ -4009,15 +4246,15 @@ def ai_coach():
     if not user:
         return jsonify({'error': 'User not found'}), 404
 
-    data = request.json or {}
-    coach_id = (data.get('coach_id') or '').strip()
-    message = (data.get('message') or '').strip()
+    data = _body()
+    coach_id = _text(data.get('coach_id'))
+    message = _text(data.get('message'))
     if not coach_id:
         return jsonify({'error': 'coach_id is required'}), 400
     if not message:
         return jsonify({'error': 'Message is required'}), 400
-    hat_id = data.get('hat_id') or None
-    history = data.get('history') or []
+    hat_id = _id(data.get('hat_id'))
+    history = data.get('history') if isinstance(data.get('history'), list) else []
 
     try:
         # Strictly True, not truthy: the string "false" must not turn it on.
@@ -4045,7 +4282,7 @@ def ai_coach():
     except Exception as e:
         db.session.rollback()
         app.logger.exception('AI coaching failed')
-        return jsonify({'error': f'AI coaching failed: {e}'}), 500
+        return jsonify({'error': _ai_error_text(e)}), 500
 
 
 # === Natural voice (ElevenLabs, Premium) ===
@@ -4272,7 +4509,7 @@ def voice_addon_checkout():
     user = db.session.get(User, int(get_jwt_identity()))
     if not user:
         return jsonify({'error': 'User not found'}), 404
-    tier = (request.json or {}).get('tier')
+    tier = _text(_body().get('tier'))
     if tier not in voice_minutes.ADDONS:
         return jsonify({'error': 'Unknown voice add-on'}), 400
     price_id = voice_minutes.addon_price_id(tier)
@@ -4376,11 +4613,20 @@ def timebox_dismissed_get(date_str):
 def timebox_dismissed_put(date_str):
     user_id = int(get_jwt_identity())
     data = request.json or {}
-    ids = [int(i) for i in (data.get('task_ids') or []) if isinstance(i, (int, float, str)) and str(i).lstrip('-').isdigit()]
-    row = TimeboxDismissed.query.filter_by(user_id=user_id, date=date_str[:10]).first()
+    date_str = _day(date_str)
+    if not date_str:
+        return jsonify({'error': 'The date must be YYYY-MM-DD'}), 400
+    sent = data.get('task_ids')
+    ids = [i for i in map(_id, sent if isinstance(sent, list) else []) if i]
+    row = TimeboxDismissed.query.filter_by(user_id=user_id, date=date_str).first()
     if row is None:
-        row = TimeboxDismissed(user_id=user_id, date=date_str[:10])
+        row = TimeboxDismissed(user_id=user_id, date=date_str)
         db.session.add(row)
+        try:
+            db.session.flush()
+        except IntegrityError:      # two quick dismissals: the other made the row
+            db.session.rollback()
+            row = TimeboxDismissed.query.filter_by(user_id=user_id, date=date_str).first()
     row.task_ids = json.dumps(ids)
     # Opportunistic prune of entries older than 30 days
     cutoff = (datetime.utcnow() - timedelta(days=30)).strftime('%Y-%m-%d')
@@ -4397,7 +4643,7 @@ _RECURRENCES = ('none', 'daily', 'weekdays', 'weekly')
 
 def _hhmm(value, fallback=None):
     """Accept HH:MM only; anything else falls back (or fails validation)."""
-    text = (value or '').strip()
+    text = _text(value)
     if len(text) == 5 and text[2] == ':':
         h, m = text[:2], text[3:]
         if h.isdigit() and m.isdigit() and 0 <= int(h) <= 24 and 0 <= int(m) < 60:
@@ -4426,25 +4672,28 @@ def _block_from_payload(block, data):
     if end <= start:
         return 'end must be after start'
 
-    recurrence = (data.get('recurrence') or block.recurrence or 'none').strip()
+    recurrence = _text(data.get('recurrence')) or block.recurrence or 'none'
     if recurrence not in _RECURRENCES:
         return f'recurrence must be one of {", ".join(_RECURRENCES)}'
 
     days = data.get('recur_days')
-    if days is not None:
+    if isinstance(days, list):
         days = sorted({int(d) for d in days if str(d).lstrip('-').isdigit() and 0 <= int(d) <= 6})
         block.recur_days = json.dumps(days)
     if recurrence == 'weekly' and not json.loads(block.recur_days or '[]'):
         return 'weekly recurrence needs at least one weekday in recur_days'
 
-    block.label = (data.get('label') if data.get('label') is not None else block.label or '')[:120]
+    for field in ('date', 'recur_from', 'recur_until'):
+        if data.get(field) and not _day(data[field]):
+            return f'{field} must be a date as YYYY-MM-DD'
+    block.label = (_text(data['label']) if data.get('label') is not None else block.label or '')[:120]
     block.start, block.end, block.recurrence = start, end, recurrence
     if 'date' in data:
-        block.date = (data.get('date') or None)
+        block.date = _day(data.get('date'))
     if 'recur_from' in data:
-        block.recur_from = (data.get('recur_from') or None)
+        block.recur_from = _day(data.get('recur_from'))
     if 'recur_until' in data:
-        block.recur_until = (data.get('recur_until') or None)
+        block.recur_until = _day(data.get('recur_until'))
 
     # A one-off needs a date; a series needs a start day to count from.
     if recurrence == 'none' and not block.date:
@@ -4587,14 +4836,11 @@ def goals_list():
 @jwt_required()
 def goals_create():
     user_id = int(get_jwt_identity())
-    data = request.json or {}
-    title = (data.get('title') or '').strip()
+    data = _body()
+    title = _text(data.get('title'))
     if not title:
         return jsonify({'error': 'Title is required'}), 400
-    hat_id = data.get('hat_id') or None
-    if hat_id:
-        hat = Hat.query.filter_by(id=hat_id, user_id=user_id).first()
-        hat_id = hat.id if hat else None
+    hat_id = _my_hat_id(user_id, data.get('hat_id'))
     if (goals_mod.active_goal_count(Goal, user_id, hat_id)
             >= goals_mod.MAX_ACTIVE_GOALS_PER_HAT):
         return jsonify({
@@ -4607,8 +4853,8 @@ def goals_create():
         user_id=user_id,
         hat_id=hat_id,
         title=title[:200],
-        why=(data.get('why') or '').strip()[:500],
-        target_date=(data.get('target_date') or '').strip()[:10] or None,
+        why=_text(data.get('why'), 500),
+        target_date=_text(data.get('target_date'), 10) or None,
         checkin_every_days=(cadence if cadence in goals_mod.CHECKIN_CHOICES
                             else goals_mod.DEFAULT_CHECKIN_DAYS),
     )
@@ -4623,9 +4869,13 @@ def goals_create():
 @jwt_required()
 def goals_update(goal_id):
     user = User.query.get(int(get_jwt_identity()))
+    data = _body()
+    data.update({k: _text(data[k]) for k in ('title', 'why', 'target_date', 'status') if k in data})
+    if 'hat_id' in data:
+        data['hat_id'] = _id(data['hat_id'])
     result = goals_mod.handle_goal_tool(
         db, Goal, Hat, user, 'update_goal',
-        {**(request.json or {}), 'id': goal_id}, [], Milestone=GoalMilestone)
+        {**data, 'id': goal_id}, [], Milestone=GoalMilestone)
     if result.get('is_error'):
         status = 404 if 'not found' in str(result['content'].get('error', '')).lower() else 400
         return jsonify(result['content']), status
@@ -4639,7 +4889,7 @@ def goals_milestone_add(goal_id):
     goal = Goal.query.filter_by(id=goal_id, user_id=user_id).first()
     if not goal:
         return jsonify({'error': 'Goal not found'}), 404
-    title = ((request.json or {}).get('title') or '').strip()
+    title = _text(_body().get('title'))
     if not title:
         return jsonify({'error': 'Milestone title is required'}), 400
     added = goals_mod.add_milestones(db, GoalMilestone, goal, [title])
@@ -4659,15 +4909,14 @@ def goals_milestone_update(goal_id, milestone_id):
                                       user_id=user_id).first()
     if not m:
         return jsonify({'error': 'Milestone not found'}), 404
-    data = request.json or {}
-    if (data.get('title') or '').strip():
-        m.title = data['title'].strip()[:200]
+    data = _body()
+    m.title = _text(data.get('title'), 200) or m.title
     if 'done' in data:
         m.done = bool(data['done'])
         m.done_at = datetime.utcnow() if m.done else None
     if 'due' in data:
         # Optional target date on a milestone; '' or null clears it.
-        m.due = (data.get('due') or '').strip()[:10] or None
+        m.due = _text(data['due'], 10) or None
     db.session.commit()
     return jsonify(m.goal.to_dict())
 
@@ -4680,7 +4929,8 @@ def goals_milestone_reorder(goal_id):
     goal = Goal.query.filter_by(id=goal_id, user_id=user_id).first()
     if not goal:
         return jsonify({'error': 'Goal not found'}), 404
-    ids = (request.json or {}).get('ids') or []
+    ids = _body().get('ids')
+    ids = [i for i in map(_id, ids if isinstance(ids, list) else []) if i]
     by_id = {m.id: m for m in goal.milestones}
     pos = 0
     for mid in ids:
@@ -4717,7 +4967,7 @@ def goals_checkin(goal_id):
     user = User.query.get(int(get_jwt_identity()))
     result = goals_mod.handle_goal_tool(
         db, Goal, Hat, user, 'checkin_goal',
-        {'id': goal_id, 'note': (request.json or {}).get('note', '')}, [],
+        {'id': goal_id, 'note': _text(_body().get('note'))}, [],
         Milestone=GoalMilestone)
     if result.get('is_error'):
         return jsonify(result['content']), 404
@@ -4798,6 +5048,7 @@ def migrate_db():
             'ALTER TABLE task ADD COLUMN notes TEXT',
             'ALTER TABLE done_task ADD COLUMN notes TEXT',
             'ALTER TABLE done_task ADD COLUMN added_at TIMESTAMP',
+            'ALTER TABLE done_task ADD COLUMN restore TEXT',
             'ALTER TABLE task ADD COLUMN pomodoro_count INTEGER DEFAULT 0',
             'ALTER TABLE "user" ADD COLUMN email_verified BOOLEAN DEFAULT FALSE',
             'ALTER TABLE task ADD COLUMN gcal_event_id VARCHAR(200)',
@@ -5499,7 +5750,7 @@ def plan_trial():
     user = db.session.get(User, user_id) if user_id else None
     new_account = False
     if user is None:
-        email = (body.get('email') or '').strip().lower()
+        email = _text(body.get('email')).lower()
         if not _EMAIL_RE.fullmatch(email) or len(email) > 120:
             return jsonify({'error': 'Please enter a valid email address.'}), 400
         if User.query.filter_by(email=email).first():
@@ -5605,8 +5856,8 @@ def plan_email():
     """Email someone their plan, with or without an account. Signed out,
     the plan is kept (60 days) so the email's link can set it up in happen
     after they sign up. The address is used only to send this email."""
-    body = request.json or {}
-    email = (body.get('email') or '').strip().lower()
+    body = _body()
+    email = _text(body.get('email')).lower()
     if not _EMAIL_RE.fullmatch(email) or len(email) > 120:
         return jsonify({'error': 'Please enter a valid email address.'}), 400
     plan = year_plan_mod.clean_plan(body)
@@ -5641,7 +5892,7 @@ def plan_email():
 def plan_claim():
     """Set up an emailed plan in the signed-in account (once)."""
     user = db.session.get(User, int(get_jwt_identity()))
-    token = ((request.json or {}).get('token') or '').strip()
+    token = _text(_body().get('token'))
     row = PendingPlan.query.filter_by(token=token).first() if token else None
     if not user or row is None or row.created_at < datetime.utcnow() - timedelta(days=60):
         return jsonify({'error': 'That plan link has expired. You can make a new plan any time.'}), 404

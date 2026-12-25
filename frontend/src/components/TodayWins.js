@@ -1,16 +1,12 @@
 import React, { useState } from 'react';
+import { dayOf, localDay } from '../utils/dates';
 import './TodayWins.css';
-
-function todayPrefix() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 export default function TodayWins({ doneTasks, onUnmarkDone }) {
   const [open, setOpen] = useState(true);
 
-  const today = todayPrefix();
-  const wins = doneTasks.filter(t => t.completed_at && t.completed_at.startsWith(today));
+  const today = dayOf(new Date());
+  const wins = doneTasks.filter(t => localDay(t.completed_at) === today);
 
   if (wins.length === 0) {
     return (

@@ -30,6 +30,8 @@ export default function PomodoroTimer({ pinnedTask, onClose, onClearPin, onSessi
   const [sessions, setSessions]   = useState(loadSessions);
   const [showSettings, setShowSettings] = useState(false);
   const intervalRef = useRef(null);
+  const secondsRef = useRef(secondsLeft);
+  secondsRef.current = secondsLeft;
   const pinnedTaskRef = useRef(pinnedTask);
   const onSessionCompleteRef = useRef(onSessionComplete);
 
@@ -69,39 +71,49 @@ export default function PomodoroTimer({ pinnedTask, onClose, onClearPin, onSessi
   };
 
   useEffect(() => {
-    if (!running) return;
-    intervalRef.current = setInterval(() => {
-      setSeconds(s => {
-        if (s <= 1) {
-          clearInterval(intervalRef.current);
-          setRunning(false);
-          if (mode.label === 'Focus') {
-            const next = loadSessions() + 1;
-            saveSessions(next);
-            setSessions(next);
-            const task = pinnedTaskRef.current;
-            const cb = onSessionCompleteRef.current;
-            if (task && cb) cb(task.id);
-          }
-          if ('Notification' in window && Notification.permission === 'granted') {
-            // eslint-disable-next-line no-new
-            new Notification('happen', {
-              body: `${mode.label} session complete! 🎉`,
-              icon: '/favicon.ico',
-            });
-          }
-          return 0;
+    if (!running) return undefined;
+    // Count down to a time on the clock, not one tick at a time: browsers slow
+    // timers right down in a tab that isn't showing, where a 25-minute focus
+    // session could otherwise take hours.
+    const endsAt = Date.now() + secondsRef.current * 1000;
+    const tick = () => {
+      const left = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
+      setSeconds(left);
+      if (left > 0) return;
+      clearInterval(intervalRef.current);
+      setRunning(false);
+      if (mode.label === 'Focus') {
+        const next = loadSessions() + 1;
+        saveSessions(next);
+        setSessions(next);
+        const task = pinnedTaskRef.current;
+        const cb = onSessionCompleteRef.current;
+        if (task && cb) cb(task.id);
+      }
+      try {
+        if ('Notification' in window && Notification.permission === 'granted') {
+          // eslint-disable-next-line no-new
+          new Notification('happen', {
+            body: `${mode.label} session complete! 🎉`,
+            icon: '/favicon.svg',
+          });
         }
-        return s - 1;
-      });
-    }, 1000);
-    return () => clearInterval(intervalRef.current);
+      } catch { /* Android Chrome has Notification but won't let a page make one */ }
+    };
+    intervalRef.current = setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(intervalRef.current);
+      document.removeEventListener('visibilitychange', tick);
+    };
   }, [running, mode.label]);
 
   const toggle = () => {
     if (!running && 'Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission();
     }
+    // Finished: play starts a new one instead of counting the old one again.
+    if (!running && secondsLeft <= 0) setSeconds(mode.minutes * 60);
     setRunning(r => !r);
   };
 

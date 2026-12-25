@@ -1,16 +1,11 @@
 import React from 'react';
+import { isPastDue } from '../utils/dates';
 import './Stats.css';
 
 const Stats = ({ tasks, doneTasks }) => {
   const urgentTasks = tasks.filter(t => t.priority === 'urgent').length;
   const todayTasks = tasks.filter(t => t.priority === 'today').length;
-  const overdueTasks = tasks.filter(t => {
-    if (!t.due) return false;
-    const dueDate = new Date(t.due);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return dueDate < today;
-  }).length;
+  const overdueTasks = tasks.filter(t => isPastDue(t.due)).length;
 
   return (
     <div className="stats">

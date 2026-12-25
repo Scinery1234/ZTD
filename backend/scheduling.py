@@ -242,6 +242,54 @@ def parse_hhmm(value):
     return None
 
 
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_WEEKDAY = re.compile(
+    r"^(this |next )?(mon|tue|tues|wed|weds|thu|thur|thurs|fri|sat|sun"
+    r"|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$")
+
+
+def parse_due(value, now=None):
+    """A typed due date ("tomorrow", "next Friday", "15 Jan") as YYYY-MM-DD, or
+    None when it isn't a date. `now` is the person's own clock.
+
+    A due date is something ahead, so "Monday" is the coming one and "15 Jan"
+    in December is next month, not eleven months ago. dateparser alone reads
+    both as past, and doesn't know "next Friday" at all."""
+    text = " ".join(str(value or "").split())
+    if not text:
+        return None
+    now = now or datetime.now()
+    iso = re.match(r"^(\d{4}-\d{2}-\d{2})(?:[T ]\d.*)?$", text)
+    if iso:
+        try:
+            datetime.strptime(iso.group(1), "%Y-%m-%d")
+            return iso.group(1)
+        except ValueError:
+            return None
+    low = re.sub(r"^(by|on|due|before) ", "", text.lower())
+    if low in ("tonight", "this morning", "this afternoon", "this evening", "eod", "end of day",
+               "end of the day"):
+        return now.strftime("%Y-%m-%d")
+    if low in ("eom", "end of month", "end of the month", "end of this month"):
+        first_of_next = (now.replace(day=1) + timedelta(days=32)).replace(day=1)
+        return (first_of_next - timedelta(days=1)).strftime("%Y-%m-%d")
+    day = _WEEKDAY.match(low)
+    if day:
+        target = next(i for i, name in enumerate(_WEEKDAYS) if name.startswith(day.group(2)[:3]))
+        if day.group(1) == "next ":           # that day in next week (weeks start on Monday)
+            ahead = 7 - now.weekday() + target
+        else:                                 # the coming one; today counts
+            ahead = (target - now.weekday()) % 7
+        return (now + timedelta(days=ahead)).strftime("%Y-%m-%d")
+    if dateparser is None:
+        return None
+    try:
+        parsed = dateparser.parse(low, settings={"PREFER_DATES_FROM": "future", "RELATIVE_BASE": now})
+    except Exception:                         # dateparser trips over some odd input
+        return None
+    return parsed.strftime("%Y-%m-%d") if parsed else None
+
+
 def resolve_date(date_text, time_hhmm, now=None):
     """Resolve a natural-language date to YYYY-MM-DD. With a time but no date,
     schedule for today if the time is still ahead, otherwise tomorrow."""

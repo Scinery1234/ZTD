@@ -47,17 +47,17 @@ def post_worker_init(_worker) -> None:
         ensure_bootstrap_admin()
 
         raw = os.environ.get("PREMIUM_USERS") or ""
-        print(f"[PREMIUM_USERS] env var = {raw!r}", file=sys.stderr, flush=True)
-        for email in [e.strip().lower() for e in raw.split(",") if e.strip()]:
+        listed = [e.strip().lower() for e in raw.split(",") if e.strip()]
+        missing = 0
+        for email in listed:          # user ids only: addresses don't belong in the logs
             user = User.query.filter_by(email=email).first()
             if user is None:
-                print(f"[PREMIUM_USERS] no account for {email}, skipping", file=sys.stderr, flush=True)
+                missing += 1
             elif user.tier != "premium":
                 user.tier = "premium"
                 db.session.commit()
-                print(f"[PREMIUM_USERS] upgraded {email} -> premium", file=sys.stderr, flush=True)
-            else:
-                print(f"[PREMIUM_USERS] {email} already premium", file=sys.stderr, flush=True)
+                print(f"[PREMIUM_USERS] upgraded user {user.id} to premium", file=sys.stderr, flush=True)
+        print(f"[PREMIUM_USERS] {len(listed)} listed, {missing} without an account", file=sys.stderr, flush=True)
 
     # Morning / evening reminder emails (one checker per worker; sends are
     # claimed in the database so no email goes out twice).

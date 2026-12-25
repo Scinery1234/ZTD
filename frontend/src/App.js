@@ -32,6 +32,8 @@ import AccountPage from './pages/AccountPage';
 import CoachApp from './pages/CoachApp';
 import PlanPage from './pages/PlanYourYear';
 import { startRoutine } from './routines';
+import { parseDue, parseTaskInput } from './utils/taskInput';
+import { dayOf } from './utils/dates';
 import {
   DndContext,
   closestCenter,
@@ -74,20 +76,6 @@ function saveGuest(key, data) {
   sessionStorage.setItem(key, JSON.stringify(data));
 }
 
-function parseGuestInput(input) {
-  const m = input.trim().match(/^(.+?)(?:\s+@([^!~^]+))?(?:\s*!\s*(urgent|today|tomorrow|later))?(?:\s*~\s*(daily|weekly|monthly))?(?:\s*\^\s*(.+))?$/i);
-  if (m) {
-    return {
-      description: m[1].trim(),
-      category: (m[2] || '').trim(),
-      priority: (m[3] || '').trim(),
-      recurring: (m[4] || '').trim(),
-      due: m[5] ? m[5].trim() : null,
-    };
-  }
-  return { description: input.trim(), category: '', priority: '', recurring: '', due: null };
-}
-
 // ---- Guest Task App ----
 function GuestTaskApp({ onSignUp, onLogin }) {
   const [tasks, setTasks] = useState(() => loadGuest(GUEST_TASKS_KEY));
@@ -105,16 +93,20 @@ function GuestTaskApp({ onSignUp, onLogin }) {
   const addTask = (taskData) => {
     let parsed;
     if (taskData.input) {
-      parsed = parseGuestInput(taskData.input);
+      parsed = parseTaskInput(taskData.input);
     } else {
-      parsed = { description: taskData.description || '', category: taskData.category || '', priority: taskData.priority || '', recurring: taskData.recurring || '', due: taskData.due || null };
+      parsed = { description: taskData.description || '', category: taskData.category || '', priority: taskData.priority || '', recurring: taskData.recurring || '', due: parseDue(taskData.due) };
     }
     const newTask = { id: Date.now(), ...parsed, position: tasks.length };
     persist([...tasks, newTask], undefined);
   };
 
   const updateTask = (id, data) => {
-    persist(tasks.map(t => t.id === id ? { ...t, ...data } : t), undefined);
+    persist(tasks.map(t => {
+      if (t.id !== id) return t;
+      // A date that can't be read leaves the one the task had.
+      return { ...t, ...data, ...('due' in data ? { due: data.due ? parseDue(data.due) || t.due : null } : {}) };
+    }), undefined);
   };
 
   const deleteTask = (id) => {
@@ -380,14 +372,17 @@ function TaskApp() {
     }
   }, []);
 
-  // Upgrade redirect
+  // Back from paying. Stripe tells the server about it separately, often a few
+  // seconds after the person lands here, so look again until the plan shows.
+  const [upgraded, setUpgraded] = useState(
+    () => new URLSearchParams(window.location.search).get('upgrade') === 'success');
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('upgrade') === 'success') {
-      refreshSubscription();
-      window.history.replaceState({}, '', '/');
-    }
-  }, [refreshSubscription]);
+    if (!upgraded) return undefined;
+    window.history.replaceState({}, '', '/app');
+    const timers = [1000, 4000, 10000, 20000].map((ms) => setTimeout(refreshSubscription, ms));
+    timers.push(setTimeout(() => setUpgraded(false), 25000));
+    return () => timers.forEach(clearTimeout);
+  }, [upgraded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reminder emails link to ?routine=morning|evening: open that routine
   // once the coach has mounted.
@@ -607,6 +602,20 @@ function TaskApp() {
       .catch((e) => console.error('Bootstrap fetch failed:', e))
       .finally(() => setDataSyncing(false));
   }, [fetchTasks, fetchDoneTasks, fetchGoals]);
+
+  // Left open overnight: a new day brings back repeating tasks, so load again.
+  useEffect(() => {
+    let day = dayOf(new Date());
+    const check = () => {
+      const now = dayOf(new Date());
+      if (document.visibilityState === 'hidden' || now === day) return;
+      day = now;
+      fetchTasks();
+    };
+    const timer = setInterval(check, 60000);
+    document.addEventListener('visibilitychange', check);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', check); };
+  }, [fetchTasks]);
 
   // Keep on-device reminders in step with the task list. No-op on the web;
   // in the app the device fires these itself, so they work offline.
@@ -865,7 +874,14 @@ function TaskApp() {
           {user && user.email_verified === false && <VerifyBanner />}
           {calendarConnectNotice && (
             <div className="calendar-connected-banner">
-              📅 Google Calendar connected successfully!
+              📅 {calendarConnectNotice === 'microsoft' ? 'Outlook' : 'Google'} Calendar connected successfully!
+            </div>
+          )}
+          {upgraded && (
+            <div className="calendar-connected-banner" role="status">
+              {subscription?.tier && subscription.tier !== 'free'
+                ? `Thank you! You're on ${subscription.tier_name || subscription.tier} now.`
+                : 'Payment received. Setting up your plan…'}
             </div>
           )}
           {dataSyncing && (
@@ -1101,7 +1117,7 @@ function readAuthFromHash() {
 
 // ---- Root with auth gate ----
 function AppRoot() {
-  const { user, loading } = useAuth();
+  const { user, loading, unreachable } = useAuth();
   const { guestMode: hGuest, authView: hView, resetToken: hToken } = readAuthFromHash();
   const [authView, setAuthView] = useState(hView);
   const [guestMode, setGuestMode] = useState(hGuest);
@@ -1167,6 +1183,19 @@ function AppRoot() {
   if (user && authView === 'reset-password' && resetToken) {
     return <ResetPasswordPage token={resetToken}
       onGoLogin={() => { window.history.replaceState({}, '', '/app'); setAuthView('login'); setResetToken(null); }} />;
+  }
+
+  // Still signed in, but the server couldn't be asked: don't show the sign-in
+  // form as if they'd been signed out.
+  if (!user && unreachable) {
+    return (
+      <div className="app">
+        <div className="loading loading--message">
+          <p>Can’t reach happen just now. You’re still signed in.</p>
+          <button type="button" className="limit-upgrade-btn" onClick={() => window.location.reload()}>Try again</button>
+        </div>
+      </div>
+    );
   }
 
   if (!user) {

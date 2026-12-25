@@ -341,6 +341,8 @@ const TaskItem = ({
   const formatDate = (dateString) => {
     if (!dateString) return '';
     const date = new Date(dateString + 'T00:00:00');
+    // Older tasks can hold words that were never understood as a date.
+    if (Number.isNaN(date.getTime())) return dateString;
     return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   };
 

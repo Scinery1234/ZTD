@@ -48,6 +48,9 @@ function authHeaders() {
   const token = getToken();
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers['Authorization'] = `Bearer ${token}`;
+  // "Today" for repeating tasks and typed dates is the person's, not the server's.
+  const timezone = userTimezone();
+  if (timezone) headers['X-Timezone'] = timezone;
   return headers;
 }
 
@@ -78,6 +81,9 @@ async function apiFetch(path, options = {}) {
       );
     }
     const isNetwork = e && (e.name === 'TypeError' || /failed to fetch|networkerror|load failed/i.test(String(e.message || '')));
+    if (isNetwork && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('You seem to be offline. Check your connection and try again.');
+    }
     if (isNetwork) {
       const hint =
         (typeof window !== 'undefined' &&
@@ -102,6 +108,12 @@ async function apiFetch(path, options = {}) {
     } catch {
       data = {};
     }
+  }
+
+  // The host's own "bad gateway" page, for example while an update goes out.
+  if (res.status >= 500 && !data.error) {
+    throw Object.assign(new Error('happen isn’t answering just now. Please try again in a minute.'),
+      { status: res.status, data });
   }
 
   // If we got HTML here, request likely hit the frontend service (or SPA fallback) not the API.

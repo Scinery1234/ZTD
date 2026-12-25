@@ -110,6 +110,8 @@ function PricingPage({ onBack }) {
                   ? 'Current Plan'
                   : tierKey === 'free'
                   ? 'Free Forever'
+                  : TIER_ORDER.indexOf(tierKey) < TIER_ORDER.indexOf(currentTier)
+                  ? `Switch to ${tier.name}`
                   : `Upgrade to ${tier.name}`}
               </button>
             </div>
@@ -119,6 +121,9 @@ function PricingPage({ onBack }) {
 
       <div className="pricing-footer">
         <p>Prices are in Australian dollars. Pro and Premium come with a 14-day money-back guarantee. Voice add-ons and extra voice minutes aren't covered by it. Payments are processed securely by Stripe.</p>
+        {currentTier !== 'free' && subscription?.has_subscription && (
+          <p>Changing plan replaces the one you have now. Any time left on it comes off your next bill.</p>
+        )}
         {currentTier !== 'free' && subscription?.has_subscription && (
           <p className="manage-sub">
             To update your card, see invoices or cancel:{' '}

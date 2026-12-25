@@ -217,7 +217,7 @@ export const api = {
   getDoneTasks: (hat_id) => apiFetch(hat_id != null ? `/tasks/done?hat_id=${hat_id}` : '/tasks/done'),
   addTask: (data) => apiFetch('/tasks', { method: 'POST', body: JSON.stringify(data) }),
   updateTask: (id, data) => apiFetch(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
-  deleteTask: (id) => apiFetch(`/tasks/${id}`, { method: 'DELETE' }),
+  deleteTask: (id, options) => apiFetch(`/tasks/${id}`, { method: 'DELETE', ...options }),
   markDone: (id) => apiFetch(`/tasks/${id}/done`, { method: 'POST' }),
   unmarkDone: (id) => apiFetch(`/tasks/done/${id}/restore`, { method: 'POST' }),
   reorder: (tasks) => apiFetch('/tasks/reorder', { method: 'POST', body: JSON.stringify({ tasks }) }),

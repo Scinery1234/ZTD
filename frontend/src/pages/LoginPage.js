@@ -6,8 +6,8 @@ import { useTheme } from '../hooks/useTheme';
 import { api } from '../api';
 import './AuthPages.css';
 
-function ForgotPasswordView({ onBack }) {
-  const [email, setEmail] = useState('');
+function ForgotPasswordView({ startEmail = '', onBack }) {
+  const [email, setEmail] = useState(startEmail);
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
@@ -106,7 +106,7 @@ function LoginPage({ onSwitch, onGuest, onRegister }) {
         </div>
 
         {showForgot ? (
-          <ForgotPasswordView onBack={() => setShowForgot(false)} />
+          <ForgotPasswordView startEmail={form.email} onBack={() => setShowForgot(false)} />
         ) : (
           <>
             <h2 className="auth-title">Welcome back</h2>

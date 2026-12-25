@@ -31,7 +31,7 @@ const PHRASE = [
 const REPEAT = `every (?:day|week|month|${DAY})`;
 // "fri" and "sat" are only dates after a word that makes them one: "by fri".
 const LEAD = '(?:(?:due|by|on|due by|due on) )?';
-const AT_END = new RegExp(`^(.+?)[\\s]+${LEAD}(${REPEAT}|${PHRASE})( at \\d{1,2}(?:[:.]\\d{2})? ?(?:am|pm)?| morning| afternoon| evening| night)?[.!]?$`, 'i');
+const AT_END = new RegExp(`^(.+?)[\\s]+${LEAD}(${REPEAT}|${PHRASE})( at \\d{1,2}(?:[:.]\\d{2})? ?(?:am|pm)?| \\d{1,2}(?:[:.]\\d{2})? ?(?:am|pm)| \\d{1,2}:\\d{2}| morning| afternoon| evening| night)?[.!]?$`, 'i');
 const SHORT_AT_END = new RegExp(`^(.+?)\\s+(?:by|on|due) (${DAY_SHORT})[.!]?$`, 'i');
 const AT_START = new RegExp(`^(today|tonight|tomorrow|tmrw|${REPEAT}|next week|(?:on |next |this )(?:${DAY}))[,:]? +(.+)$`, 'i');
 
@@ -117,6 +117,7 @@ function repeatOf(phrase, now) {
 function timeWords(t = '') {
   const part = t.trim().toLowerCase();
   if (part === 'night') return ' at night';
+  if (/^\d/.test(part)) return ` at ${t.trim()}`;           // "tomorrow 9am"
   return /^(?:morning|afternoon|evening)$/.test(part) ? ` in the ${part}` : t;
 }
 

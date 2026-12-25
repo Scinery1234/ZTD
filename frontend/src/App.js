@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import './App.css';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { isNative, syncReminders } from './native';
@@ -26,6 +26,8 @@ import CalendarSync from './components/CalendarSync';
 import GoalsStrip from './components/GoalsStrip';
 import LooseThreads from './components/LooseThreads';
 import AIHub from './components/AIHub';
+import UndoToast from './components/UndoToast';
+import { useUndoDelete } from './hooks/useUndoDelete';
 import AppFooter from './components/AppFooter';
 import Onboarding from './components/Onboarding';
 import AccountPage from './pages/AccountPage';
@@ -69,7 +71,7 @@ function loadCachedTasks() {
 
 // ---- Guest Task App ----
 function GuestTaskApp({ onSignUp, onLogin }) {
-  const [tasks, setTasks] = useState(() => loadGuest(GUEST_TASKS_KEY));
+  const [allTasks, setTasks] = useState(() => loadGuest(GUEST_TASKS_KEY));
   const [doneTasks, setDoneTasks] = useState(() => loadGuest(GUEST_DONE_KEY));
   const [filter, setFilter] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('');
@@ -81,6 +83,11 @@ function GuestTaskApp({ onSignUp, onLogin }) {
     if (newDone !== undefined) { setDoneTasks(newDone); saveGuest(GUEST_DONE_KEY, newDone); }
   };
 
+  const { hidden, pending: justDeleted, remove, undo } = useUndoDelete((task) => {
+    persist(allTasks.filter(t => t.id !== task.id), undefined);
+  });
+  const tasks = allTasks.filter(t => !hidden.includes(t.id));
+
   const addTask = (taskData) => {
     let parsed;
     if (taskData.input) {
@@ -89,22 +96,22 @@ function GuestTaskApp({ onSignUp, onLogin }) {
       parsed = [{ description: taskData.description || '', category: taskData.category || '', priority: taskData.priority || '', recurring: taskData.recurring || '', due: taskData.due || null }];
     }
     const id = Date.now();
-    persist([...tasks, ...parsed.map((t, i) => ({ id: id + i, ...t, position: tasks.length + i }))], undefined);
+    persist([...allTasks, ...parsed.map((t, i) => ({ id: id + i, ...t, position: allTasks.length + i }))], undefined);
   };
 
   const updateTask = (id, data) => {
-    persist(tasks.map(t => t.id === id ? { ...t, ...data } : t), undefined);
+    persist(allTasks.map(t => t.id === id ? { ...t, ...data } : t), undefined);
   };
 
   const deleteTask = (id) => {
-    persist(tasks.filter(t => t.id !== id), undefined);
+    remove(tasks.find(t => t.id === id));
   };
 
   const markDone = (id) => {
     const task = tasks.find(t => t.id === id);
     if (!task) return;
     const doneTask = { ...task, completed_at: new Date().toISOString() };
-    persist(tasks.filter(t => t.id !== id), [...doneTasks, doneTask]);
+    persist(allTasks.filter(t => t.id !== id), [...doneTasks, doneTask]);
   };
 
   // ---- Bulk actions (multi-select in the task list) ----
@@ -112,17 +119,23 @@ function GuestTaskApp({ onSignUp, onLogin }) {
     const idSet = new Set(ids);
     const now = new Date().toISOString();
     const moving = tasks.filter(t => idSet.has(t.id)).map(t => ({ ...t, completed_at: now }));
-    persist(tasks.filter(t => !idSet.has(t.id)), [...doneTasks, ...moving]);
+    persist(allTasks.filter(t => !idSet.has(t.id)), [...doneTasks, ...moving]);
   };
 
   const bulkDelete = (ids) => {
     const idSet = new Set(ids);
-    persist(tasks.filter(t => !idSet.has(t.id)), undefined);
+    persist(allTasks.filter(t => !idSet.has(t.id)), undefined);
   };
 
   const bulkUpdate = (ids, data) => {
     const idSet = new Set(ids);
-    persist(tasks.map(t => (idSet.has(t.id) ? { ...t, ...data } : t)), undefined);
+    persist(allTasks.map(t => (idSet.has(t.id) ? { ...t, ...data } : t)), undefined);
+  };
+
+  // The list may be filtered: keep the tasks it left out.
+  const reorderTasks = (reordered) => {
+    const moved = new Set(reordered.map(t => t.id));
+    persist([...reordered, ...allTasks.filter(t => !moved.has(t.id))], undefined);
   };
 
   const getFilteredTasks = () => {
@@ -175,7 +188,7 @@ function GuestTaskApp({ onSignUp, onLogin }) {
                 onUpdate={updateTask}
                 onDelete={deleteTask}
                 onMarkDone={markDone}
-                onReorder={(reordered) => persist(reordered, undefined)}
+                onReorder={reorderTasks}
                 viewMode="active"
                 onBulkDone={bulkMarkDone}
                 onBulkDelete={bulkDelete}
@@ -199,6 +212,7 @@ function GuestTaskApp({ onSignUp, onLogin }) {
         <LooseThreads />
       </div>
       <AppFooter />
+      <UndoToast task={justDeleted} onUndo={undo} />
     </div>
   );
 }
@@ -304,7 +318,18 @@ function useMinWidth(px) {
 // ---- Main authenticated app ----
 function TaskApp() {
   const { user, subscription, refreshSubscription } = useAuth();
-  const [tasks, setTasks] = useState([]);
+  const [allTasks, setTasks] = useState([]);
+  const { hidden, pending: justDeleted, remove, undo, flush: flushDelete } = useUndoDelete(async (task, options) => {
+    try {
+      await api.deleteTask(task.id, options);
+      setTasks((prev) => prev.filter((t) => t.id !== task.id));
+      await refreshSubscription();
+    } catch (err) {
+      console.error('Error deleting task:', err);
+      await fetchTasks();
+    }
+  });
+  const tasks = useMemo(() => (hidden.length ? allTasks.filter((t) => !hidden.includes(t.id)) : allTasks), [allTasks, hidden]);
   const [doneTasks, setDoneTasks] = useState([]);
   const [hats, setHats] = useState([]);
   const [selectedHatIds, setSelectedHatIds] = useState(new Set()); // empty = All
@@ -649,6 +674,7 @@ function TaskApp() {
       : barHatId;
     try {
       setLimitError('');
+      await flushDelete();             // so a full list has room for this one
       const fields = { ...taskData };
       if (fields.input) fields.input = toServerInput(fields.input);
       await api.addTask({ ...fields, hat_id });
@@ -698,21 +724,13 @@ function TaskApp() {
     c.prefs?.send_tasks && c.prefs?.auto_sync && (c.prefs?.auto_sync_on || []).includes(kind));
   const autoRemovesEvents = autoSyncs('remove');
   useCalendarAutoSync({
-    tasks,
+    tasks: allTasks,           // one that can still be undone keeps its event
     tasksLoaded,
     enabled: autoSyncs('add') || autoSyncs('change') || autoRemovesEvents,
     onTasksSynced: applyTaskUpdates,
   });
 
-  const deleteTask = async (taskId) => {
-    try {
-      await api.deleteTask(taskId);
-      setTasks((prev) => prev.filter((t) => t.id !== taskId));
-      await refreshSubscription();
-    } catch (err) {
-      console.error('Error deleting task:', err);
-    }
-  };
+  const deleteTask = (taskId) => remove(tasks.find((t) => t.id === taskId));
 
   const markDone = async (taskId) => {
     const wasLinked = tasks.find(t => t.id === taskId)?.milestone_id != null;
@@ -835,7 +853,7 @@ function TaskApp() {
     );
   }
 
-  const atLimit = subscription?.at_limit;
+  const atLimit = subscription?.at_limit && !justDeleted;   // deleting one makes room
   // The free plan's task list is full: the idea is still kept, as a Loose Thread.
   const keepAsThread = ({ input, description }) => {
     if (addLooseThread(input || description)) setThreadSaved(true);
@@ -1055,6 +1073,7 @@ function TaskApp() {
         />
       </div>
 
+      <UndoToast task={justDeleted} onUndo={undo} />
       <AppFooter showTour />
       <Onboarding user={user} />
 

@@ -2,22 +2,18 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import './Onboarding.css';
 
 /*
- * First-run onboarding, in two parts — the pattern most loved products use
- * (a few welcome cards, then an optional "show me around" spotlight on the
- * real interface):
+ * The tour, in two parts: a few welcome cards, then an optional "show me
+ * around" spotlight on the real interface.
  *
  *   1. Welcome cards: one idea each, a few words, skippable at any point.
  *   2. Spotlight tour: highlights the actual hat bar, task box, coach etc.
  *      Steps whose element isn't on screen (e.g. the dock on a phone) are
  *      skipped rather than pointing at nothing.
  *
- * Shown once, automatically, to accounts made in the last two weeks (so
- * people who've used the app for months aren't ambushed by it after an
- * update). Anyone can replay it: the footer's "Tour" link, the Help page
- * ("/?tour=1"), or window.dispatchEvent(new Event('mh:start-tour')).
+ * It opens when someone asks for it: the footer's "Take the tour", a link
+ * with ?tour=1, or window.dispatchEvent(new Event('mh:start-tour')).
  */
 
-const AUTO_SHOW_DAYS = 14;
 const storageKey = (userId) => `mh_onboarding_v1:${userId || 'guest'}`;
 
 const SLIDES = [
@@ -70,18 +66,8 @@ function visibleTarget(sel) {
   return null;
 }
 
-function readDone(userId) {
-  try { return localStorage.getItem(storageKey(userId)) === 'done'; } catch (e) { return false; }
-}
-
 function markDone(userId) {
   try { localStorage.setItem(storageKey(userId), 'done'); } catch (e) { /* private mode */ }
-}
-
-function isNewAccount(createdAt) {
-  if (!createdAt) return false;
-  const t = Date.parse(createdAt.endsWith('Z') || createdAt.includes('+') ? createdAt : `${createdAt}Z`);
-  return Number.isFinite(t) && Date.now() - t < AUTO_SHOW_DAYS * 86400000;
 }
 
 export default function Onboarding({ user }) {
@@ -99,9 +85,10 @@ export default function Onboarding({ user }) {
     setMode('welcome');
   }, []);
 
-  // Auto-show once for new accounts; ?tour=1 always shows it.
+  // Opens when asked: "Take the tour" in the footer, or ?tour=1 in a link. It
+  // doesn't open by itself, so a new person lands on their list, not on cards.
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) return undefined;
     let forced = false;
     try {
       const params = new URLSearchParams(window.location.search);
@@ -112,8 +99,8 @@ export default function Onboarding({ user }) {
         window.history.replaceState(null, '', window.location.pathname + (q ? `?${q}` : '') + window.location.hash);
       }
     } catch (e) { /* ignore */ }
-    if (forced || (!readDone(userId) && isNewAccount(user.created_at))) {
-      const t = setTimeout(open, forced ? 300 : 900);   // let the app paint first
+    if (forced) {
+      const t = setTimeout(open, 300);   // let the app paint first
       return () => clearTimeout(t);
     }
     return undefined;

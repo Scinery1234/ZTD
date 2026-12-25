@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { api } from '../api';
+import { CRISIS_RESOURCES, detectCrisis } from '../utils/crisis';
 import './GuestStart.css';
 
 const KEY = 'mh_guest_coach';
@@ -33,6 +34,11 @@ export default function GuestStart({ onAddTask, onSignUp }) {
       const r = await api.guestCoach(message);
       keep({ message, reply: r.reply, step: r.first_step, crisis: r.crisis ? r.crisis_resources : null, added: false });
     } catch (err) {
+      // The support numbers never wait on the coach, a limit or a connection.
+      if (detectCrisis(message)) {
+        keep({ message, reply: 'I’m glad you said that. Please talk to someone now.', step: '', crisis: CRISIS_RESOURCES, added: false });
+        return;
+      }
       setError(err.status === 429
         ? 'The coach has had a lot of visitors. Add your first step below, or create a free account to talk to it.'
         : 'The coach couldn’t answer just now. Try again, or add your first step below.');
@@ -62,9 +68,11 @@ export default function GuestStart({ onAddTask, onSignUp }) {
             </button>
           </div>
         )}
-        <button type="button" className="guest-start__more" onClick={onSignUp}>
-          Create a free account to save your list and talk to the coach
-        </button>
+        {!result.crisis && (
+          <button type="button" className="guest-start__more" onClick={onSignUp}>
+            Create a free account to save your list and talk to the coach
+          </button>
+        )}
       </section>
     );
   }

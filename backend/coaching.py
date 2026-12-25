@@ -58,6 +58,18 @@ except ImportError:  # loaded standalone (no backend/ on sys.path)
     handle_memory_tool = _mod.handle_memory_tool
 
 try:
+    from crisis import detect_crisis
+except ImportError:  # loaded standalone (no backend/ on sys.path)
+    import importlib.util as _ilu4
+    import os as _os4
+    _spec4 = _ilu4.spec_from_file_location(
+        'crisis', _os4.path.join(_os4.path.dirname(__file__), 'crisis.py')
+    )
+    _crisis = _ilu4.module_from_spec(_spec4)
+    _spec4.loader.exec_module(_crisis)
+    detect_crisis = _crisis.detect_crisis
+
+try:
     import scheduling
 except ImportError:  # loaded standalone (no backend/ on sys.path)
     import importlib.util as _ilu2
@@ -120,15 +132,6 @@ MAX_MESSAGE_CHARS = 4000
 MAX_HISTORY_TURNS = 24        # coaching conversations run longer than task edits
 MAX_TOOL_ITERATIONS = 6      # room for list_tasks → update/delete chains
 MAX_TASKS_IN_CONTEXT = 150   # cap the task snapshot injected into the prompt
-
-# Crisis keywords, mirrored from the original hub. Detection is intentionally
-# broad — a false positive just shows help resources, which is harmless.
-CRISIS_KEYWORDS = (
-    "suicide", "suicidal", "kill myself", "end my life", "want to die",
-    "don't want to live", "dont want to live", "self-harm", "self harm",
-    "hurt myself", "cut myself", "overdose", "harm myself",
-    "not worth living", "better off dead",
-)
 
 CRISIS_RESOURCES = [
     {"name": "Lifeline", "number": "13 11 14", "desc": "24/7 crisis support"},
@@ -354,11 +357,6 @@ def guest_reply(message):
         "crisis": crisis,
         "crisis_resources": CRISIS_RESOURCES if crisis else [],
     }
-
-
-def detect_crisis(text: str) -> bool:
-    low = (text or "").lower()
-    return any(kw in low for kw in CRISIS_KEYWORDS)
 
 
 def _parse_due(value, now=None):

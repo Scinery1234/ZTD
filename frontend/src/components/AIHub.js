@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { api } from '../api';
 import { useKeyboardViewport } from '../hooks/useKeyboardViewport';
 import { useVoice } from '../hooks/useVoice';
+import { CRISIS_RESOURCES, detectCrisis } from '../utils/crisis';
 import { ROUTINES, routineForNow, routineWindowStart, startRoutine } from '../routines';
 import './AIHub.css';
 
@@ -18,21 +19,6 @@ import './AIHub.css';
 const VOICE_RATE_MAX = 2;   // fastest read-aloud speed offered
 const CONSENT_KEY = 'mh_ai_consent_v1';
 const CONSENT_MAX_AGE_DAYS = 90;
-
-const CRISIS_KEYWORDS = [
-  'suicide', 'suicidal', 'kill myself', 'end my life', 'want to die',
-  "don't want to live", 'dont want to live', 'self-harm', 'self harm',
-  'hurt myself', 'cut myself', 'overdose', 'harm myself',
-  'not worth living', 'better off dead',
-];
-const detectCrisis = (t) => CRISIS_KEYWORDS.some((k) => (t || '').toLowerCase().includes(k));
-
-const CRISIS_RESOURCES = [
-  { name: 'Lifeline', num: '13 11 14', desc: '24/7 crisis support' },
-  { name: 'Beyond Blue', num: '1300 22 4636', desc: 'Mental health support' },
-  { name: 'Emergency', num: '000', desc: 'Immediate danger' },
-  { name: '13YARN', num: '13 92 76', desc: 'Aboriginal & Torres Strait Islander' },
-];
 
 // Tool catalogue. `assistant` is the task CRUD chat; the rest are coaches served
 // by /api/coach. `steps` drives the little progress bar for structured coaches.
@@ -193,12 +179,12 @@ function CrisisOverlay({ onClose }) {
         <h2>You’re not alone</h2>
         <p>It sounds like things may be really difficult right now. Please reach out to someone who can help.</p>
         {CRISIS_RESOURCES.map((r) => (
-          <a key={r.name} className="aih-crisis__row" href={`tel:${r.num.replace(/\s/g, '')}`}>
+          <a key={r.name} className="aih-crisis__row" href={`tel:${r.number.replace(/\s/g, '')}`}>
             <span>
               <span className="aih-crisis__name">{r.name}</span>
               <span className="aih-crisis__desc">{r.desc}</span>
             </span>
-            <span className="aih-crisis__num">{r.num}</span>
+            <span className="aih-crisis__num">{r.number}</span>
           </a>
         ))}
         <button className="aih-crisis__close" onClick={onClose}>I’m safe — continue</button>
@@ -836,7 +822,7 @@ function Conversation({ tool, hatId, tasks, onTasksChanged, onBack, onCrisis, on
     // guarantees one send == one request (double Enter, Enter + tap, …).
     if (!text || busy || sendingRef.current || !messages) return;
     sendingRef.current = true;
-    if (isCoach && detectCrisis(text)) onCrisis();
+    if (detectCrisis(text)) onCrisis();
     voice.stop(); // barge-in: silence any in-progress speech when the user sends
     if (voice.listening) voice.stopListening();
 

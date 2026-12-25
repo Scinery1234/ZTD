@@ -4023,7 +4023,11 @@ def guest_coach():
     coaching = _coaching_module()
     if len(message) > coaching.GUEST_MAX_CHARS:
         return jsonify({'error': f'Please keep it under {coaching.GUEST_MAX_CHARS} characters.'}), 400
+    support = {'reply': "I'm glad you said that. Please talk to someone now.",
+               'first_step': '', 'crisis': True, 'crisis_resources': coaching.CRISIS_RESOURCES}
     if not coaching.coaching_available():
+        if coaching.detect_crisis(message):
+            return jsonify(support)
         return jsonify({'error': 'AI coaching is not configured on this server.', 'unavailable': True}), 503
     try:
         return jsonify(coaching.guest_reply(message))
@@ -4031,9 +4035,7 @@ def guest_coach():
         # The type only: an API error can quote what the person wrote.
         app.logger.error('Guest coach failed: %s', type(e).__name__)
         if coaching.detect_crisis(message):       # never leave this one unanswered
-            return jsonify({'reply': "I'm glad you said that. Please talk to someone now.",
-                            'first_step': '', 'crisis': True,
-                            'crisis_resources': coaching.CRISIS_RESOURCES})
+            return jsonify(support)
         return jsonify({'error': "The coach couldn't answer just now."}), 502
 
 

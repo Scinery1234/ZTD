@@ -1,0 +1,29 @@
+/* Archived (ticked) subtasks: shared by the task card and both edit forms. */
+.subtask-archive-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: none;
+  padding: 5px 0;
+  font-size: 12px;
+  font-family: inherit;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+}
+.subtask-archive-toggle:hover { color: rgba(255, 255, 255, 0.9); text-decoration: underline; }
+.subtask-archived-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.subtask-archived-row .subtask-item { flex: 1; min-width: 0; }
+
+[data-theme="light"] .subtask-archive-toggle { color: rgba(28, 18, 9, 0.6); }
+[data-theme="light"] .subtask-archive-toggle:hover { color: #1c1209; }
+
+@media (max-width: 600px) {
+  .subtask-archive-toggle { padding: 9px 0; }
+}

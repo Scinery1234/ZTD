@@ -44,6 +44,33 @@ const SpeechRec = typeof window !== 'undefined'
   ? (window.SpeechRecognition || window.webkitSpeechRecognition)
   : null;
 
+/*
+ * The app's one voice. Shared by every screen that uses the hook, because the
+ * microphone on one has to be able to silence a reply another one started:
+ * switching coach while a reply was on its way used to leave that reply being
+ * read by a screen that was gone, with nothing able to stop it.
+ *
+ * token  bumps on every start and stop; work begun under an older one gives up
+ * audio  the <audio> playing a natural-voice clip
+ * mic    the dictation in progress, if any: nothing is read aloud during it
+ */
+const player = { token: 0, audio: null, mic: null, speaking: false, watchers: new Set() };
+
+function setSpeaking(on) {
+  if (player.speaking === on) return;
+  player.speaking = on;
+  player.watchers.forEach((fn) => fn(on));
+}
+
+function silence() {
+  player.token += 1;
+  const a = player.audio;
+  player.audio = null;
+  if (a) { try { a.pause(); a.muted = true; } catch { /* ignore */ } }
+  if (synth) synth.cancel();
+  setSpeaking(false);
+}
+
 // Strip markdown bold and emoji/symbols so speech sounds natural.
 function speakable(text) {
   return (text || '')
@@ -134,7 +161,7 @@ export function useVoice() {
       return Number.isFinite(r) ? Math.min(2, Math.max(0.5, r)) : 1;
     } catch { return 1; }
   });
-  const [speaking, setSpeaking] = useState(false);
+  const [speaking, setSpeakingState] = useState(player.speaking);
   const rateRef = useRef(rate);   // latest speed, for audio that loads later
   const [natural, setNaturalState] = useState(() => readBool(NATURAL_KEY, true));
   const [naturalStatus, setNaturalStatus] = useState(null); // from /voice/status
@@ -142,8 +169,7 @@ export function useVoice() {
     try { return localStorage.getItem(NATURAL_VOICE_KEY) || ''; } catch { return ''; }
   });
   const [naturalError, setNaturalError] = useState(null);  // why the last natural reply fell back
-  const audioRef = useRef(null);     // the <audio> playing a natural-voice clip
-  const playToken = useRef(0);       // bumps on every speak/stop; stale work bails
+  const mounted = useRef(true);
   const [listening, setListening] = useState(false);
   const [interim, setInterim] = useState('');   // words heard but not yet final
   const recRef = useRef(null);
@@ -164,6 +190,12 @@ export function useVoice() {
     };
   }, []);
 
+  useEffect(() => {
+    player.watchers.add(setSpeakingState);
+    setSpeakingState(player.speaking);
+    return () => { player.watchers.delete(setSpeakingState); };
+  }, []);
+
   const persist = (key, value) => { try { localStorage.setItem(key, value); } catch { /* ignore */ } };
 
   const setVoiceURI = useCallback((uri) => { setVoiceURIState(uri); persist(URI_KEY, uri); }, []);
@@ -174,6 +206,16 @@ export function useVoice() {
     api.voiceStatus().then((s) => setNaturalStatus(s)).catch(() => {});
   }, []);
   useEffect(() => { refreshNaturalStatus(); }, [refreshNaturalStatus]);
+
+  // Used up, but they come back on a known date: check again when they do, so
+  // an app left open switches back to the natural voice by itself.
+  const refillsAt = naturalStatus?.allowance_used_up ? naturalStatus.studio?.refills_at : null;
+  useEffect(() => {
+    const wait = refillsAt ? new Date(refillsAt).getTime() - Date.now() : NaN;
+    if (!(wait > 0) || wait > 2 ** 31 - 10000) return undefined;   // setTimeout's limit
+    const timer = setTimeout(refreshNaturalStatus, wait + 5000);
+    return () => clearTimeout(timer);
+  }, [refillsAt, refreshNaturalStatus]);
 
   // Back from buying minutes: say thanks, tidy the address bar, refresh.
   const [topupNotice, setTopupNotice] = useState('');
@@ -217,28 +259,15 @@ export function useVoice() {
     if (res && res.url) window.location.href = res.url;
   }, []);
 
-  const stopAudio = () => {
-    const a = audioRef.current;
-    if (a) { try { a.pause(); } catch { /* ignore */ } audioRef.current = null; }
-  };
-
   // Switching voices stops whatever is playing, so the old voice doesn't
   // carry on talking over the new setting.
   const setNatural = useCallback((on) => {
     setNaturalState(on);
     persist(NATURAL_KEY, on ? '1' : '0');
-    playToken.current += 1;
-    stopAudio();
-    if (synth) synth.cancel();
-    setSpeaking(false);
+    silence();
   }, []);
 
-  const stop = useCallback(() => {
-    playToken.current += 1;
-    stopAudio();
-    if (synth) synth.cancel();
-    setSpeaking(false);
-  }, []);
+  const stop = silence;
 
   const speakDevice = useCallback((body) => {
     if (!synth) { setSpeaking(false); return; }
@@ -247,9 +276,12 @@ export function useVoice() {
     const chosen = (synth.getVoices() || []).find((v) => v.voiceURI === voiceURI);
     if (chosen) { utter.voice = chosen; utter.lang = chosen.lang; }
     utter.rate = rate;
-    utter.onstart = () => setSpeaking(true);
-    utter.onend = () => setSpeaking(false);
-    utter.onerror = () => setSpeaking(false);
+    const token = player.token;
+    const current = () => token === player.token;
+    // Some phones still start speech that was cancelled just before it began.
+    utter.onstart = () => { if (current()) setSpeaking(true); else synth.cancel(); };
+    utter.onend = () => { if (current()) setSpeaking(false); };
+    utter.onerror = () => { if (current()) setSpeaking(false); };
     synth.speak(utter);
   }, [voiceURI, rate]);
 
@@ -261,19 +293,15 @@ export function useVoice() {
   const setNaturalVoice = useCallback((id) => {
     setNaturalVoiceState(id);
     persist(NATURAL_VOICE_KEY, id);
-    playToken.current += 1;
-    stopAudio();
-    if (synth) synth.cancel();
-    setSpeaking(false);
+    silence();
   }, []);
 
   const speak = useCallback((text) => {
     const body = speakable(text);
-    if (!body) return;
-    playToken.current += 1;
-    const token = playToken.current;
-    stopAudio();
-    if (synth) synth.cancel();
+    // Never talk over someone who is recording.
+    if (!body || player.mic) return;
+    silence();
+    const { token } = player;
     if (!naturalOn) { speakDevice(body); return; }
 
     setSpeaking(true);   // show Stop straight away, even while the audio loads
@@ -287,19 +315,19 @@ export function useVoice() {
       audio.addEventListener('canplay', reapply);
       audio.addEventListener('play', reapply);
       audio.onended = () => {
-        if (audioRef.current === audio) { audioRef.current = null; setSpeaking(false); }
+        if (player.audio === audio) { player.audio = null; setSpeaking(false); }
         refreshNaturalStatus();   // minutes left, now that this clip is counted
       };
-      audio.onerror = () => { if (audioRef.current === audio) { audioRef.current = null; speakDevice(body); } };
+      audio.onerror = () => { if (player.audio === audio) { player.audio = null; speakDevice(body); } };
       return audio;
     };
     const start = (audio) => {
-      if (token !== playToken.current) return;
-      audioRef.current = audio;
+      if (token !== player.token) return;
+      player.audio = audio;
       // A browser can refuse to play sound that didn't follow a tap; read it
       // with the device voice instead of staying silent.
       const p = audio.play();
-      if (p && p.catch) p.catch(() => { if (audioRef.current === audio) { audioRef.current = null; speakDevice(body); } });
+      if (p && p.catch) p.catch(() => { if (player.audio === audio) { player.audio = null; speakDevice(body); } });
     };
     const refused = (res) => {
       if (res.allowance_used_up || res.paused || res.status === 403 || res.status === 503) {
@@ -307,6 +335,7 @@ export function useVoice() {
         // device voice straight away instead of failing first every time.
         setNaturalStatus((s) => (s ? {
           ...s, available: false, used: res.used ?? s.used,
+          studio: res.studio || s.studio,
           allowance_used_up: !!res.allowance_used_up || s.allowance_used_up,
           paused: !!res.paused,
           last_error_hint: res.hint || s.last_error_hint,
@@ -321,7 +350,7 @@ export function useVoice() {
       setNaturalStatus((s) => (s ? { ...s, used: (s.used || 0) + body.length } : s));
     };
     const unreachable = () => {
-      if (token === playToken.current) {
+      if (token === player.token) {
         setNaturalError('Couldn’t reach the server for the natural voice.');
         speakDevice(body);
       }
@@ -334,20 +363,20 @@ export function useVoice() {
     if (canStreamMp3()) {
       // Play from the first bytes; keep the finished clip for free replays.
       api.voiceSpeakStream(body, activeNaturalVoice).then((res) => {
-        if (token !== playToken.current) { try { res.response?.body?.cancel(); } catch { /* ignore */ } return; }
+        if (token !== player.token) { try { res.response?.body?.cancel(); } catch { /* ignore */ } return; }
         if (!res.response) { refused(res); return; }
         counted();
         const audio = makeAudio();
         streamIntoAudio(res.response, audio)
           .then((blob) => cacheClip(cacheKey, URL.createObjectURL(blob)))
-          .catch(() => { if (audioRef.current === audio && audio.paused) { audioRef.current = null; speakDevice(body); } });
+          .catch(() => { if (player.audio === audio && audio.paused) { player.audio = null; speakDevice(body); } });
         start(audio);
       }).catch(unreachable);
       return;
     }
 
     api.voiceSpeak(body, activeNaturalVoice).then((res) => {
-      if (token !== playToken.current) return;           // stopped meanwhile
+      if (token !== player.token) return;           // stopped meanwhile
       if (!res.blob) { refused(res); return; }
       const url = URL.createObjectURL(res.blob);
       cacheClip(cacheKey, url);
@@ -361,20 +390,26 @@ export function useVoice() {
   // Speed changes apply to a clip that's already playing.
   useEffect(() => {
     rateRef.current = rate;
-    if (audioRef.current) applyRate(audioRef.current, rate);
+    if (player.audio) applyRate(player.audio, rate);
   }, [rate]);
 
   const toggleEnabled = useCallback(() => {
     setEnabled((prev) => {
       const next = !prev;
       persist(ENABLED_KEY, next ? '1' : '0');
-      if (!next) { playToken.current += 1; stopAudio(); if (synth) synth.cancel(); setSpeaking(false); }
+      if (!next) silence();
       return next;
     });
   }, []);
 
-  // Speak only when the user has voice mode on (used for live replies).
-  const speakIfEnabled = useCallback((text) => { if (enabled) speak(text); }, [enabled, speak]);
+  // Speak only when the user has voice mode on (used for live replies). Reads
+  // the settings as they are when the reply arrives, not when it was asked for,
+  // and stays quiet if the screen that asked has been left.
+  const latest = useRef({ enabled, speak });
+  latest.current = { enabled, speak };
+  const speakIfEnabled = useCallback((text) => {
+    if (mounted.current && latest.current.enabled) latest.current.speak(text);
+  }, []);
 
   // Dictation. Browsers stop recognising at the first short pause unless
   // asked to keep going, which cut people off mid-thought. So: run in
@@ -387,6 +422,7 @@ export function useVoice() {
     const st = listenRef.current;
     listenRef.current = null;
     if (st) clearTimeout(st.timer);
+    if (player.mic === st) player.mic = null;
     try { recRef.current?.stop(); } catch { /* ignore */ }
     recRef.current = null;
     setInterim('');
@@ -395,10 +431,12 @@ export function useVoice() {
 
   const startListening = useCallback((onFinal) => {
     if (!SpeechRec) return;
-    // Barge-in: the person is about to talk, so stop reading aloud.
-    stop();
     const st = { wanted: true, timer: null, onFinal, lastFinal: '' };
     listenRef.current = st;
+    // Barge-in: the person is about to talk, so stop reading aloud, and start
+    // nothing new until they've finished (speak() checks player.mic).
+    player.mic = st;
+    silence();
     const armSilence = () => {
       clearTimeout(st.timer);
       st.timer = setTimeout(() => { if (listenRef.current === st) endListening(); }, LISTEN_SILENCE_MS);
@@ -419,8 +457,6 @@ export function useVoice() {
           const r = e.results[i];
           const text = (r?.[0]?.transcript || '').trim();
           if (!text) continue;
-          // They're talking: silence any reply that started reading since.
-          if (playToken.current !== st.heardToken) { stop(); st.heardToken = playToken.current; }
           if (r.isFinal) {
             // Some Android builds repeat everything said so far in each
             // final result; keep only what's new.
@@ -454,18 +490,22 @@ export function useVoice() {
     setListening(true);
     armSilence();
     begin();
-  }, [endListening, stop]);
+  }, [endListening]);
 
   const stopListening = endListening;
 
   // Silence speech and dictation when the component using this unmounts.
-  useEffect(() => () => {
-    playToken.current += 1;
-    stopAudio();
-    if (synth) synth.cancel();
-    if (listenRef.current) clearTimeout(listenRef.current.timer);
-    listenRef.current = null;
-    try { recRef.current?.abort?.(); } catch { /* ignore */ }
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      silence();
+      const st = listenRef.current;
+      if (st) clearTimeout(st.timer);
+      if (st && player.mic === st) player.mic = null;
+      listenRef.current = null;
+      try { recRef.current?.abort?.(); } catch { /* ignore */ }
+    };
   }, []);
 
   return {

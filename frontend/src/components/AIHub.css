@@ -47,6 +47,9 @@
   border-radius: 22px;
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
   overflow: hidden;
+  /* clip, where supported: the closed task drawer waits off the right edge, and
+     "hidden" still let the panel be scrolled sideways to it, off the screen */
+  overflow: clip;
   display: flex;
   flex-direction: column;
   animation: aih-pop 0.2s ease;
@@ -737,9 +740,9 @@
   transform: translateX(100%);
   transition: transform 0.2s ease;
   z-index: 8;
-  box-shadow: -10px 0 30px rgba(0, 0, 0, 0.4);
 }
-.aih-modal--dock .aih-rail-wrap--open { transform: translateX(0); }
+/* Shadow only while open: closed, it would darken the edge it hides behind. */
+.aih-modal--dock .aih-rail-wrap--open { transform: translateX(0); box-shadow: -10px 0 30px rgba(0, 0, 0, 0.4); }
 .aih-modal--dock .aih-msg { max-width: 92%; }
 
 /* Compact hub landing inside the dock */
@@ -779,9 +782,8 @@
     transform: translateX(100%);
     transition: transform 0.2s ease;
     z-index: 8;
-    box-shadow: -10px 0 30px rgba(0, 0, 0, 0.4);
   }
-  .aih-rail-wrap--open { transform: translateX(0); }
+  .aih-rail-wrap--open { transform: translateX(0); box-shadow: -10px 0 30px rgba(0, 0, 0, 0.4); }
   .aih-grid { grid-template-columns: 1fr; }
 }
 
@@ -890,7 +892,7 @@
 }
 .aih-memory__item {
   position: relative;
-  padding: 10px 34px 10px 12px;
+  padding: 10px 12px;
   border-radius: 11px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -901,18 +903,28 @@
   margin-bottom: 4px;
 }
 .aih-memory__content { font-size: 13.5px; line-height: 1.45; }
-.aih-memory__del {
-  position: absolute; top: 8px; right: 8px;
+.aih-memory__back {
+  align-self: flex-start;
   background: none; border: none; cursor: pointer;
-  color: rgba(255, 255, 255, 0.35); font-size: 13px;
-  padding: 2px 4px; border-radius: 4px;
+  color: #fbbf24; font: inherit; font-size: 13.5px; font-weight: 600;
+  padding: 6px 0; margin-bottom: 4px;
 }
-.aih-memory__del:hover { color: #f87171; background: rgba(248, 113, 113, 0.12); }
+.aih-memory__back:hover { text-decoration: underline; }
+.aih-memory__error {
+  font-size: 13px; line-height: 1.45; color: #fca5a5;
+  background: rgba(248, 113, 113, 0.1); border-radius: 8px;
+  padding: 8px 10px; margin-bottom: 10px;
+}
+.aih-memory__actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px;
+  margin-top: 8px; font-size: 12.5px;
+}
 .aih-memory__foot {
   display: flex; align-items: center; gap: 10px;
   margin-top: 14px; font-size: 13px;
 }
-.aih-memory__foot button {
+.aih-memory__foot button,
+.aih-memory__actions button {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: rgba(255, 255, 255, 0.75);
@@ -927,6 +939,36 @@
 [data-theme="light"] .aih-memory__card { background: #fffdf9; }
 [data-theme="light"] .aih-memory__content { color: #1c1209; }
 [data-theme="light"] .aih-memory__item { background: #fff; border-color: rgba(0, 0, 0, 0.08); }
+[data-theme="light"] .aih-memory__title { color: #1c1209; }
+[data-theme="light"] .aih-memory__back { color: #b45309; }
+[data-theme="light"] .aih-memory__close { background: rgba(0, 0, 0, 0.06); color: #1c1209; }
+[data-theme="light"] .aih-memory__lead,
+[data-theme="light"] .aih-memory__empty,
+[data-theme="light"] .aih-memory__meta { color: rgba(28, 18, 9, 0.65); }
+[data-theme="light"] .aih-memory__actions,
+[data-theme="light"] .aih-memory__foot { color: #1c1209; }
+[data-theme="light"] .aih-memory__foot button,
+[data-theme="light"] .aih-memory__actions button {
+  background: rgba(0, 0, 0, 0.04); border-color: rgba(0, 0, 0, 0.16); color: #1c1209;
+}
+[data-theme="light"] .aih-memory__error { color: #b91c1c; }
+[data-theme="light"] .aih-memory__danger {
+  color: #b91c1c !important; border-color: rgba(185, 28, 28, 0.35) !important;
+}
+
+/* ── Natural voice used up: when it's back ────────────────────────────────── */
+.aih-voice-out {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 9px 14px; font-size: 12.5px; line-height: 1.45;
+  background: rgba(251, 191, 36, 0.12);
+  border-top: 1px solid rgba(251, 191, 36, 0.25);
+}
+.aih-voice-out span { flex: 1; }
+.aih-voice-out button {
+  background: none; border: none; cursor: pointer; color: inherit;
+  opacity: 0.7; font-size: 13px; padding: 2px 6px;
+}
+[data-theme="light"] .aih-voice-out { color: #1c1209; background: #fff4d6; }
 
 /* ── Start-fresh button in the conversation header ────────────────────────── */
 .aih-fresh {

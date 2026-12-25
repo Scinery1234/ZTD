@@ -319,3 +319,6 @@
   border-color: rgba(0, 0, 0, 0.14);
   color: rgba(28, 18, 9, 0.38);
 }
+
+.hat-error { flex-basis: 100%; font-size: 12.5px; color: #f87171; }
+[data-theme="light"] .hat-error { color: #b91c1c; }

@@ -29,6 +29,11 @@
 .pyy-progress__bar { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); margin-top: 6px; overflow: hidden; }
 .pyy-progress__bar span { display: block; height: 100%; background: linear-gradient(90deg, #f97316, #fbbf24); transition: width 0.3s; }
 
+.pyy-start h1 { font-size: 30px; margin-top: 22px; }
+.pyy-start .pyy-lead { margin: 0 0 18px; }
+.pyy-start__ask { font-weight: 700; font-size: 18px; margin: 0; }
+.pyy-start .pyy-chip { font-size: 17px; padding: 12px 17px; }
+.pyy-input--first { margin-bottom: 10px; }
 .pyy-intro { text-align: center; padding-top: 24px; }
 .pyy-hero { font-size: 52px; }
 .pyy-intro h1 { font-size: 32px; }

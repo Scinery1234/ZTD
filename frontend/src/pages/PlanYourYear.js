@@ -33,6 +33,18 @@ const STARTERS = {
   'fun & recreation': ['I make time for things I enjoy', 'I finished a creative project'],
   study: ['I keep up without cramming', 'I passed what I set out to'],
 };
+// The first line someone sees carries on from the ad they tapped (utm_content: goals-1, habits-2…).
+const HEADLINES = {
+  goals: (y) => `Turn one ${y} goal into a plan`,
+  habits: (y) => `Plan one small habit for ${y}`,
+  intentions: (y) => `Choose a direction for ${y}`,
+};
+function adTheme() {
+  try {
+    const t = (new URLSearchParams(window.location.search).get('utm_content') || '').toLowerCase().split('-')[0];
+    return Object.prototype.hasOwnProperty.call(HEADLINES, t) ? t : '';
+  } catch { return ''; }
+}
 const starterFor = (area) => STARTERS[(area || '').trim().toLowerCase()] || [];
 
 // "Meet happen": one feature per step, written for someone who has never
@@ -224,6 +236,7 @@ export function PlanYourYear({ user }) {
   run.name = name.trim();
   if (!run.id && draft?.run) run.id = draft.run;
   const [email, setEmail] = useState('');
+  const [oneTap, setOneTap] = useState(!!draft?.oneTap);   // started by tapping one area on the first screen
   const [wantSetup, setWantSetup] = useState(false);   // signed out, chose "set it up in happen"
   const [trialOpen, setTrialOpen] = useState(false);
   const trialShown = useRef(false);
@@ -248,8 +261,8 @@ export function PlanYourYear({ user }) {
   // Keep progress so leaving and coming back resumes where they were.
   useEffect(() => {
     if (step === 'done' || step === 'intro') return;
-    saveDraft({ step, areas, focuses, f, tried, morning, parked, ideas, name, run: run.id });
-  }, [step, areas, focuses, f, tried, morning, parked, ideas, name]);
+    saveDraft({ step, areas, focuses, f, tried, morning, parked, ideas, name, oneTap, run: run.id });
+  }, [step, areas, focuses, f, tried, morning, parked, ideas, name, oneTap]);
 
   // Signed out and chose "Set it up in happen": once they've signed up or
   // in, build the plan in their account.
@@ -390,7 +403,26 @@ export function PlanYourYear({ user }) {
     } finally { setBusy(''); }
   };
 
+  // New here: the first tap is an answer, so nothing stands between the ad and starting.
+  const [fresh, setFresh] = useState(false);   // chose Start over
+  const firstTime = !user && !meta?.saved && (fresh || !(draft && draft.step && draft.step !== 'intro'));
+  const startWith = (area) => {
+    const a = area.trim();
+    if (!a) return;
+    newRun();
+    track('start'); track('step:areas');
+    setOneTap(true); setAreas([a]); setIdeas(null);
+    setF({ ...emptyFocus(meta?.first_step_date), area: a });
+    go('aspiration');
+  };
+
   const restart = () => {
+    setOneTap(false);
+    if (!user && !meta?.saved) {   // back to the first screen, where a tap starts again
+      clearDraft(); setFocuses([]); setParked([]); setHabitHelp(null); setHabitChecked(false); setResult(null);
+      setFresh(true); setErr(''); setStep('intro'); window.scrollTo(0, 0);
+      return;
+    }
     newRun();
     track('start');
     clearDraft();
@@ -431,16 +463,38 @@ export function PlanYourYear({ user }) {
   );
 
   let body = null;
-  if (step === 'intro') {
+  if (step === 'intro' && firstTime) {
+    const theme = adTheme();
+    body = (
+      <div className="pyy-start">
+        <h1>{theme ? HEADLINES[theme](year) : `Plan your ${year}`}</h1>
+        <p className="pyy-lead">You’ll leave with one {theme === 'intentions' ? 'direction' : 'goal'}, a habit with a version for bad days, and a first step with a date on it.</p>
+        <p className="pyy-start__ask" id="pyy-ask">Which part of life do you want to start with?</p>
+        <div className="pyy-chips" role="group" aria-labelledby="pyy-ask">
+          {DEFAULT_AREAS.map((a) => <Chip key={a} onClick={() => startWith(a)}>{a}</Chip>)}
+        </div>
+        <form className="pyy-add" onSubmit={(e) => { e.preventDefault(); startWith(customArea); setCustomArea(''); }}>
+          <input className="pyy-input" value={customArea} maxLength={40} aria-label="Something else"
+            onChange={(e) => setCustomArea(e.target.value)} placeholder="Something else" />
+          <button type="submit" className="pyy-btn pyy-btn--quiet" disabled={!customArea.trim()}>Start</button>
+        </form>
+        <p className="pyy-muted pyy-small">Free, about 15 minutes, no account needed.</p>
+      </div>
+    );
+  } else if (step === 'intro') {
     body = (
       <div className="pyy-intro">
         <div className="pyy-hero" aria-hidden="true">🎯</div>
         <h1>Plan your {year}</h1>
         <p className="pyy-lead">A short goal-setting activity, about 15 minutes. You’ll pick what matters, choose one focus,
           make it small enough to keep, and plan for the hard days. No account needed.</p>
-        <label className="pyy-label pyy-label--center" htmlFor="pyy-name">What should I call you?</label>
-        <input id="pyy-name" className="pyy-input pyy-input--name" maxLength={40} value={name} autoComplete="given-name"
-          onChange={(e) => setName(e.target.value)} placeholder="Your name" />
+        {!oneTap && (
+          <>
+            <label className="pyy-label pyy-label--center" htmlFor="pyy-name">What should I call you?</label>
+            <input id="pyy-name" className="pyy-input pyy-input--name" maxLength={40} value={name} autoComplete="given-name"
+              onChange={(e) => setName(e.target.value)} placeholder="Your name" />
+          </>
+        )}
         {meta.saved && (
           <>
             <p className="pyy-muted">You made a plan on {new Date(meta.saved_at).toLocaleDateString()}.</p>
@@ -449,8 +503,8 @@ export function PlanYourYear({ user }) {
         )}
         <div className="pyy-nav pyy-nav--center">
           {draft && draft.step && draft.step !== 'intro'
-            ? (<><button type="button" className="pyy-btn pyy-btn--quiet" onClick={restart} disabled={!name.trim()}>Start over</button>
-                <button type="button" className="pyy-btn" disabled={!name.trim()} onClick={() => { if (!run.id) newRun(); track('resume'); go(draft.step); }}>Carry on where I left off</button></>)
+            ? (<><button type="button" className="pyy-btn pyy-btn--quiet" onClick={restart} disabled={!oneTap && !name.trim()}>Start over</button>
+                <button type="button" className="pyy-btn" disabled={!oneTap && !name.trim()} onClick={() => { if (!run.id) newRun(); track('resume'); go(draft.step); }}>Carry on where I left off</button></>)
             : <button type="button" className="pyy-btn" disabled={!name.trim()} onClick={() => { newRun(); track('start'); go('areas'); }}>{meta.saved ? 'Make a new plan' : 'Start'}</button>}
         </div>
       </div>
@@ -477,13 +531,15 @@ export function PlanYourYear({ user }) {
   } else if (step === 'aspiration') {
     body = (
       <>
-        <h1>{focusNo === 1 ? 'Which area matters most right now?' : 'Which area next?'}</h1>
-        <div className="pyy-chips">
+        {oneTap && focusNo === 1
+          ? <h1>{f.area} in {year}</h1>
+          : <h1>{focusNo === 1 ? 'Which area matters most right now?' : 'Which area next?'}</h1>}
+        {!(oneTap && focusNo === 1) && <div className="pyy-chips">
           {areas.map((a) => (
             <Chip key={a} on={f.area === a} disabled={usedAreas.includes(a.toLowerCase())}
               onClick={() => { setField('area', a); setIdeas(null); }}>{a}</Chip>
           ))}
-        </div>
+        </div>}
         {f.area && (
           <>
             <label className="pyy-label" htmlFor="pyy-asp">A year from now, what would you love to be true?</label>
@@ -498,7 +554,7 @@ export function PlanYourYear({ user }) {
               onChange={(e) => setField('why', e.target.value)} placeholder="One line is plenty" />
           </>
         )}
-        {nav(() => go(focuses.length ? 'first' : 'areas'),
+        {nav(() => go(focuses.length ? 'first' : (oneTap ? 'intro' : 'areas')),
           () => { go('focus'); if (ideas === null) fetchIdeas(); }, 'Next', !f.area || !f.aspiration.trim())}
         <Tip id="clarity" saved={tried} onToggle={toggleTip} />
       </>
@@ -669,7 +725,11 @@ export function PlanYourYear({ user }) {
         <h1>{firstName ? `Nice work, ${firstName}.` : 'Nice work.'} Where should we send your plan?</h1>
         <p className="pyy-muted">We’ll email you your plan so it’s there when you need it. We won’t send anything else unless you create an account.</p>
         <form onSubmit={(e) => { e.preventDefault(); if (email.trim()) sendEmail(email.trim()); }}>
-          <input className="pyy-input" type="email" autoComplete="email" value={email} required
+          {oneTap && (
+            <input className="pyy-input pyy-input--first" maxLength={40} value={name} autoComplete="given-name" aria-label="Your name (optional)"
+              onChange={(e) => setName(e.target.value)} placeholder="Your name (optional)" />
+          )}
+          <input className="pyy-input" type="email" autoComplete="email" value={email} required aria-label="Your email"
             onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
           {err && <p className="pyy-error">{err}</p>}
           <div className="pyy-nav">
